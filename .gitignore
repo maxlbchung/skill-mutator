@@ -1,0 +1,21 @@
+# Generated runtime output (skill-eval sessions + SQLite index, mutator genomes/work)
+# This is the default --data-dir; pass --data-dir to isolate an experiment elsewhere.
+/data/
+
+# Dependencies
+node_modules/
+
+# Logs / debug
+*.log
+npm-debug.log*
+
+# SQLite transient files (anywhere)
+*.db-shm
+*.db-wal
+
+# OS / editor cruft
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

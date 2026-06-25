@@ -1,0 +1,4 @@
+{"id":"t7","prompt":"Dataset t7: normalize the messy CSV in original.csv (trim whitespace, lowercase, drop blank rows, remove duplicate rows) and write the cleaned result.","inputs":["original.csv"],"required":["cleaned.csv"]}
+{"id":"t8","prompt":"Dataset t8: normalize the messy CSV in original.csv (trim whitespace, lowercase, drop blank rows, remove duplicate rows) and write the cleaned result.","inputs":["original.csv"],"required":["cleaned.csv"]}
+{"id":"t9","prompt":"Dataset t9: normalize the messy CSV in original.csv (trim whitespace, lowercase, drop blank rows, remove duplicate rows) and write the cleaned result.","inputs":["original.csv"],"required":["cleaned.csv"]}
+{"id":"t10","prompt":"Dataset t10: normalize the messy CSV in original.csv (trim whitespace, lowercase, drop blank rows, remove duplicate rows) and write the cleaned result.","inputs":["original.csv"],"required":["cleaned.csv"]}
