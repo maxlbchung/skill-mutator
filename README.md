@@ -1,8 +1,8 @@
 # skill-mutator
 
-Improves a skill by **driving the [skill-eval](../Skills/skill-eval) tester as a tool**. A single
-agent makes one change at a time; each change is evaluated and **kept only if it raises a composite
-score**, otherwise discarded. It's a greedy hill-climb with a memory of every attempt.
+Improves a skill by evolving it against a task suite. A single agent makes one change at a time; each
+change is evaluated and **kept only if it raises a composite score**, otherwise discarded. It's a
+greedy hill-climb with a memory of every attempt.
 
 ```
 round 0 : evaluate the seed skill (its cost/steps set the score's normalization reference)
@@ -23,39 +23,57 @@ score = eval  −  wCost·(cost / seedCost)  −  wSteps·(steps / seedSteps)
 `eval` (mean per-cell score) dominates; `cost` is the second pressure; `steps` the least. Cost and
 steps are normalized to the seed, so the weights (`wCost` ≫ `wSteps`, both small) keep eval in charge.
 
-This is a **separate system** from skill-eval — skill-eval is an unmodified dependency the mutator
-invokes; all mutator code, state, and demo assets live here.
+## Self-contained (design v2)
 
-## How it relates to skill-eval
+The mutator is **self-contained** — it no longer drives skill-eval at runtime. It owns a lean,
+**stateless** copy of skill-eval's evaluation core (`scripts/eval/`), a **single SQLite database**
+(`mutator.db`) holding eval results + change history + genome lineage, a **mutator-native dashboard**,
+and a **swappable sandbox** around the agents that run untrusted code. The canonical skill-eval stays
+pristine; we copy mechanics and re-sync them by hand (see `scripts/eval/RESYNC.md`). Full rationale:
+[`mutation-design-v2.md`](./mutation-design-v2.md).
 
-`scripts/skill-eval.js` is the **single coupling point** — it imports skill-eval's public functions
-and re-exports them; everything else imports from that adapter. skill-eval is located via
-`SKILL_EVAL_HOME` (default: the sibling checkout `../Skills/skill-eval`). The mutator owns its own
-state — genomes (`<DATA_DIR>/genomes/<hash>/`) and the change history (`<DATA_DIR>/history.json`).
-skill-eval owns the eval artifacts (sessions + `index.db`). Both live under `SKILL_EVAL_DATA_DIR`.
+```
+scripts/eval/        a STATELESS fork of skill-eval's cell-running core: evaluate(skill, suite) -> cells[]
+scripts/db.js        ONE SQLite store: runs · attempts (history) · evaluations · cells · tests · genomes
+scripts/server.js    the dashboard server (live tree/timeline + drill-down) over mutator.db
+scripts/sandbox/     a swappable launcher: "none" (bare process) | "omnigent" (Omnibox wrap)
+```
 
 ## Layout
 
 ```
-run.mjs                 single-command launcher (wires env, picks fakes/real, runs the loop)
-config.json             defaults: model, mutator model, replicates, rounds, score weights, suites
+run.mjs                 single-command launcher (wires env, picks fakes/real, --serve, runs the loop)
+config.json             merged: mutator knobs + pricing/maxTurns/concurrency + sandbox block
 scripts/
-  skill-eval.js         the ONLY import of skill-eval (the tool); re-exports its public API
-  genome.js             content-addressed immutable genome store (hashTree(genome) == skill_hash)
-  eval.js               run ONE genome through skill-eval's pipeline + completeSessionFor (resume)
-  score.js              the composite score (eval / cost / steps) over a genome's skill cells
-  history.js            the change history (history.json) + the briefing rendered for the agent
-  mutate.js             the single-agent mutate call (SKILL_EVAL_MUTATOR_BIN)
+  config.js             paths (mutator.db, genomes/, evals/) + the merged config + pricing validation
+  db.js                 the unified SQLite store (single writer = the serial loop)
+  score.js              the composite score (eval / cost / steps) over a genome evaluation's skill cells
+  genome.js             content-addressed immutable genome store (hashTree(genome) == skillHash)
+  mutate.js             the single-agent mutate call (routed through the sandbox launcher)
   critic.js             deterministic reference-integrity guard (pre-eval, no LLM)
-  loop.js               the hill-climb driver (entry point)
+  loop.js               the hill-climb driver (entry point): evaluate -> db -> score -> attempts
+  server.js             the dashboard server (zero-dep HTTP + JSON API over mutator.db)
+  eval/                 the stateless evaluation core (a fork of skill-eval's mechanics — see RESYNC.md)
+    evaluate.js         stateless orchestrator: run ONE skill against ONE suite -> RETURN cells[]
+    supervisor.js stream-metrics.js prompts.js suite.js   (copied verbatim from skill-eval)
+    snapshot.js         hashTree/copyTree/skillExclude (PARITY linchpin — genome hash == skillHash)
+    cells.js cost.js    cell enumeration + cost/score helpers
+    scheduler.js runner.js   build concurrency pump + grader spawn (DB writes stripped -> onCell)
+  sandbox/
+    index.js            picks the launcher from config.sandbox
+    none.js omnibox.js  "none" (bare process) | "omnigent" (Omnibox wrap)
+  webpages/             the dashboard SPA (4 pages: Home · Run Analysis · Lineage · History)
+    app.js index.html app.css   shell: nav + skill/run pickers + hash router + live poll
+    lib/                  util.js (dom/fmt/api/router) · charts.js (dropdown/scatter/clip) · components.js
+    pages/                home.js · run.js · lineage.js · history.js
 fakes/
   fake-claude.mjs       zero-spend build stand-in (eval from rules; cost ~ skill size; steps ~ #rules)
   fake-mutator.mjs      zero-spend mutator stand-in (scripted improving then regressing changes)
+agents/
   claude-mutator.mjs    the REAL mutator: drives `claude -p` for the single-change contract
 demo/
   seed-skill-clean/     the seed skill (SKILL.md + rules.json + examples.md)
   suites/clean-{train,test}/  a CSV-normalization suite + a disjoint hold-out (deterministic grader)
-  make-fixtures.mjs     regenerates the suite fixtures
 ```
 
 ## Run it — one command
@@ -67,19 +85,53 @@ to spend tokens.
 # Dry run of the demo (no tokens):
 node run.mjs --suite clean-train --holdout clean-test --rounds 6 --replicates 4
 
+# Same, with the live dashboard up while it runs (and after):
+node run.mjs --serve --suite clean-train --holdout clean-test
+
+# Just the dashboard over an existing run (no loop):
+node run.mjs --serve
+
 # A real run on your own skill (spends tokens):
 node run.mjs --real --skill-dir <your-skill> --suite <suite> --holdout <holdout-suite> \
   --model claude-haiku-4-5-20251001 --mutator-model claude-opus-4-8 \
   --replicates 5 --rounds 8 --data-dir ./runs/exp1
 ```
 
-`--real` uses the real `claude` to build cells and `fakes/claude-mutator.mjs` to make edits. Everything
-after the launcher flags passes through to the loop. Re-running **resumes** — the history persists, the
-incumbent is the last kept skill, and already-evaluated genomes are skipped (content-addressed).
+`--real` uses the real `claude` to build cells and `agents/claude-mutator.mjs` to make edits. Everything
+after the launcher flags passes through to the loop. Re-running **resumes** — the run, history, and
+genome lineage all live in `mutator.db`; the incumbent is the last kept skill; already-evaluated
+genomes are reused (content-addressed) and a crash mid-evaluation re-runs only the unfinished cells.
 
-Launcher flags: `--real` (default off → fakes), `--data-dir <dir>` (default `./data`; use a fresh dir
-to isolate an experiment), `--skill-eval <dir>` (default `../Skills/skill-eval`). Any env seam you set
-yourself overrides the launcher.
+Launcher flags: `--real` (default off → fakes), `--serve` (start the dashboard), `--sandbox
+none|omnigent` (default `none`), `--data-dir <dir>` (default `./data`; a fresh dir isolates an
+experiment — the DB accumulates many runs otherwise). Any env seam you set yourself overrides the launcher.
+
+## The dashboard
+
+`--serve` starts a zero-dep server (default `http://localhost:5210`) serving a four-page SPA. A nav
+**skill picker** scopes everything to one seed skill (the `name` in its `SKILL.md`); a **run picker**
+selects which run of that skill. Liveness is poll-the-DB (~1s).
+
+The dashboard serves one `mutator.db` at a time, but a run can live in any `--data-dir`. The server
+discovers every `mutator.db` under the project (`data/`, the root, `runs/*`, and the configured
+data-dir) and a nav **store picker** (shown when more than one exists) switches which one is served — so
+a run started in a different `--data-dir` is one click away. On load the dashboard auto-jumps to a store
+with a **running** run, so an in-progress run shows up even if you launched it elsewhere.
+
+- **Home** — pick the skill, **launch a run by hand** (a drawer form over `run.mjs`: seed / suite /
+  holdout / model / replicates / rounds — starts a real run), and watch the current
+  run's **timeline of round nodes** (per-stage progress mutation → critic → build → grading → score)
+  + the **optimization curve**, live. Click a node → its drawer; a button opens the detailed view.
+- **Run Analysis** — one round on a chosen split (train / holdout): the **mutation** (summary +
+  reasoning + the actual file **diff vs its parent**), the score & verdict vs the incumbent, **round
+  vs seed-baseline** comparison bars, the per-test grid, the task×replicate cell grid (drill into a
+  cell's build stream / grader result / error log), and a metric scatter over the round's cells.
+- **Lineage** — the champion→seed **ASCII chain** beside an interactive, drag/zoom, collapsible
+  **genome tree** (kept genomes on the trunk, rejected/failed candidates as branches). Click a hash to
+  jump to its node or open it in Run Analysis.
+- **History** — the iteration chart: a run is a regime (its own panel + y-axis), the X axis is the
+  round, train vs holdout are the two conditions. Controls for type / metric / stats, zoom/pan, and
+  click-a-point → open that round in Run Analysis.
 
 ## Settings — how to choose
 
@@ -91,6 +143,7 @@ From `config.json`, overridable per run with the matching flag.
 | mutator model | `--mutator-model` | the agent that **edits** the skill and reads the history | use the most capable (`claude-opus-4-8`) |
 | `replicates` | `--replicates` | repeats per cell (averages model noise) | the cost↔confidence dial; more → steadier scores, fewer wrong keep/reject calls, linearly more spend. Start 3–5. |
 | `rounds` | `--rounds` | how many change attempts | each round is one agent change + one evaluation; the loop just rejects non-improvements, so extra rounds explore more |
+| `sandbox` | `--sandbox` | isolation around every agent spawn | `none` (default) for skills/suites you authored and trust; `omnigent` (Omnibox, needs WSL2 on Windows) for untrusted code or a provable "never touched the test data" guarantee |
 | `score.wCost` | — | weight on cost (relative to the seed's cost) | bigger = more pressure to make the skill cheaper. 0.1 ≈ "a 50% cost cut is worth +0.05 eval" |
 | `score.wSteps` | — | weight on step count | keep ≪ wCost; a minor tie-breaker |
 | `score.minImprovement` | — | how much the composite must rise to KEEP a change | your noise guard — raise it above run-to-run wobble so lucky noise can't get kept (or raise `replicates` to shrink the wobble) |
@@ -100,15 +153,21 @@ hold-out suite and the train-vs-hold-out eval-improvement gap is printed. It nev
 search — a held-out set you optimize against just becomes a second training set. A wide gap is your
 signal that the suite is too narrow / the gain didn't transfer.
 
-**Cost.** skill-eval measures control once per suite (round 0) and reuses it; thereafter every
-candidate pays **skill cells only** (`#tasks × replicates`), plus one mutator-agent call per round.
-The hold-out costs a couple of extra evaluations at the end. To gauge spend, do a first real run at
-`--rounds 2 --replicates 3`, read the dollar cost off skill-eval's dashboard (it prices every cell),
-then scale up.
+**Cost.** v2 runs **skill cells only** by default (`#tasks × replicates` per candidate, no control),
+plus one mutator-agent call per round. The hold-out costs a couple of extra evaluations at the end. To
+gauge spend, do a first real run at `--rounds 2 --replicates 3`, read the per-cell token counts off the
+dashboard, then scale up.
 
 ## What the agent sees each round
 
-The mutator agent is handed a briefing (rendered from `history.json`): the objective and weights, the
-incumbent's current eval/cost/steps/composite, and **every prior attempt** — what changed, the
-reasoning, the per-metric deltas, and KEPT/REJECTED. So it builds on what worked and avoids what
-regressed. It makes one change and returns `{summary, reasoning}`, both recorded in the history.
+The mutator agent is handed a briefing (rendered from the `attempts` table, **scoped to its own run**):
+the objective and weights, the incumbent's current eval/cost/steps/composite, and **every prior
+attempt** — what changed, the reasoning, the per-metric deltas, and KEPT/REJECTED. It never sees the
+database itself (a one-way, orchestrator-curated projection — a contamination boundary). It makes one
+change and returns `{summary, reasoning}`, both recorded in the history.
+
+## Platform
+
+This is a **Windows-only research tool** (cross-OS is a non-goal). The standing mode (`sandbox: "none"`)
+runs natively on Windows; the optional `omnigent` mode runs the app inside WSL2 (Omnibox's isolation is
+Linux-native). One documented environment beats three half-tested ones.

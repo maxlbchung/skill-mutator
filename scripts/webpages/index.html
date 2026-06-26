@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>skill-mutator — optimization dashboard</title>
+    <link rel="stylesheet" href="app.css" />
+  </head>
+  <body>
+    <nav>
+      <div class="nav-left">
+        <span class="nav-title">skill&#8209;mutator</span>
+        <div id="store-picker" class="store-picker" title="which data-dir (mutator.db) to view"></div>
+        <div id="skill-picker" class="skill-picker" title="select the skill being optimized"></div>
+      </div>
+      <div id="nav-links" class="nav-links"></div>
+      <div class="nav-right">
+        <div id="run-picker" class="run-picker" title="select a run of this skill"></div>
+        <label class="toggle"><input type="checkbox" id="live-toggle" checked /> live</label>
+        <span id="nav-clock" class="nav-clock"></span>
+      </div>
+    </nav>
+
+    <main>
+      <div id="page-root"><div class="empty">Loading…</div></div>
+    </main>
+
+    <div class="drawer-bg" id="drawer-bg"></div>
+    <aside class="drawer" id="drawer">
+      <button class="drawer-x" id="drawer-x">×</button>
+      <div id="drawer-body"></div>
+    </aside>
+
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

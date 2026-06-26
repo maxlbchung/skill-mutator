@@ -81,11 +81,11 @@ The canonical skill-eval stays pristine; we own a small fork of its cell-running
   ┌─ loop.js ──────────────────────────────────────────────────────────────────┐
   │  hill-climb: mutate -> commit genome -> evaluate -> score -> keep/reject     │
   │     │                 │                    │           │                     │
-  │  mutate.js        genome.js          eval/evaluate.js  score.js (reads DB)    │
-  │  (1 agent)     (content-address)      (STATELESS core)   │                    │
-  │     │                                       │            │                    │
-  │     └──────────────── writes ──────────────►│◄── reads ──┘                    │
-  ├─ db.js  (ONE SQLite file) ──────────────────┴────────────────────────────────┤
+  │  mutate.js        genome.js          eval/evaluate.js   score.js              │
+  │  (1 agent)     (content-address)    (STATELESS core:    (reads DB)            │
+  │     │                 │              returns cells[])      │ reads            │
+  │     ▼                 ▼                    ▼ cells[]       ▲                  │
+  ├─ db.js  (ONE SQLite file) ◄─── the LOOP writes all rows ───┴──────────────────┤
   │   runs · attempts(history) · evaluations · cells · tests · genomes            │
   ├─ server.js + webpages/  ("the site": live tree/timeline + drill-down) ───────┤
   ├─ sandbox/  (swappable launcher: "none" bare process | "omnigent" Omnibox) ────┤
@@ -103,18 +103,21 @@ spawn goes through a launcher that is either a bare process (`sandbox: none`) or
 
 ## 4. Part A — the stateless evaluation core <a id="4-eval"></a>
 
-Lives under `scripts/eval/`. **Copied verbatim** (stable, battle-tested mechanics — low churn):
+Lives under `scripts/eval/`. Three kinds of provenance — **verbatim** (byte-for-byte, low churn; re-sync
+wholesale), **clean extract** (a few self-contained pure functions lifted out), **surgical extract**
+(carved out of a db/regime-entangled module — the real work *and* the parity risk; diff by hand on re-sync):
 
-| File (from skill-eval) | Role | Notes |
-|---|---|---|
-| `supervisor.js` | spawn `claude -p`, process-tree kill, result-grace detection | honors `SKILL_EVAL_CLAUDE_BIN`; spawn routed through the sandbox launcher (§7) |
-| `stream-metrics.js` | parse the 4 token counts + steps from `--output-format stream-json` | unchanged |
-| `prompts.js` | `assemblePrompts`, frontmatter parsing, `parseEvalMd` | unchanged |
-| `suite.js` | `loadSuite` (suite.md + tasks.jsonl) | unchanged |
-| `runner.js` | grader spawn + `validateResultJson` | extracted from `eval-runner.js` (drop its `db.ingestTests`); grader spawn also routed through the sandbox launcher |
-| `snapshot.js` | `hashTree`, `copyTree`, `skillExclude`, cell layout, prompt write | extracted from `session.js` (drop all `db.*` + regime reuse + immutable-session semantics) |
-| `cells.js` | `cells()`, `cellDirName`, `replicateWidth` | from `config.js` |
-| `cost.js` | `cellCost`, `cellMeanScore`, `cellEffort` + pricing weights | from `metrics.js`; pricing comes from the mutator config |
+| File (from skill-eval) | Kind | Role | Notes |
+|---|---|---|---|
+| `supervisor.js` | **verbatim** | spawn `claude -p`, process-tree kill, result-grace | 0 db/regime refs; imports only `stream-metrics.js`. honors `SKILL_EVAL_CLAUDE_BIN`; spawn routed through the launcher (§7) |
+| `stream-metrics.js` | **verbatim** | parse the 4 token counts + steps from `stream-json` | leaf module (node builtins only) |
+| `prompts.js` | **verbatim** | `assemblePrompts`, `skillName`, `findEvalDoc`, frontmatter / `parseEvalMd` | leaf module |
+| `suite.js` | **verbatim** | `loadSuite` / `isSuite` (suite.md + tasks.jsonl) | imports only `prompts.js` |
+| `cost.js` | **clean extract** | `cellCost`, `cellMeanScore`, `cellEffort` + pricing weights | from `metrics.js`; these 3 are self-contained pure fns — the 17 baseline / 8 control refs in `metrics.js` live in fns we don't take. pricing from the mutator config |
+| `cells.js` | **clean extract** | `cells()`, `cellDirName`, `replicateWidth`, `skillExclude` (`isEvalExcluded`) | from `config.js`; 0 db/regime refs |
+| `runner.js` | **surgical extract** | grader spawn + `validateResultJson` | from `eval-runner.js`; drop `db.ingestTests`/`setCellStatus` → **return** `{scoreSum,total,tests}`; grader spawn routed through the launcher |
+| `scheduler.js` | **surgical extract** | per-cell build concurrency pump + `.failed`-skip + metrics parse | from `builds.js` (the ~90 lines `eval.js` composes today via `runBuilds`); drop `db.writeBuildMetrics` → emit `onCell`. **Was missing from this table.** |
+| `snapshot.js` | **surgical extract — parity linchpin** | `hashTree`, `copyTree`, `skillExclude`, cell layout, prompt write | from `session.js` (14 KB; **13 control / 8 regime / 6 baseline / 6 db** refs; imports config+prompts+suite). NOT a copy — carve hashing + layout out of the regime/control/immutable-session machinery. **Genome-hash parity (§11) rides entirely on this; gate it first (§10 step 1).** |
 
 **Rewritten** — the thin orchestrator that replaces `prepareSession`/`runBuilds`/`runTests` minus all
 DB writes:
@@ -123,7 +126,7 @@ DB writes:
 // scripts/eval/evaluate.js
 // Run ONE skill against ONE suite and RETURN results. No DB, no kept sessions, no control, no regimes.
 //   opts: { model, replicates, concurrency, maxTurns, pricing, conditions=['skill'],
-//           workDir, launcher, onCell }
+//           workDir, launcher, onCell, skip=[] }   // skip = cells already 'complete' on resume
 // Returns: { skillHash, suiteId, split, cells: [{ task, replicate, condition,
 //            score_sum, total, input_tokens, cache_creation_tokens, cache_read_tokens,
 //            output_tokens, steps, status, tests:[{name,score}] }] }
@@ -134,16 +137,24 @@ Internals, reusing the copied mechanics:
 1. `snapshot.js`: snapshot the skill (→ `skillHash` via `hashTree`); `suite.js`: load the suite. Lay
    out a **transient** cell dir per `(task × replicate)` under `opts.workDir` (skill condition → copy
    `./skill/` + the task's input files; assemble + write the skill prompt).
-2. Builds, capped at `opts.concurrency`: per cell spawn the build agent **through `opts.launcher`**
-   (§7); `parseStreamMetrics` → tokens/steps. `status='failed'` if no result.
+2. Builds via `scheduler.js` (the concurrency pump extracted from `builds.js`), capped at
+   `opts.concurrency`: per cell spawn the build agent **through `opts.launcher`** (§7); skip a cell
+   carrying a `.failed` provision marker; `parseStreamMetrics` → tokens/steps; `status='failed'` if no
+   result. (This is the ~90 lines `eval.js` gets today from `runBuilds` — folded in, **not** free; §4 table.)
 3. Tests: per built cell spawn the suite runner through the launcher; `validateResultJson` →
    `{score_sum,total,tests}`; else `status='failed'`.
-4. Fire `opts.onCell(cellResult)` as each settles (lets the loop write live progress to the DB — §6).
-5. Return the assembled `cells[]`; delete `opts.workDir` unless `keep`.
+4. Fire `opts.onCell(cellResult)` as each cell enters/leaves build & grade (`building → grading →
+   complete | failed`), letting the loop drive `db.updateCellStatus` live (§6). On resume, the cells in
+   `opts.skip` (already `complete` in the DB) are not re-run.
+5. Return the assembled `cells[]`; **keep** `opts.workDir` for the active run — the §6 drill-down and any
+   crash-resume read each cell's `stream.jsonl`/`result.json`/`eval.log` from it — and prune it when the
+   run ends; `--keep` retains all (open decision 1).
 
 **What is deliberately gone:** `db.js`, `reindex.js`, `retention.js`, `reconcileAbandoned`, the
-regime/baseline reuse and `regimeBaseline`/`baselineDefaults`, immutable session dirs as truth. The DB
-(§5) is the only persistence; a crash mid-evaluate leaves no `evaluations` row → re-evaluate on resume.
+regime/baseline reuse and `regimeBaseline`/`baselineDefaults`, immutable session dirs as the *recovery*
+truth. The DB (§5) is the single source: `evaluate()` itself writes no DB (the loop owns it), but the loop
+opens the `evaluations` row before calling it, so a crash mid-evaluate leaves a `running` row whose
+unfinished cells are re-run on resume — a cheaper, DB-driven replacement for `reconcileAbandoned`'s salvage.
 
 **Control as an option, not a default.** A cell is "skill" or "control" purely by whether `./skill/`
 is copied in. `conditions` defaults to `['skill']`; the loop never asks for control. The dashboard may
@@ -174,7 +185,7 @@ CREATE TABLE attempts (                     -- the change history (was history.j
 CREATE TABLE evaluations (                  -- one (genome, suite) evaluation (was a "session")
   id TEXT PRIMARY KEY, genome_hash TEXT NOT NULL, suite_id TEXT, split TEXT,
   model TEXT, replicates INTEGER, status TEXT, created_at TEXT);
-CREATE INDEX idx_eval_genome ON evaluations(genome_hash, suite_id);
+CREATE INDEX idx_eval_genome ON evaluations(genome_hash, suite_id, split, model, replicates);
 
 CREATE TABLE cells (                        -- per (evaluation, task, replicate) (was cell_metrics)
   eval_id TEXT NOT NULL, task TEXT NOT NULL, replicate INTEGER NOT NULL, condition TEXT DEFAULT 'skill',
@@ -192,14 +203,61 @@ CREATE TABLE genomes (                      -- content-addressed lineage (folder
 ```
 
 **Writers/readers on the `Db` class:** `startRun`/`finishRun`; `recordAttempt`/`setAttemptOutcome`;
-`insertEvaluation → evalId`; `insertCells`/`insertTests` (one transaction → atomic evaluation);
-`updateCellStatus(evalId, task, replicate, status)` (the `onCell` live hook); `completeEvaluation(genomeHash,
-suiteId) → evalId|null` (resume primitive); `cellsFor(evalId)` (what `score.js` reads); `insertGenome`;
-lineage CTE over `parent_hash`; dashboard readers `listRuns`/`attemptsFor`/`evaluationsFor`/`rollup(evalId)`.
+`insertEvaluation(genomeHash, suite, model, replicates) → evalId` — opens the evaluation `status='running'`
+**and** inserts every cell as `status='pending'` in one transaction (the row + its cell skeleton appear
+atomically; there is no "insert all cells at the end"); `updateCellStatus(evalId, condition, task,
+replicate, status)` — the `onCell` hook transitions a cell in place (`pending → building → grading →
+complete | failed`), with `insertTests` landing its per-test rows; `finishEvaluation(evalId)` flips the
+evaluation to `complete`; `completeEvaluation(genomeHash, suiteId, split, model, replicates) → {evalId,
+pendingCells}|null` — the resume primitive (keyed on the **full** identity, not just genome+suite);
+`cellsFor(evalId)` (what `score.js` reads); `insertGenome`; lineage CTE over `parent_hash`; dashboard
+readers `listRuns`/`attemptsFor`/`evaluationsFor`/`rollup(evalId)`.
 
-`score.js` reads `db.cellsFor(evalId)`; the loop, after `evaluate()`, does
-`evalId=insertEvaluation(...); insertCells(evalId, result.cells)` then scores from `evalId`.
-**history.js is deleted** — entries become `attempts` rows; `renderForAgent` reads `db.attemptsFor`.
+**Row-first, not row-last — one mechanism buys both liveness and crash recovery.** Because the cells exist
+in the DB (as `pending`) the moment the evaluation starts, the dashboard animates *real* status transitions
+(§6) **and** a crash is recoverable from the same rows: on resume, `completeEvaluation` returns the
+`running` evaluation plus the cells still `!= 'complete'`, and the loop re-runs **only those** — an 18-cell
+eval that died at cell 17 re-pays for one cell, not eighteen. An evaluation is a cache hit only once
+`finishEvaluation` has marked it `complete`; a half-built one is *resumed*, never reused. (This is strictly
+better than skill-eval's `reconcileAbandoned` files-are-truth salvage, and it reuses rows the dashboard
+needs anyway, so it costs almost no extra code.)
+
+**Resume keys on the full evaluation identity — because v2 drops the guard skill-eval had.** skill-eval
+matches a session by `skill_hash + suite_id + split` but *also* carries `model`/`replicate` on every cell
+row, so its query-time score filter (`r.model === model`) silently protects against scoring a wrong-model
+session. v2 drops the matrix and moves `model`/`replicates` onto the `evaluations` row (cells no longer
+carry them), so that accidental guard is gone — with one accumulating DB (open decision 4) a later run could
+otherwise hit a cached evaluation built under a *different* model or replicate count. So
+`completeEvaluation` matches on `(genome_hash, suite_id, split, model, replicates)` and `idx_eval_genome` is
+extended to match.
+
+`score.js` reads `db.cellsFor(evalId)`. The loop calls `evalId = insertEvaluation(genomeHash, suite, model,
+replicates)` **before** evaluating, passes `onCell → db.updateCellStatus` / `insertTests` into `evaluate()`
+so cells settle live, then `finishEvaluation(evalId)` and scores from `evalId`. **history.js is deleted** —
+entries become `attempts` rows; `renderForAgent(runId)` reads `db.attemptsFor(runId)` (same briefing text,
+now run-scoped — see below).
+
+**What the DB indexes vs. what stays on disk.** The DB holds *structured, queryable, relational* data —
+numbers (token counts, steps, scores), verdicts, lineage, status. It does **not** hold *blobs*: the agent
+transcripts (`stream.jsonl`, often MBs, appended during the run), grader `result.json`, `eval.log`, the
+assembled `prompts/`, and the genome / eval file trees stay on disk (genomes content-addressed by hash; cell
+artifacts under the eval's work dir). SQLite is a poor store for multi-MB append-during-run blobs — it would
+bloat the single file, slow WAL, and break the "one portable DB" property (the same call §2 already makes
+for genome file-trees). The rule: **the DB indexes the bytes, it does not contain them** — every on-disk
+artifact is *locatable from a DB row*, not only by globbing a naming convention. The `cells` row resolves
+its artifacts (deterministically as `evals/<hash>__<suite>/<cellDir>/`, or via an explicit `artifacts_dir`
+column) so the §6 drill-down and crash-resume read `stream.jsonl`/`result.json`/`eval.log` straight from the
+DB. Retention then becomes a DB query (open decision 1): prune a finished run's artifact dirs, keep the rows.
+
+**How the mutation agent sees history — the DB is *not* handed to the agent.** The agent never opens
+`mutator.db`. As today, the loop renders the run's history to a briefing file (`renderForAgent(runId) →
+.briefing.md`) and passes *only that file* to the mutate spawn: a one-way, orchestrator-curated,
+**run-scoped** projection (it reads `db.attemptsFor(runId)`, so even with the accumulating multi-run DB the
+agent sees only *its own* run, never other experiments). This is also a contamination boundary (§7): the
+sandbox must not bind-mount `mutator.db` — nor the genomes / eval trees — into the agent's reach; the agent
+gets the rendered briefing and the incumbent skill files it is editing, nothing more. A richer briefing
+(e.g. an on-demand "diff round 4" tool) is possible but would widen the agent's trust surface, so v2 keeps
+the flat rendered file.
 
 ---
 
@@ -328,10 +386,11 @@ skill-mutator/
   config.json                   merged: mutator knobs + pricing/maxTurns/concurrency + sandbox block
   scripts/
     eval/
-      evaluate.js               NEW thin stateless orchestrator -> cellResults[]
+      evaluate.js               NEW stateless orchestrator (coordinates scheduler + runner) -> cellResults[]
       supervisor.js  stream-metrics.js  prompts.js  suite.js   (copied verbatim)
       runner.js                 grader spawn + validateResultJson (from eval-runner.js)
-      snapshot.js               hashTree/copyTree/skillExclude/cell-layout (from session.js)
+      scheduler.js              per-cell build concurrency pump + metrics parse (from builds.js)
+      snapshot.js               hashTree/copyTree/skillExclude/cell-layout (from session.js — PARITY linchpin)
       cells.js  cost.js         cell list + cost/score helpers (from config.js / metrics.js)
     sandbox/
       index.js                  picks the launcher from config.sandbox; exposes run(cmd,args,opts)
@@ -359,15 +418,18 @@ omnigent: { egress:[…], host: "local" | "modal" | "daytona" } }`). No `matrix`
 - **`scripts/skill-eval.js`** — deleted. Nothing imports skill-eval at runtime.
 - **`scripts/eval.js`** — deleted; replaced by `eval/evaluate.js` + the loop's DB inserts.
   `completeSessionFor` → `db.completeEvaluation`.
-- **`scripts/history.js`** — deleted; entries become `attempts` rows; `renderForAgent` reads
-  `db.attemptsFor` (same briefing text).
+- **`scripts/history.js`** — deleted; entries become `attempts` rows; `renderForAgent(runId)` reads
+  `db.attemptsFor(runId)` — same briefing text, now **run-scoped** so the agent sees only its own run's
+  trail (it is still handed a rendered file, never the DB — §5).
 - **`scripts/genome.js`** — `hashTree`/`SNAPSHOT_EXCLUDE` now from `./eval/snapshot.js` (single source
   again — no more "replica of skill-eval").
 - **`scripts/score.js`** — `rawScores` reads `db.cellsFor(evalId)`; `cellCost`/`cellMeanScore` from
   `./eval/cost.js`. Same composite math.
-- **`scripts/loop.js`** — replace `runEvalSession`/`completeSessionFor` with `evaluate()` +
-  `db.insertEvaluation/insertCells`; `recordVariant`/history → `db.recordAttempt`; pass `onCell` for
-  live status; pass the chosen `launcher`. `reconcileAbandoned` and pin-baseline logic are gone.
+- **`scripts/loop.js`** — replace `runEvalSession`/`completeSessionFor` with `evaluate()` framed by
+  `evalId = db.insertEvaluation(...)` (before) → `onCell → db.updateCellStatus` (during) →
+  `db.finishEvaluation(evalId)` (after); resume via `db.completeEvaluation` (re-run only its
+  `pendingCells`, passed as `evaluate`'s `skip`); `recordVariant`/history → `db.recordAttempt`; pass the
+  chosen `launcher`. `reconcileAbandoned` and pin-baseline logic are gone.
 - **`mutate.js` / `critic.js`** — unchanged, except the mutate spawn is routed through the sandbox
   launcher (the mutator agent is isolated by policy).
 - **`run.mjs`** — drop `SKILL_EVAL_HOME`; add `--serve`; keep the `SKILL_EVAL_CLAUDE_BIN` /
@@ -380,12 +442,16 @@ omnigent: { egress:[…], host: "local" | "modal" | "daytona" } }`). No `matrix`
 Each step is independently verifiable with the fakes (zero spend).
 
 ```
-1  Copy mechanics      scripts/eval/{supervisor,stream-metrics,prompts,suite}.js verbatim;
-                       extract runner.js + snapshot.js + cells.js + cost.js.
+1  Copy mechanics      verbatim: scripts/eval/{supervisor,stream-metrics,prompts,suite}.js (verified 0
+                       db/regime refs, closed import subgraph). Clean-extract cells.js + cost.js. Surgical-
+                       extract runner.js (drop db.*) + scheduler.js (from builds.js; db.writeBuildMetrics->
+                       onCell) + snapshot.js. GATE FIRST: hash the existing genomes/<hash>/ with the new
+                       snapshot.js and assert byte-equality — genome-hash parity is the linchpin (§11).
 2  evaluate()          scripts/eval/evaluate.js: stateless run -> cellResults[]; verify parity with today's
                        fake-claude numbers. Route spawns through a launcher param (default "none").
-3  db.js               unified schema + writers/readers; atomic insertEvaluation/insertCells; updateCellStatus;
-                       completeEvaluation; recordAttempt; cellsFor; rollup.
+3  db.js               unified schema + writers/readers; insertEvaluation opens the row 'running' + inserts
+                       cells 'pending' atomically; updateCellStatus (live + resume); finishEvaluation;
+                       completeEvaluation keyed on full identity; recordAttempt; cellsFor; rollup.
 4  Rewire score+genome score.js -> db.cellsFor; genome.js -> snapshot.hashTree. Assert genome hash parity
                        (== existing genomes) so dedup/resume still line up.
 5  loop.js             evaluate -> db inserts -> score -> attempts; resume via completeEvaluation; onCell live
@@ -407,8 +473,11 @@ Order: 1→2→3→4→5 (self-contained loop), then 6 (site) + 7 (sandbox) + 8 
 - **Parity (key check).** After step 5, a dry run reproduces today's numbers — seed eval 0.928, the
   same KEEP/cost-KEEP/REJECT sequence, the same champion hash. Genome hashes must be byte-identical
   (proves the copied `snapshot.js` matches skill-eval's hashing).
-- **Stateless evaluator.** `evaluate()` returns rows and leaves no DB; killing mid-evaluate leaves no
-  `evaluations` row → resume re-evaluates; an already-evaluated genome is skipped.
+- **Stateless evaluator + partial resume.** `evaluate()` itself writes no DB (the loop owns it). Killing
+  mid-evaluate leaves a `running` evaluations row with cells still `pending`; resume re-runs **only** those
+  (verify: kill at cell N/M → M−N cells survive, only N re-run), then `finishEvaluation` marks it complete.
+  A `complete` evaluation of the same `(genome, suite, split, model, replicates)` is reused; one under a
+  different model/replicate count is **not**.
 - **Single DB.** One `mutator.db` holds everything; no `history.json`, no skill-eval `index.db`;
   `attempts` reproduces the old ledger exactly.
 - **Dashboard / live.** Against a dry run, the live tree/timeline shows mutation → critic → build →
@@ -426,17 +495,21 @@ Order: 1→2→3→4→5 (self-contained loop), then 6 (site) + 7 (sandbox) + 8 
 ## 12. Risks & mitigations <a id="12-risks"></a>
 
 - **Fork divergence (main cost).** The copied cell-runner won't get skill-eval's future fixes (the
-  `MAX_PATH`/spawn issue, process-tree kill, stream-json edges live here). → keep `scripts/eval/*` a
-  *small, verbatim* copy with a header noting upstream path + commit; fix the `MAX_PATH` issue while
-  copying (shallow `workDir`, truncated hash in cell-dir names).
+  `MAX_PATH`/spawn issue, process-tree kill, stream-json edges live here). → only the four *verbatim* files
+  (`supervisor`/`stream-metrics`/`prompts`/`suite`) are a true low-churn copy, re-synced wholesale; the rest
+  are extracts that diverge by construction (db writes stripped) and must be diffed by hand. Header every
+  `scripts/eval/*` with its upstream path + commit; fix the `MAX_PATH` issue while copying (shallow
+  `workDir`, truncated hash in cell-dir names).
 - **Hashing drift.** `snapshot.js` diverging from skill-eval's `hashTree`/exclude breaks dedup/resume.
   → step 4 asserts hash parity against existing `genomes/`.
 - **Sandbox latency/complexity.** Omnibox adds per-cell cold-start and is Linux/macOS-native (WSL2 or
   cloud host on Windows). → `sandbox: "none"` stays the default; `"omnigent"` is one opt-in flip, so the
   cost is incurred only when you ask for it. No tier ladder to maintain.
-- **Losing files-are-truth recovery.** The v2 evaluator keeps no rebuildable session truth. →
-  acceptable: evaluations are atomic, genomes are immutable + content-addressed, the DB is the single
-  source; a lost DB just means re-evaluating (genomes survive). `--keep` retains cell dirs for debugging.
+- **Recovery model.** The v2 evaluator keeps no rebuildable session truth — the DB is the recovery source
+  instead. → a crash leaves a `running` evaluations row; resume re-runs only its unfinished cells (§5), so
+  partial work survives (cheaper than `reconcileAbandoned`, and it reuses the per-cell rows the dashboard
+  needs anyway). Genomes are immutable + content-addressed; a lost DB just means re-evaluating (genomes
+  survive). `--keep` retains cell dirs for debugging.
 - **Pricing config.** `cellCost` needs `pricing` in the mutator config. → copy skill-eval's block;
   validate on load.
 - **Live-view scope creep.** The tree/timeline SPA is the biggest chunk. → ship poll-the-DB nodes +

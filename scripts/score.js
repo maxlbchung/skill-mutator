@@ -1,24 +1,27 @@
-// The composite score. Read the SKILL cells of a session (the genome's own behavior — control is
-// ignored; eval is the raw skill score) and reduce them to one scalar that ranks genomes:
+// The composite score (design §5, unchanged math). Read the SKILL cells of an EVALUATION (the genome's
+// own behavior — control is ignored; eval is the raw skill score) and reduce them to one scalar that
+// ranks genomes:
 //
 //   composite = eval  −  wCost·(cost / seedCost)  −  wSteps·(steps / seedSteps)
 //
 // Eval (mean per-cell score) dominates; COST is the 2nd pressure; STEP COUNT the least. cost/steps are
 // normalized to the SEED genome's values, so they are dimensionless (~1 at the seed) and the weights
 // (wCost >> wSteps, both small) keep eval in charge. Higher composite = better.
+//
+// v2: rows come from db.cellsFor(evalId) (joined to the evaluation's model) instead of skill-eval's
+// cellMetrics; cellCost/cellMeanScore come from ./eval/cost.js. No per-cell model filter is needed —
+// an evaluation is single-model and resume keys on the model, so every cell already shares it.
 
-import { cellMeanScore, cellCost } from "./skill-eval.js";
+import { cellMeanScore, cellCost } from "./eval/cost.js";
 
 function mean(a) {
   const f = a.filter((x) => x != null && Number.isFinite(x));
   return f.length ? f.reduce((x, y) => x + y, 0) / f.length : null;
 }
 
-// Per-genome means over the session's completed SKILL cells: { eval, cost, steps, n }.
-export function rawScores(db, cfg, sessionId, { model = null } = {}) {
-  const rows = db
-    .cellMetrics(sessionId)
-    .filter((r) => r.condition === "skill" && r.status === "complete" && (model == null || r.model === model));
+// Per-genome means over the evaluation's completed SKILL cells: { eval, cost, steps, n }.
+export function rawScores(db, cfg, evalId) {
+  const rows = db.cellsFor(evalId).filter((r) => r.condition === "skill" && r.status === "complete");
   return {
     eval: mean(rows.map(cellMeanScore)),
     cost: mean(rows.map((r) => cellCost(r, cfg))),
@@ -35,8 +38,8 @@ export function composite(raw, ref, weights) {
   return raw.eval - weights.wCost * c - weights.wSteps * s;
 }
 
-// The full score record for a genome session: raw means + the composite.
-export function scoreSession(db, cfg, sessionId, ref, weights, opts = {}) {
-  const raw = rawScores(db, cfg, sessionId, opts);
+// The full score record for a genome evaluation: raw means + the composite.
+export function scoreEvaluation(db, cfg, evalId, ref, weights) {
+  const raw = rawScores(db, cfg, evalId);
   return { eval: raw.eval, cost: raw.cost, steps: raw.steps, composite: composite(raw, ref, weights), n: raw.n };
 }

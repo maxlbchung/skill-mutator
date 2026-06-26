@@ -2,6 +2,8 @@
 # This is the default --data-dir; pass --data-dir to isolate an experiment elsewhere.
 /data/
 
+AGENTS.md
+
 # Dependencies
 node_modules/
 

@@ -1,23 +1,22 @@
 // Content-addressed, immutable genome store. A genome is a skill folder WITHOUT its eval/ (the suite
-// is supplied separately when we drive skill-eval). commitGenome snapshots a skill folder, hashes it
-// with skill-eval's hashTree, and publishes it under <DATA_DIR>/genomes/<hash>/.
+// is supplied separately to the evaluator). commitGenome snapshots a skill folder, hashes it with the
+// SAME hashTree the evaluator uses (now a single source — ./eval/snapshot.js, no more skill-eval
+// replica), and publishes it under <DATA_DIR>/genomes/<hash>/.
 //
-// Invariant: hashTree(genomeDir(hash)) === hash === the skill_hash skill-eval's prepareSession will
-// record for that genome. prepareSession snapshots a skill folder dropping eval/, skill-building/,
-// .git, node_modules; we apply the SAME exclude when copying into the store, so the published genome
-// is already that snapshot -> the hashes match (dedup + the loop's resume rely on this).
+// Invariant: hashTree(genomeDir(hash)) === hash === the skillHash evaluate() records for that genome.
+// The snapshot drops eval/, skill-building/, .git, node_modules (snapshot.js skillExclude); we apply
+// the SAME exclude when copying into the store, so the published genome is already that snapshot →
+// the hashes match (dedup + the loop's resume rely on this).
 
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { hashTree, DATA_DIR } from "./skill-eval.js";
+import { hashTree, skillExclude } from "./eval/snapshot.js";
+import { GENOMES_DIR } from "./config.js";
 
-export const GENOMES_DIR = path.join(DATA_DIR, "genomes");
+export { GENOMES_DIR };
 
-// Mirror of skill-eval/scripts/session.js SNAPSHOT_EXCLUDE — keep in sync. (Replicated rather than
-// imported because skill-eval keeps it module-private; it is a stable, tiny set.)
-const SNAPSHOT_EXCLUDE = new Set(["eval", "skill-building", ".git", "node_modules"]);
-const excluded = (parts) => SNAPSHOT_EXCLUDE.has(parts[0]) || parts.some((p) => p === ".git" || p === "node_modules");
+const excluded = (parts) => skillExclude(parts);
 
 function copyClean(src, dst) {
   const root = path.resolve(src);
@@ -55,7 +54,7 @@ export function commitGenome(srcSkillDir) {
   fs.mkdirSync(GENOMES_DIR, { recursive: true });
   const tmp = path.join(GENOMES_DIR, `.tmp-${crypto.randomBytes(8).toString("hex")}`);
   try {
-    copyClean(srcSkillDir, tmp); // drops eval/, skill-building/, .git, node_modules — same as a session
+    copyClean(srcSkillDir, tmp); // drops eval/, skill-building/, .git, node_modules — same as a snapshot
     const hash = hashTree(tmp);
     const dest = genomeDir(hash);
     if (fs.existsSync(dest)) {
