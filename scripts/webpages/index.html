@@ -6,10 +6,11 @@
     <title>skill-mutator — optimization dashboard</title>
     <link rel="stylesheet" href="app.css" />
   </head>
-  <body>
+  <body class="no-nav">
+    <div id="stale-banner" class="stale-banner" hidden>⚠ The dashboard server is running old code — its files changed on disk after it started. Restart it (stop <code>run.mjs --serve</code> and start it again) to load your latest changes.</div>
     <nav>
       <div class="nav-left">
-        <span class="nav-title">skill&#8209;mutator</span>
+        <button type="button" class="nav-title" id="nav-home" title="Home — skills &amp; runs">skill&#8209;mutator</button>
         <div id="store-picker" class="store-picker" title="which data-dir (mutator.db) to view"></div>
         <div id="skill-picker" class="skill-picker" title="select the skill being optimized"></div>
       </div>

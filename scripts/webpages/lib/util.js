@@ -68,6 +68,27 @@ export const shortModel = (m) => {
 export const shortHash = (h, n = 10) => (h ? h.slice(0, n) : "—");
 export const scoreColor = (v) => (v == null ? "var(--dim)" : v >= 0.8 ? "var(--pass)" : v >= 0.5 ? "var(--control)" : "var(--fail)");
 
+// Internal rounds are 0-based (round 0 = seed genome); the UI shows them 1-based (seed = round 1) so the
+// numbering never starts at zero. Display-only — navigation, lookups, and the DB all stay 0-based, so this
+// is applied ONLY when rendering a round number to the user. The standalone baseline (no-skill) sits before
+// round 1 and is not a round at all.
+export const dispRound = (r) => Number(r) + 1;
+
+// A capsule on/off switch with a sliding handle (used for the launcher's sandbox / baseline / artifacts
+// toggles). Returns the element; read its state with `.isOn()`. onChange(checked) fires on each toggle.
+export function switchToggle({ checked = false, onChange } = {}) {
+  let on = !!checked;
+  const sw = el("button", { type: "button", class: `switch${on ? " on" : ""}`, role: "switch", "aria-checked": String(on) }, el("span", { class: "switch-knob" }));
+  sw.addEventListener("click", () => {
+    on = !on;
+    sw.classList.toggle("on", on);
+    sw.setAttribute("aria-checked", String(on));
+    onChange?.(on);
+  });
+  sw.isOn = () => on;
+  return sw;
+}
+
 export function fmtWhen(iso) {
   if (!iso) return "—";
   return iso.slice(0, 16).replace("T", " ");

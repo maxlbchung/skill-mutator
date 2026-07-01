@@ -30,6 +30,20 @@ export function rawScores(db, cfg, evalId) {
   };
 }
 
+// The no-skill floor (design v3 §4): per-genome means over the evaluation's completed CONTROL cells
+// (the bare agent, no skill copied in). Same shape as rawScores; null when the eval carries no control
+// cells (the floor was off). Report-only — never feeds the composite (composite reads rawScores).
+export function controlScores(db, cfg, evalId) {
+  const rows = db.cellsFor(evalId).filter((r) => r.condition === "control" && r.status === "complete");
+  if (!rows.length) return null;
+  return {
+    eval: mean(rows.map(cellMeanScore)),
+    cost: mean(rows.map((r) => cellCost(r, cfg))),
+    steps: mean(rows.map((r) => r.steps)),
+    n: rows.length,
+  };
+}
+
 // Combine raw means into the composite, normalizing cost/steps to the seed reference.
 export function composite(raw, ref, weights) {
   if (raw.eval == null) return null;

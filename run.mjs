@@ -4,9 +4,13 @@
 // never have to export env vars by hand. Default mode is a zero-spend DRY run with the fakes; pass
 // --real to spend tokens (real `claude` builds the cells, agents/claude-mutator.mjs drives the edits).
 //
-//   node run.mjs [--real] [--data-dir <dir>] [--serve] [--sandbox none|omnigent] \
+//   node run.mjs [--real] [--data-dir <dir>] [--serve] [--no-serve] [--sandbox none|omnigent] \
 //                [--skill-dir <seed>] --suite <suite> [--holdout <suite>] \
-//                [--model <id>] [--mutator-model <id>] [--replicates N] [--rounds N] [--keep]
+//                [--model <id>] [--mutator-model <id>] [--replicates N] [--rounds N] [--run-nonce <id>] [--keep]
+//
+// A loop run AUTO-STARTS the dashboard (reusing one already on the configured port) so it's watchable
+// without a separate --serve; pass --no-serve to suppress that (the dashboard does this for runs it spawns).
+// --run-nonce forces a brand-new run id even with identical settings (the "New run" launcher uses it).
 //
 // All loop flags (everything after the launcher flags) pass straight through to scripts/loop.js; see
 // config.json for their defaults. Examples:
@@ -22,6 +26,7 @@
 // SKILL_EVAL_MUTATOR_BIN) takes precedence over the launcher's defaults.
 
 import path from "node:path";
+import http from "node:http";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -43,11 +48,21 @@ process.env.SKILL_EVAL_DATA_DIR = dataDir;
 // Build + mutator agents. Env you set yourself wins; otherwise pick fakes (dry) or real (--real).
 // Paths MUST be absolute: the build agent is spawned with cwd set to a cell dir. The zero-spend
 // stand-ins live in fakes/; the REAL mutator driver (drives `claude -p`) lives in agents/.
-const fake = (f) => path.join(ROOT, "fakes", f);
+const fakesDir = path.join(ROOT, "fakes");
+const fake = (f) => path.join(fakesDir, f);
 const agent = (f) => path.join(ROOT, "agents", f);
+// Is an inherited bin path one of OUR fakes? A --real run must not keep a fake it inherited from a parent
+// (the dashboard server is itself a dry `run.mjs --serve`, so its env carries the fakes; a child run it
+// spawns would otherwise inherit them and silently mutate with the fake — real builds, fake edits). We
+// treat such an inherited fake as "unset" so --real forces the real agent, while still honouring a genuine
+// custom override the user set to a NON-fake path.
+const isFake = (p) => { try { return !!p && path.resolve(p).startsWith(path.resolve(fakesDir) + path.sep); } catch { return false; } };
 if (real) {
-  if (!process.env.SKILL_EVAL_MUTATOR_BIN) process.env.SKILL_EVAL_MUTATOR_BIN = agent("claude-mutator.mjs");
-  delete process.env.SKILL_EVAL_CLAUDE_BIN; // unset -> the supervisor uses the real `claude` for builds
+  if (!process.env.SKILL_EVAL_MUTATOR_BIN || isFake(process.env.SKILL_EVAL_MUTATOR_BIN))
+    process.env.SKILL_EVAL_MUTATOR_BIN = agent("claude-mutator.mjs");
+  // unset / fake -> the supervisor uses the real `claude` for builds (a genuine custom build bin is kept)
+  if (!process.env.SKILL_EVAL_CLAUDE_BIN || isFake(process.env.SKILL_EVAL_CLAUDE_BIN))
+    delete process.env.SKILL_EVAL_CLAUDE_BIN;
 } else {
   if (!process.env.SKILL_EVAL_CLAUDE_BIN) process.env.SKILL_EVAL_CLAUDE_BIN = fake("fake-claude.mjs");
   if (!process.env.SKILL_EVAL_MUTATOR_BIN) process.env.SKILL_EVAL_MUTATOR_BIN = fake("fake-mutator.mjs");
@@ -60,19 +75,45 @@ console.log(`[run] mutator-agent=${process.env.SKILL_EVAL_MUTATOR_BIN}`);
 console.log("");
 
 // Import AFTER the env is set (config.js reads SKILL_EVAL_DATA_DIR at module load).
+// Bring up the dashboard when asked (--serve) OR automatically whenever we're about to run a loop, so a
+// mutation is always watchable without a separate `run.mjs --serve`. Suppressed by --no-serve — which the
+// dashboard passes to the children IT spawns, since their parent dashboard is already serving.
+const noServe = has("--no-serve");
+const wantDashboard = serve || (!!suite && !noServe);
+
+// Probe an already-running skill-mutator dashboard on `port`; reuse it instead of starting a duplicate.
+async function dashboardAlive(port) {
+  return await new Promise((resolve) => {
+    const req = http.get({ host: "127.0.0.1", port, path: "/api/health", timeout: 600 }, (res) => {
+      let body = "";
+      res.on("data", (d) => (body += d));
+      res.on("end", () => { try { resolve(JSON.parse(body)?.service === "skill-mutator"); } catch { resolve(false); } });
+    });
+    req.on("error", () => resolve(false));
+    req.on("timeout", () => { req.destroy(); resolve(false); });
+  });
+}
+
 let server = null;
-if (serve) {
-  const { startServer } = await import(pathToFileURL(path.join(ROOT, "scripts", "server.js")).href);
-  const { openDb } = await import(pathToFileURL(path.join(ROOT, "scripts", "db.js")).href);
+if (wantDashboard) {
   const { loadConfig, DB_PATH } = await import(pathToFileURL(path.join(ROOT, "scripts", "config.js")).href);
-  const db = openDb(DB_PATH);
-  const { port } = await startServer(db, loadConfig());
-  console.log(`[run] dashboard on http://localhost:${port}  (db: ${DB_PATH})\n`);
-  server = { db, port };
+  const cfg = loadConfig();
+  if (await dashboardAlive(cfg.port)) {
+    console.log(`[run] dashboard already up — view at http://localhost:${cfg.port}  (db: ${DB_PATH})\n`);
+    server = { reused: true, port: cfg.port };
+  } else {
+    const { startServer } = await import(pathToFileURL(path.join(ROOT, "scripts", "server.js")).href);
+    const { openDb } = await import(pathToFileURL(path.join(ROOT, "scripts", "db.js")).href);
+    const db = openDb(DB_PATH);
+    const { port } = await startServer(db, cfg);
+    console.log(`[run] dashboard on http://localhost:${port}  (db: ${DB_PATH})\n`);
+    server = { db, port };
+  }
 }
 
 if (suite || !serve) {
   const { runLoop } = await import(pathToFileURL(path.join(ROOT, "scripts", "loop.js")).href);
   await runLoop();
-  if (server) console.log(`\n[run] loop done — dashboard still serving on http://localhost:${server.port} (Ctrl+C to stop)`);
+  if (server?.db) console.log(`\n[run] loop done — dashboard still serving on http://localhost:${server.port} (Ctrl+C to stop)`);
+  else if (server?.reused) console.log(`\n[run] loop done — view it on the running dashboard at http://localhost:${server.port}`);
 }

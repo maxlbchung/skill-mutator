@@ -3,15 +3,19 @@
 // exports render(root, ctx) and an optional `live` flag (auto re-render on poll). Pages never import
 // each other — cross-page navigation goes through ctx.go() (the hash router).
 
-import { $, el, api, apiPost, parseHash, buildHash, go as goHash } from "./lib/util.js";
+import { $, el, api, apiPost, parseHash, buildHash, go as goHash, fmtWhen } from "./lib/util.js";
 import { dropdown, closeAllDropdowns } from "./lib/charts.js";
 import * as home from "./pages/home.js";
+import * as dashboard from "./pages/dashboard.js";
 import * as run from "./pages/run.js";
 import * as lineage from "./pages/lineage.js";
 import * as history from "./pages/history.js";
 
-const PAGES = { home, run, lineage, history };
-const PAGE_LABEL = { home: "Home", run: "Run Analysis", lineage: "Lineage", history: "History" };
+const PAGES = { home, dashboard, run, lineage, history };
+const PAGE_LABEL = { home: "Home", dashboard: "Dashboard", run: "Round Analysis", lineage: "Lineage", history: "History" };
+// Home is a separate, header-less landing page reached via the top-left title button — so it's NOT a nav
+// link. The nav (and its pickers/links) is hidden entirely while on Home (see `no-nav` body class).
+const NAV_ORDER = ["dashboard", "run", "lineage", "history"];
 
 const store = {
   cfg: null,
@@ -54,6 +58,16 @@ async function loadRun(id) {
 async function refreshStores() {
   try { store.stores = await api("/api/stores"); } catch { store.stores = []; }
 }
+
+// Nudge the user when the running server is older than the code on disk (live edits need a restart). The
+// banner is server-reported (mtime-based), so it only lights up once they've restarted into code that
+// carries this check — which is exactly the point (it catches every subsequent stale edit).
+async function checkHealth() {
+  const banner = $("#stale-banner");
+  if (!banner) return;
+  try { const h = await api("/api/health"); banner.hidden = !h?.stale; }
+  catch { /* leave the banner as-is on a transient error */ }
+}
 // On boot: if the served store has no running run but another store does, jump to it — so a run started
 // in a different --data-dir shows up automatically.
 async function autoSwitchToRunning() {
@@ -93,7 +107,7 @@ function paintNav() {
   // page links
   const links = $("#nav-links");
   links.innerHTML = "";
-  for (const key of ["home", "run", "lineage", "history"]) {
+  for (const key of NAV_ORDER) {
     links.append(el("button", {
       class: `nav-btn ${store.page === key ? "active" : ""}`,
       onclick: () => navTo(key, navParams(key)),
@@ -140,7 +154,7 @@ function paintNav() {
     groupsDefs: [{ items: rs.map((r) => ({ key: r.id, label: runLabel(r) })) }],
     isOn: (k) => store.runId === k,
     pick: (k) => setRun(k),
-    summarize: () => { const r = rs.find((x) => x.id === store.runId); return r ? `run ${r.id.slice(0, 8)} · ${r.status}` : "select run"; },
+    summarize: () => { const r = rs.find((x) => x.id === store.runId); return r ? fmtWhen(r.created_at) : "select run"; },
     onChange: () => {},
   }));
 
@@ -164,14 +178,15 @@ function paintNavIfChanged() {
 }
 
 function runLabel(r) {
-  const champ = r.champion ? `comp ${Number(r.champion.composite).toFixed(3)}` : "—";
-  return `${r.id.slice(0, 8)} · ${r.suite || "?"} · ${r.status} · ${r.rounds_total}rd · ${champ}`;
+  const when = r.created_at ? fmtWhen(r.created_at) : "—";
+  const score = r.champion ? `comp ${Number(r.champion.composite).toFixed(3)}` : "—";
+  return `${when} · ${r.rounds_total} round${r.rounds_total === 1 ? "" : "s"} · ${score}`;
 }
 
 // Params to carry when clicking a top nav link (keep run context where the page uses it).
 function navParams(page) {
   if (page === "run") return { run: store.runId, round: store.params.round, split: store.params.split };
-  if (page === "lineage") return { run: store.runId };
+  if (page === "lineage" || page === "dashboard") return { run: store.runId };
   return {};
 }
 
@@ -243,14 +258,18 @@ async function route() {
   const { page, params } = parseHash();
   store.page = page in PAGES ? page : "home";
   store.params = params;
+  // Home is a full, header-less page; every other page keeps the nav. Toggle it before rendering so the
+  // header never flashes on the way to Home.
+  document.body.classList.toggle("no-nav", store.page === "home");
   if (params.skill) store.skill = params.skill;
   if (params.run) store.runId = params.run;
 
   await ensureCfg();
   await refreshRuns();
   applySelection();
-  if (store.runId && ["home", "run", "lineage"].includes(store.page)) await loadRun(store.runId);
+  if (store.runId && ["dashboard", "run", "lineage"].includes(store.page)) await loadRun(store.runId);
   paintNav();
+  updateNavH(); // the nav's visibility just changed (Home hides it) — refresh --nav-h for chart-layout
   await paintPage();
 }
 
@@ -263,6 +282,7 @@ async function poll() {
   if (!store.live) return;
   await refreshRuns();
   if (++_pollN % 6 === 0) await refreshStores(); // keep the store picker / running-dot fresh (~9s)
+  if (_pollN % 10 === 0) checkHealth(); // ~15s: surface a stale server (edited-but-not-restarted) banner
   applySelection();
   paintNavIfChanged(); // only when the run set / statuses actually changed, never mid-dropdown
   const page = PAGES[store.page];
@@ -278,6 +298,14 @@ async function poll() {
   }
 }
 
+// The History page's chart-layout is fixed below the nav (top: var(--nav-h)); keep the var in sync with
+// the nav's real height, treating a hidden nav (Home) as 0 so nothing is pushed down on the header-less page.
+function updateNavH() {
+  const nav = document.querySelector("nav");
+  const h = nav && !document.body.classList.contains("no-nav") ? nav.offsetHeight : 0;
+  document.documentElement.style.setProperty("--nav-h", (h || 64) + "px");
+}
+
 // ── boot ───────────────────────────────────────────────────────────────────────
 function boot() {
   // close popups / clear point-selection on any outside click
@@ -290,19 +318,22 @@ function boot() {
   $("#drawer-x").addEventListener("click", closeDrawer);
   $("#drawer-bg").addEventListener("click", closeDrawer);
 
+  // The top-left title is the way back to the header-less Home (skills & runs).
+  $("#nav-home").addEventListener("click", () => navTo("home"));
+
   const liveToggle = $("#live-toggle");
   liveToggle.checked = store.live;
   liveToggle.addEventListener("change", (e) => { store.live = e.target.checked; });
 
-  const setNavH = () => document.documentElement.style.setProperty("--nav-h", (document.querySelector("nav")?.offsetHeight || 64) + "px");
-  setNavH();
-  window.addEventListener("resize", setNavH);
+  updateNavH();
+  window.addEventListener("resize", updateNavH);
 
   window.addEventListener("hashchange", route);
   if (!location.hash) location.hash = buildHash("home");
 
   // discover stores + jump to one with a running run before the first render
   refreshStores().then(autoSwitchToRunning).then(route);
+  checkHealth(); // flag a stale (edited-but-not-restarted) server as soon as we load
   setInterval(poll, 1500);
   setInterval(() => { const c = $("#nav-clock"); if (c) c.textContent = new Date().toLocaleTimeString(); }, 1000);
 }

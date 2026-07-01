@@ -1,27 +1,45 @@
 // History — the iteration chart, ported from skill-eval and adapted to the mutator. A skill's runs are
-// the comparable regimes (each its own panel + y-axis); within a run the X axis is the round; the two
-// conditions are train (the run's suite) and test (its holdout). Controls: type (train / test / both /
-// difference) · metric · stats. Faceted overview or a pinned run with zoom (wheel) / pan (middle-drag)
-// and click-to-analyze a point → opens that round in Run Analysis. Driven by /api/history/:skill.
+// the comparable regimes (each its own panel + y-axis); within a run the X axis is the round, plotting
+// the TRAIN suite trajectory (the only metric measured every round). Holdout is evaluated report-only at
+// seed + champion, so it is NOT a per-round series here — its generalization is shown in Round Analysis
+// (seed vs champion, per model) and the end-of-run generalization-gap log. With multiple eval models,
+// each model is its own colour+shape series. Controls: no-skill floor · metric · stats · models. The
+// no-skill floor card (design v3 §4) overlays the bare-agent reference line ("floor") or plots the skill's
+// lift over it ("improvement"), per eval model — only when a run was launched with --floor (else the card
+// notes there's no data. /api/history returns the per-(run,model) control cells). Run navigation is by
+// clicking a faceted panel to pin it + the "‹ all runs" back button (the old run selector is gone).
+// Faceted overview or a pinned run with zoom (wheel) / pan (middle-drag) and click-to-analyze → Round Analysis.
 
-import { $, el, api, rowCost, fmtTokens } from "../lib/util.js";
+import { $, el, api, rowCost, fmtTokens, shortModel, dispRound } from "../lib/util.js";
 import {
-  dropdown, segToggle, computeStats, diffStats, niceTicks, markerShape,
-  clipPolylineRuns, clipPolyToBox, statUsedPositions,
+  dropdown, segToggle, computeStats, niceTicks, markerShape, colorAt, shapeAt,
+  clipPolylineRuns, clipPolyToBox, statUsedPositions, zigzagLine,
 } from "../lib/charts.js";
 
 export const live = false;
 
 let CTX = null, PRICING = null, DATA = null;
+// The no-skill floor (design v3 §4): control cells from each run's seed train eval, kept per (run, model)
+// — the bare agent (no skill) on the suite. Drawn as a flat reference line (floor="show") or subtracted
+// from the trajectory to show the skill's lift (floor="diff"). Empty when no run measured it (--floor off).
+let CONTROL = [];
 let sidebarCollapsed = false;
-const chartState = { type: "both", metric: "score", stats: new Set(["mean"]), regimeSel: "all" };
+// `models` is the set of eval models to show (multi-model runs); lazily filled from DATA.models.
+// type is pinned to "train": holdout isn't a per-round series (it's measured only at seed + champion).
+// floor: "off" | "show" (overlay the no-skill floor line) | "diff" (plot skill − floor, the lift).
+const chartState = { type: "train", metric: "score", stats: new Set(["mean"]), regimeSel: "all", models: null, floor: "off" };
+const floorDiff = () => chartState.floor === "diff";
 
-const TYPE_DEFS = [
-  { key: "train", label: "train" },
-  { key: "test", label: "test (holdout)" },
-  { key: "both", label: "train vs test" },
-  { key: "difference", label: "difference" },
-];
+// Per-model identity (color + marker shape), indexed into the skill's model universe so a model looks
+// the same across redraws. Condition (train/test) is encoded separately via line texture.
+const allModels = () => DATA?.models || [];
+const multiModel = () => allModels().length > 1;
+const selectedModels = () => allModels().filter((m) => !chartState.models || chartState.models.has(m));
+function modelStyle(model) {
+  const i = Math.max(0, allModels().indexOf(model));
+  return { color: colorAt(i), shape: shapeAt(i) };
+}
+
 const STAT_DEFS = [
   { key: "mean", label: "mean", dash: "" },
   { key: "median", label: "median", dash: "8,3,2,3" },
@@ -49,6 +67,9 @@ export async function render(root, ctx) {
   if (!ctx.store.skill) { root.append(el("div", { class: "empty" }, "no skill selected.")); return; }
   try { DATA = await api(`/api/history/${encodeURIComponent(ctx.store.skill)}`); }
   catch (e) { root.append(el("div", { class: "empty" }, `could not load history: ${e?.message || e}`)); return; }
+  chartState.models = new Set(DATA.models || []); // reset model selection to "all" on each skill load
+  CONTROL = DATA.control || [];
+  if (!CONTROL.length) chartState.floor = "off"; // no baseline data → the card is hidden; don't carry a stale mode in
 
   root.innerHTML = `
     <div class="chart-layout">
@@ -68,7 +89,7 @@ export async function render(root, ctx) {
       <div class="chart-side-wrap">
         <button class="side-toggle" id="side-toggle" type="button">▶</button>
         <aside class="chart-side" id="chart-side">
-          <div class="side-card"><div class="side-card-h">run (regime)</div><div id="regime-controls"></div></div>
+          ${CONTROL.length ? `<div class="side-card"><div class="side-card-h">baseline</div><div id="floor-controls"></div></div>` : ""}
           <div class="side-card"><div class="side-card-h">controls</div><div id="chart-controls"></div></div>
           <div class="side-card"><div class="side-card-h">legend</div><div id="chart-legend"></div></div>
         </aside>
@@ -76,6 +97,7 @@ export async function render(root, ctx) {
     </div>`;
 
   buildControls();
+  if (CONTROL.length) buildFloorControl();
   drawChart();
 
   const sideEl = $("#chart-side"), sideToggle = $("#side-toggle");
@@ -89,7 +111,6 @@ function buildControls() {
   host.innerHTML = "";
   const metricGroups = [...new Set(METRIC_DEFS.map((m) => m.cat))].map((cat) => ({ cat, items: METRIC_DEFS.filter((m) => m.cat === cat).map((m) => ({ key: m.key, label: m.label })) }));
   host.append(
-    dropdown({ label: "type", multi: false, groupsDefs: [{ items: TYPE_DEFS }], isOn: (k) => chartState.type === k, pick: (k) => { chartState.type = k; }, summarize: () => TYPE_DEFS.find((d) => d.key === chartState.type).label, onChange: drawChart }),
     dropdown({ label: "metric", multi: false, groupsDefs: metricGroups, isOn: (k) => chartState.metric === k, pick: (k) => { chartState.metric = k; }, summarize: () => metricDef().label, onChange: drawChart }),
     dropdown({
       label: "stats", multi: true, groupsDefs: [{ items: STAT_DEFS }],
@@ -98,6 +119,14 @@ function buildControls() {
       summarize: () => chartState.stats.size === STAT_DEFS.length ? "all stats" : chartState.stats.size <= 2 ? [...chartState.stats].map((k) => STAT_DEFS.find((d) => d.key === k).label).join(", ") : `${chartState.stats.size} stats`,
       onChange: drawChart,
     }));
+  // Eval-model filter (multi-model runs only): each selected model is a series, coloured + shaped by model.
+  if (multiModel()) host.append(dropdown({
+    label: "models", multi: true, groupsDefs: [{ items: allModels().map((m) => ({ key: m, label: shortModel(m) })) }],
+    isOn: (k) => chartState.models.has(k),
+    pick: (k) => { chartState.models.has(k) ? chartState.models.delete(k) : chartState.models.add(k); if (!chartState.models.size) chartState.models.add(k); },
+    summarize: () => { const n = chartState.models.size, t = allModels().length; return n === t ? "all models" : n === 1 ? shortModel([...chartState.models][0]) : `${n}/${t} models`; },
+    onChange: drawChart,
+  }));
 }
 
 // regime = run; iteration = round
@@ -119,14 +148,34 @@ function computeRegimes() {
   return regimes;
 }
 
+// Series for the chart. Only the TRAIN suite is a per-round trajectory (holdout is seed+champion only,
+// not charted here). With ONE model there's a single green train line; with MULTIPLE, each model is its
+// own series — colour + marker shape encode the model (stable identity) and markers are fanned a few px
+// (dodge) so co-located points don't fully overlap.
+const CONDDEF = { train: [{ key: "train", conds: ["train"], dash: "" }] };
+const COND_COLOR = { train: "#22c55e" };
 function buildSeries() {
-  const groups =
-    chartState.type === "both" ? [{ key: "train", color: "#22c55e", conds: ["train"] }, { key: "test", color: "#f59e0b", conds: ["test"] }]
-    : chartState.type === "difference" ? [{ key: "difference", color: "#3b82f6", conds: ["train", "test"], diff: true }]
-    : chartState.type === "test" ? [{ key: "test", color: "#f59e0b", conds: ["test"] }]
-    : [{ key: "train", color: "#22c55e", conds: ["train"] }];
+  const condDefs = CONDDEF[chartState.type] || CONDDEF.train;
   const statKeys = STAT_DEFS.filter((s) => chartState.stats.has(s.key)).map((s) => s.key);
-  return { groups, statKeys };
+  const sel = selectedModels();
+  const series = [];
+  if (multiModel()) {
+    const k = sel.length, step = 4.5;
+    for (const g of condDefs) for (let mi = 0; mi < sel.length; mi++) {
+      const m = sel[mi], st = modelStyle(m);
+      series.push({
+        key: `${g.key}::${m}`, label: `${condDefs.length > 1 ? g.key + " · " : ""}${shortModel(m)}`,
+        color: st.color, shape: st.shape, dash: g.dash, dodge: k > 1 ? (mi - (k - 1) / 2) * step : 0,
+        conds: g.conds, model: m,
+      });
+    }
+  } else {
+    for (const g of condDefs) series.push({
+      key: g.key, label: condDefs.length > 1 ? g.key : "", color: COND_COLOR[g.key] || "#3b82f6",
+      shape: "circle", dash: "", dodge: 0, conds: g.conds, model: null,
+    });
+  }
+  return { condDefs, statKeys, series, sel };
 }
 
 function effectiveSel(regimes) {
@@ -136,43 +185,82 @@ function effectiveSel(regimes) {
   return regimes.length ? regimes[regimes.length - 1].key : "all";
 }
 
-function buildRegimeControl(regimes) {
-  const host = $("#regime-controls");
+// The no-skill floor card (skill-eval's skill/control/difference, adapted): off · floor (overlay the bare
+// agent's flat reference) · improvement (plot skill − floor, the lift the skill adds). Run navigation moved
+// to clicking a faceted panel + the "‹ all runs" back button, so this card replaces the old run selector.
+const FLOOR_OPTS = [
+  { key: "off", label: "off" },
+  { key: "show", label: "baseline" },
+  { key: "diff", label: "improvement" },
+];
+function buildFloorControl() {
+  const host = $("#floor-controls");
   if (!host) return;
   host.innerHTML = "";
-  const opts = [{ key: "all", label: "all (faceted)" }, ...regimes.map((r) => ({ key: r.key, label: `run ${r.run.id.slice(0, 8)} (${r.iters.length}rd)` }))];
-  host.append(dropdown({
-    label: "show", multi: false, groupsDefs: [{ items: opts }],
-    isOn: (k) => effectiveSel(regimes) === k,
-    pick: (k) => { chartState.regimeSel = k; },
-    summarize: () => { const k = effectiveSel(regimes); return opts.find((o) => o.key === k)?.label ?? "latest"; },
+  host.append(segToggle({
+    label: "show", options: FLOOR_OPTS,
+    current: () => chartState.floor,
+    pick: (k) => { chartState.floor = k; },
     onChange: drawChart,
   }));
+  host.append(el("div", { class: "floor-note" }, "the bare agent (no skill) on the suite, measured once per run at the seed — one flat reference per eval model."));
+}
+
+// The per-(run, model) floor value for the active metric: the mean of md.fn over that run+model's control
+// cells. model=null pools all of the run's control cells (the single-model case). null when none exist.
+function floorValue(runId, model, md) {
+  const vals = CONTROL
+    .filter((c) => c.run_id === runId && (!model || c.model === model))
+    .map((c) => md.fn(c))
+    .filter((v) => v != null && Number.isFinite(v));
+  return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+}
+
+// Shift a computeStats() result by a constant (skill − floor): the location stats move, spread (sd) and n
+// don't. Used to render the "improvement over floor" view without re-aggregating the raw cells.
+function shiftStats(s, d) {
+  if (!s) return s;
+  const o = { ...s };
+  for (const k of ["mean", "median", "min", "max", "q1", "q3"]) if (o[k] != null) o[k] += d;
+  return o;
 }
 
 function drawChart() {
   const area = $("#chart-area"), caption = $("#chart-caption"), legendBox = $("#chart-legend"), toolbar = $("#chart-toolbar");
   const tip = $("#chart-tip"); if (tip) tip.hidden = true;
-  const setEmpty = (msg) => { area.classList.remove("faceted"); area.innerHTML = `<div class="empty">${msg}</div>`; caption.textContent = ""; legendBox.innerHTML = ""; const rc = $("#regime-controls"); if (rc) rc.innerHTML = ""; };
+  const setEmpty = (msg) => { area.classList.remove("faceted"); area.innerHTML = `<div class="empty">${msg}</div>`; caption.textContent = ""; legendBox.innerHTML = ""; };
   if (!DATA.rows.length) return setEmpty("No completed evaluations yet for this skill.");
   const regimes = computeRegimes();
-  buildRegimeControl(regimes);
   if (!regimes.length) return setEmpty("No data for this selection.");
   const sel = effectiveSel(regimes);
 
-  const { groups, statKeys } = buildSeries();
+  const { condDefs, statKeys } = buildSeries();
   const md = metricDef();
-  const typeLabel = { train: "train", test: "test (holdout)", both: "train vs test", difference: "train − test" }[chartState.type];
-  const baseTitle = `${md.label} — ${typeLabel}`;
+  let baseTitle = md.label;
+  if (chartState.floor === "show") baseTitle += " + baseline";
+  else if (floorDiff()) baseTitle += " — improvement over baseline";
   const titleHtml = baseTitle.charAt(0).toUpperCase() + baseTitle.slice(1);
 
   // legend
   const swLine = (dash, color) => `<svg class="leg-sw" width="30" height="12"><line x1="1" y1="6" x2="29" y2="6" stroke="${color}" stroke-width="2.3" stroke-dasharray="${dash}"/></svg>`;
-  let lg = `<div class="leg-h">series</div>`;
-  for (const g of groups) lg += `<div class="leg-item">${swLine("", g.color)}<span>${g.key}</span></div>`;
+  const swMark = (st) => `<svg class="leg-sw" width="30" height="12"><line x1="1" y1="6" x2="29" y2="6" stroke="${st.color}" stroke-width="2.3"/>${markerShape(st.shape, 15, 6, 3.2, `fill="${st.color}"`)}</svg>`;
+  const swZig = (color) => `<svg class="leg-sw" width="30" height="12">${zigzagLine(2, 28, 6, color, { amp: 3, per: 8, width: 1.6 })}</svg>`;
+  let lg = "";
+  if (multiModel()) {
+    // model = colour + shape; condition = line texture (kept as two compact legend sections).
+    lg += `<div class="leg-h">model</div>`;
+    for (const m of selectedModels()) lg += `<div class="leg-item">${swMark(modelStyle(m))}<span>${shortModel(m)}</span></div>`;
+    if (condDefs.length > 1) { lg += `<div class="leg-h">condition</div>`; for (const g of condDefs) lg += `<div class="leg-item">${swLine(g.dash, "#e2e8f0")}<span>${g.key}</span></div>`; }
+  } else {
+    lg += `<div class="leg-h">series</div>`;
+    for (const g of condDefs) lg += `<div class="leg-item">${swLine("", COND_COLOR[g.key] || "#3b82f6")}<span>${g.key}</span></div>`;
+  }
   const dashGroups = new Map();
   for (const sk of statKeys) { const d = STAT_DEFS.find((x) => x.key === sk); if (!dashGroups.has(d.dash)) dashGroups.set(d.dash, []); dashGroups.get(d.dash).push(d.label); }
   if (dashGroups.size) { lg += `<div class="leg-h">line style</div>`; for (const [dash, labels] of dashGroups) lg += `<div class="leg-item">${swLine(dash, "#e2e8f0")}<span>${labels.join(" / ")}</span></div>`; }
+  // Baseline key: the flat reference (show) or the zero line it becomes under "improvement".
+  if (chartState.floor === "show") { lg += `<div class="leg-h">reference</div><div class="leg-item">${swZig(multiModel() ? "#e2e8f0" : "#f59e0b")}<span>baseline (no skill)${multiModel() ? " · per model" : ""}</span></div>`; }
+  else if (floorDiff()) { lg += `<div class="leg-h">reference</div><div class="leg-item">${swLine("4,3", "#64748b")}<span>0 = baseline</span></div>`; }
   legendBox.innerHTML = lg;
 
   const backBtn = $("#chart-back");
@@ -212,7 +300,7 @@ function fmtYMag(v) {
   return Math.abs(v) >= 1000 ? fmtTokens(v) : Number.isInteger(v) ? String(v) : v.toFixed(2);
 }
 function fmtY(v) {
-  if (chartState.type === "difference") { const s = v > 0 ? "+" : v < 0 ? "-" : ""; return `Δ${s}${fmtYMag(Math.abs(v))}`; }
+  if (floorDiff()) { const s = v > 0 ? "+" : v < 0 ? "-" : ""; return `Δ${s}${fmtYMag(Math.abs(v))}`; }
   return fmtYMag(v);
 }
 function fmtStat(v) {
@@ -237,35 +325,43 @@ function memberBlock(title, members, sk) {
 function renderRegimePanel(host, regime, { interactive }) {
   const area = host.querySelector(".rg-svg");
   const iters = regime.iters;
-  const { groups, statKeys } = buildSeries();
+  const { series, statKeys } = buildSeries();
   const md = metricDef();
 
-  const memberize = (rows, conds) => rows.filter((r) => conds.includes(r.condition)).map((r) => ({ label: `${r.task} · rep ${r.replicate}`, value: md.fn(r) })).filter((m) => m.value != null && Number.isFinite(m.value));
+  const memberize = (rows, conds, model) => rows.filter((r) => conds.includes(r.condition) && (!model || r.model === model)).map((r) => ({ label: `${r.task} · rep ${r.replicate}`, value: md.fn(r) })).filter((m) => m.value != null && Number.isFinite(m.value));
+
+  // Per-series no-skill floor for THIS run (one per model). In "improvement" mode every value is the
+  // skill minus its model's floor (computeStats shifts by the constant); a series with no floor drops out.
+  const diff = floorDiff();
+  const floorBySeries = {};
+  for (const s of series) floorBySeries[s.key] = floorValue(regime.run.id, s.model, md);
 
   const perIter = iters.map((it) => {
     const out = {};
-    for (const g of groups) {
-      if (g.diff) {
-        const trainM = memberize(it.rows, ["train"]);
-        const testM = memberize(it.rows, ["test"]);
-        const ts = computeStats(trainM.map((m) => m.value));
-        const es = computeStats(testM.map((m) => m.value));
-        out[g.key] = { stats: diffStats(ts, es), diff: true, trainM, testM, ts, es };
-      } else {
-        const mem = memberize(it.rows, g.conds);
-        out[g.key] = { stats: computeStats(mem.map((m) => m.value)), members: mem };
+    for (const s of series) {
+      const mem = memberize(it.rows, s.conds, s.model);
+      let stats = computeStats(mem.map((m) => m.value)), members = mem;
+      if (diff) {
+        const f = floorBySeries[s.key];
+        if (f == null || stats == null) { stats = null; members = []; }
+        else { stats = shiftStats(stats, -f); members = mem.map((m) => ({ ...m, value: m.value - f })); }
       }
+      out[s.key] = { stats, members };
     }
     return out;
   });
 
   const n = iters.length;
   let yLo = Infinity, yHi = -Infinity;
-  for (const st of perIter) for (const g of groups) { const ss = st[g.key]?.stats; if (!ss) continue; for (const k of statKeys) { const v = ss[k]; if (v != null) { yLo = Math.min(yLo, v); yHi = Math.max(yHi, v); } } }
-  if (!Number.isFinite(yLo)) { area.innerHTML = `<div class="empty" style="padding:1rem">No data for this selection.</div>`; return; }
+  for (const st of perIter) for (const s of series) { const ss = st[s.key]?.stats; if (!ss) continue; for (const k of statKeys) { const v = ss[k]; if (v != null) { yLo = Math.min(yLo, v); yHi = Math.max(yHi, v); } } }
+  // "floor" overlay: pull the flat reference line(s) into view even when they sit outside the trajectory.
+  if (chartState.floor === "show") for (const s of series) { const f = floorBySeries[s.key]; if (f != null) { yLo = Math.min(yLo, f); yHi = Math.max(yHi, f); } }
+  // In "improvement" mode a run with no floor leaves every series empty — say so rather than draw a bare axis.
+  if (!Number.isFinite(yLo)) { area.innerHTML = `<div class="empty" style="padding:1rem">${diff ? "No baseline data for this run." : "No data for this selection."}</div>`; return; }
+  if (diff) { yLo = Math.min(yLo, 0); yHi = Math.max(yHi, 0); } // keep the 0 (= no-skill) line in frame
   if (yLo === yHi) { yLo -= 1; yHi += 1; }
   let yBase;
-  if (chartState.metric === "score" && chartState.type !== "difference") yBase = [0, 100];
+  if (chartState.metric === "score" && !diff) yBase = [0, 100];
   else { const yt0 = niceTicks(yLo, yHi, 5); yBase = [yt0[0], yt0[yt0.length - 1]]; }
   const xBase = n > 1 ? [-0.4, n - 1 + 0.4] : [-0.6, 0.6];
 
@@ -291,9 +387,9 @@ function renderRegimePanel(host, regime, { interactive }) {
   const cullBox = { xmin: padL - 16, xmax: padL + plotW + 16, ymin: padT - clipPad - 16, ymax: padT + plotH + clipPad + 16 };
   const inBox = (x, y) => x >= cullBox.xmin && x <= cullBox.xmax && y >= cullBox.ymin && y <= cullBox.ymax;
 
-  const bandPath = (gk, loK, hiK, color, opacity) => {
+  const bandPath = (gk, loK, hiK, color, opacity, dodge = 0) => {
     const top = [], bot = [];
-    perIter.forEach((st, i) => { const s = st[gk]?.stats; if (s && s[loK] != null && s[hiK] != null) { top.push({ x: sx(i), y: sy(s[hiK]) }); bot.push({ x: sx(i), y: sy(s[loK]) }); } });
+    perIter.forEach((st, i) => { const s = st[gk]?.stats; if (s && s[loK] != null && s[hiK] != null) { top.push({ x: sx(i) + dodge, y: sy(s[hiK]) }); bot.push({ x: sx(i) + dodge, y: sy(s[loK]) }); } });
     if (!top.length) return "";
     const ring = clipPolyToBox(top.concat(bot.reverse()), cullBox);
     if (ring.length < 3) return "";
@@ -311,12 +407,12 @@ function renderRegimePanel(host, regime, { interactive }) {
     const step = Math.max(1, Math.ceil((i1 - i0 + 1) / Math.max(1, Math.floor(plotW / 70))));
     for (let i = i0; i <= i1; i += step) {
       const x = sx(i);
-      a += `<line x1="${x.toFixed(1)}" y1="${padT}" x2="${x.toFixed(1)}" y2="${(padT + plotH).toFixed(1)}" class="grid gridx"/><text x="${x.toFixed(1)}" y="${(padT + plotH + 16).toFixed(1)}" class="xtick">round ${iters[i].round}</text>`;
+      a += `<line x1="${x.toFixed(1)}" y1="${padT}" x2="${x.toFixed(1)}" y2="${(padT + plotH).toFixed(1)}" class="grid gridx"/><text x="${x.toFixed(1)}" y="${(padT + plotH + 16).toFixed(1)}" class="xtick">round ${dispRound(iters[i].round)}</text>`;
     }
     a += `<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${(padT + plotH).toFixed(1)}" class="axisline"/>`;
     a += `<line x1="${padL}" y1="${(padT + plotH).toFixed(1)}" x2="${W - padR}" y2="${(padT + plotH).toFixed(1)}" class="axisline"/>`;
     a += `<text x="${(padL + plotW / 2).toFixed(0)}" y="${(H - 4).toFixed(0)}" class="axis-title">round</text>`;
-    if (chartState.type === "difference" && dom.y0 < 0 && dom.y1 > 0) { const yz = sy(0); a += `<line x1="${padL}" y1="${yz.toFixed(1)}" x2="${W - padR}" y2="${yz.toFixed(1)}" class="zeroline"/>`; }
+    if (diff && dom.y0 < 0 && dom.y1 > 0) { const yz = sy(0); a += `<line x1="${padL}" y1="${yz.toFixed(1)}" x2="${W - padR}" y2="${yz.toFixed(1)}" class="zeroline"/>`; }
     axesG.innerHTML = a;
   }
 
@@ -324,23 +420,39 @@ function renderRegimePanel(host, regime, { interactive }) {
   function renderPlot() {
     let p = "", hits = "";
     hitPoints = [];
-    for (const g of groups) {
-      if (chartState.stats.has("min") && chartState.stats.has("max")) p += bandPath(g.key, "min", "max", g.color, 0.08);
-      if (chartState.stats.has("q1") && chartState.stats.has("q3")) p += bandPath(g.key, "q1", "q3", g.color, 0.16);
+    for (const s of series) {
+      if (chartState.stats.has("min") && chartState.stats.has("max")) p += bandPath(s.key, "min", "max", s.color, 0.08, s.dodge);
+      if (chartState.stats.has("q1") && chartState.stats.has("q3")) p += bandPath(s.key, "q1", "q3", s.color, 0.16, s.dodge);
     }
-    for (const g of groups) {
+    // No-skill floor: a flat reference line per series (model), beneath the trajectory. Zigzag texture so it
+    // reads apart from the skill line; model colour in multi-model, amber otherwise. (Clipped by the plot.)
+    if (chartState.floor === "show") {
+      for (const s of series) {
+        const f = floorBySeries[s.key];
+        if (f == null) continue;
+        const y = sy(f);
+        if (y < padT - clipPad - 4 || y > padT + plotH + clipPad + 4) continue;
+        p += zigzagLine(padL, padL + plotW, y, multiModel() ? s.color : "#f59e0b", { amp: 2.4, per: 9, width: 1.5, opacity: 0.85 });
+      }
+    }
+    const isTest = (s) => s.conds.length === 1 && s.conds[0] === "test";
+    for (const s of series) {
+      const dodge = s.dodge || 0;
+      const hollow = multiModel() && isTest(s); // test markers hollow so condition also reads on the dots
       for (const sk of statKeys) {
         const def = STAT_DEFS.find((d) => d.key === sk);
+        const dash = def.dash || s.dash; // stat texture wins; else condition texture (train solid / test dashed)
         const pts = [];
-        perIter.forEach((st, i) => { const v = st[g.key]?.stats?.[sk]; if (v != null) pts.push({ x: sx(i), y: sy(v), i }); });
+        perIter.forEach((st, i) => { const v = st[s.key]?.stats?.[sk]; if (v != null) pts.push({ x: sx(i) + dodge, y: sy(v), i }); });
         if (!pts.length) continue;
         const isMean = sk === "mean", isMedian = sk === "median";
         const sw = isMean ? 2.4 : isMedian ? 2 : 1.4, op = isMean ? 1 : isMedian ? 0.95 : 0.82;
-        for (const run of clipPolylineRuns(pts, cullBox)) p += `<polyline points="${run.map((q) => `${q.x.toFixed(1)},${q.y.toFixed(1)}`).join(" ")}" fill="none" stroke="${g.color}" stroke-width="${sw}" stroke-dasharray="${def.dash}" opacity="${op}"/>`;
+        for (const run of clipPolylineRuns(pts, cullBox)) p += `<polyline points="${run.map((q) => `${q.x.toFixed(1)},${q.y.toFixed(1)}`).join(" ")}" fill="none" stroke="${s.color}" stroke-width="${sw}" stroke-dasharray="${dash}" opacity="${op}"/>`;
+        const fillAttr = hollow ? `fill="#0f172a" stroke="${s.color}" stroke-width="1.6"` : `fill="${s.color}"`;
         for (const q of pts) {
           if (!inBox(q.x, q.y)) continue;
-          p += markerShape("circle", q.x, q.y, isMean ? 3.2 : 2.4, `fill="${g.color}"`);
-          if (interactive) { hits += `<circle class="pt" cx="${q.x.toFixed(1)}" cy="${q.y.toFixed(1)}" r="9" fill="transparent"/>`; hitPoints.push({ x: q.x, y: q.y, ds: { g: g.key, i: q.i, sk } }); }
+          p += markerShape(s.shape, q.x, q.y, isMean ? 3.2 : 2.4, fillAttr);
+          if (interactive) { hits += `<circle class="pt" cx="${q.x.toFixed(1)}" cy="${q.y.toFixed(1)}" r="9" fill="transparent"/>`; hitPoints.push({ x: q.x, y: q.y, ds: { g: s.key, i: q.i, sk } }); }
         }
       }
     }
@@ -409,20 +521,21 @@ function renderRegimePanel(host, regime, { interactive }) {
       if (hp.el) hp.el.classList.add("sel");
       const rich = perIter[hp.ds.i]?.[hp.ds.g];
       const it = iters[hp.ds.i];
-      const g = groups.find((x) => x.key === hp.ds.g);
+      const g = series.find((x) => x.key === hp.ds.g);
       const sk = hp.ds.sk;
       const statLabel = STAT_DEFS.find((s) => s.key === sk).label;
-      let body;
-      if (rich?.diff) body = `<div class="tip-row"><b>${statLabel} Δ</b>: ${fmtStat(rich.stats?.[sk])}</div><div class="tip-sub">train ${fmtStat(rich.ts?.[sk])} − test ${fmtStat(rich.es?.[sk])}</div>` + memberBlock("train cells", rich.trainM, sk) + memberBlock("test cells", rich.testM, sk);
-      else body = `<div class="tip-row"><b>${statLabel}</b>: ${fmtStat(rich?.stats?.[sk])}</div>` + memberBlock("cells", rich?.members, sk);
-      tip.innerHTML = `<div class="tip-h">${md.label} · ${hp.ds.g}</div><div class="tip-sub">run ${regime.run.id.slice(0, 8)} · round ${it.round}</div>${body}<button type="button" class="tip-open">open round ${it.round} in Run Analysis →</button>`;
+      const f = diff ? floorBySeries[hp.ds.g] : null;
+      const body = `<div class="tip-row"><b>${statLabel}${diff ? " Δ" : ""}</b>: ${fmtStat(rich?.stats?.[sk])}</div>`
+        + (diff && f != null ? `<div class="tip-sub">skill − baseline (${fmtStat(f)})</div>` : "")
+        + memberBlock("cells", rich?.members, sk);
+      tip.innerHTML = `<div class="tip-h">${md.label}${diff ? " · Δ vs baseline" : ""} · ${g?.label || hp.ds.g}</div><div class="tip-sub">run ${regime.run.id.slice(0, 8)} · round ${dispRound(it.round)}</div>${body}<button type="button" class="tip-open">open round ${dispRound(it.round)} in Round Analysis →</button>`;
       tip.hidden = false;
       const cr = hp.el.getBoundingClientRect(), mr = $(".chart-main").getBoundingClientRect();
       let left = cr.right - mr.left + 12; if (left + tip.offsetWidth > mr.width) left = cr.left - mr.left - tip.offsetWidth - 12;
       let top = clamp(cr.top - mr.top + cr.height / 2 - tip.offsetHeight / 2, 4, Math.max(4, mr.height - tip.offsetHeight - 4));
       tip.style.left = Math.max(4, left) + "px"; tip.style.top = top + "px";
       const ob = tip.querySelector(".tip-open");
-      if (ob) ob.onclick = (ev) => { ev.stopPropagation(); tip.hidden = true; CTX.go("run", { run: regime.run.id, round: it.round, split: g.diff ? "train" : g.conds[0] }); };
+      if (ob) ob.onclick = (ev) => { ev.stopPropagation(); tip.hidden = true; CTX.go("run", { run: regime.run.id, round: it.round, split: g.conds[0] }); };
     });
   }
 

@@ -27,13 +27,13 @@ CREATE TABLE IF NOT EXISTS runs (
   suite         TEXT,
   holdout       TEXT,
   model         TEXT,
+  models        TEXT,
   mutator_model TEXT,
   replicates    INTEGER,
   weights_json  TEXT,
   seed_hash     TEXT,
-  ref_cost      REAL,
-  ref_steps     REAL,
   status        TEXT,
+  launch_json   TEXT,
   created_at    TEXT,
   ended_at      TEXT
 );
@@ -114,6 +114,18 @@ export function openDb(dbPath) {
   db.exec("PRAGMA journal_mode = WAL;");
   db.exec("PRAGMA busy_timeout = 5000;");
   db.exec(DDL);
+  // Migration: the per-run eval-model SET (comma-joined). `model` stays the primary/headline model for
+  // back-compat single-model queries; `models` records every model the average composite gates on.
+  try { db.exec(`ALTER TABLE runs ADD COLUMN models TEXT`); } catch {}
+  // Migration: launch_json — the exact replay spec (skill dir, suite/holdout, models, replicates, mutator
+  // model, sandbox, run-nonce) the loop was started with. The "Add rounds" (additive) launcher replays it
+  // verbatim with a higher --rounds so it RESUMES the same run id instead of forking a new one.
+  try { db.exec(`ALTER TABLE runs ADD COLUMN launch_json TEXT`); } catch {}
+  // Migration: rounds_target — the run's round CAP. The loop runs mutation rounds until it reaches this,
+  // re-reading it each round; "Add rounds" RAISES it (server-side), so a running loop simply continues to
+  // the higher cap (no second process) and a finished run is resumed toward it. NULL for legacy runs → the
+  // loop falls back to its --rounds arg.
+  try { db.exec(`ALTER TABLE runs ADD COLUMN rounds_target INTEGER`); } catch {}
   return new Db(db);
 }
 
@@ -144,8 +156,8 @@ class Db {
     this.db
       .prepare(
         `INSERT OR REPLACE INTO runs
-           (id, suite, holdout, model, mutator_model, replicates, weights_json, seed_hash,
-            ref_cost, ref_steps, status, created_at, ended_at)
+           (id, suite, holdout, model, models, mutator_model, replicates, weights_json, seed_hash,
+            status, launch_json, created_at, ended_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
@@ -153,27 +165,47 @@ class Db {
         run.suite ?? null,
         run.holdout ?? null,
         run.model ?? null,
+        run.models ? (Array.isArray(run.models) ? run.models.join(",") : run.models) : (run.model ?? null),
         run.mutatorModel ?? null,
         run.replicates ?? null,
         run.weights ? JSON.stringify(run.weights) : null,
         run.seedHash ?? null,
-        run.refCost ?? null,
-        run.refSteps ?? null,
         run.status ?? "running",
+        run.launchJson ? (typeof run.launchJson === "string" ? run.launchJson : JSON.stringify(run.launchJson)) : null,
         run.createdAt ?? nowIso(),
         run.endedAt ?? null
       );
     return run.id;
   }
 
-  updateRunRef(id, { seedHash, refCost, refSteps }) {
-    this.db
-      .prepare(`UPDATE runs SET seed_hash = COALESCE(?, seed_hash), ref_cost = ?, ref_steps = ? WHERE id = ?`)
-      .run(seedHash ?? null, refCost ?? null, refSteps ?? null, id);
-  }
-
   finishRun(id, status = "complete", endedAt = nowIso()) {
     this.db.prepare(`UPDATE runs SET status = ?, ended_at = ? WHERE id = ?`).run(status, endedAt, id);
+  }
+
+  // Re-open a previously-finished run as 'running' (the "Add rounds" / resume path). The dashboard gates
+  // the live launch stream + the banner on the run's status, so a resumed run must read as running again
+  // until finishRun settles it back to 'complete'. Clears ended_at so it shows as in-progress.
+  markRunRunning(id) {
+    this.db.prepare(`UPDATE runs SET status = 'running', ended_at = NULL WHERE id = ?`).run(id);
+  }
+
+  // The run's round CAP (target) — see the rounds_target migration. NULL if unset (legacy / pre-feature).
+  roundsTarget(id) {
+    const r = this.db.prepare(`SELECT rounds_target FROM runs WHERE id = ?`).get(id);
+    return r && r.rounds_target != null ? r.rounds_target : null;
+  }
+
+  // Raise the cap to at least `target` (monotonic — MAX never lowers it, so a write can't cap a running
+  // loop below where it already is). Used by the loop at start and by "Add rounds" to extend a run.
+  bumpRoundsTarget(id, target) {
+    this.db.prepare(`UPDATE runs SET rounds_target = MAX(COALESCE(rounds_target, 0), ?) WHERE id = ?`).run(target, id);
+  }
+
+  // Set the cap to an EXACT value (may LOWER it). The round control's "remove" / "stop" use this to make a
+  // running loop finish early: the loop re-reads rounds_target each round, so lowering it ends the loop at
+  // the next round boundary — right before the next mutation. (bumpRoundsTarget only ever raises.)
+  setRoundsTarget(id, target) {
+    this.db.prepare(`UPDATE runs SET rounds_target = ? WHERE id = ?`).run(target, id);
   }
 
   // ---- attempts (the change history) ---------------------------------------
@@ -257,6 +289,18 @@ class Db {
       for (const c of cellList) ins.run(evalId, c.condition, c.task, c.replicate);
     });
     return evalId;
+  }
+
+  // Seed additional 'pending' cells onto an EXISTING evaluation — the no-skill-floor top-up (design v3
+  // §4.2): a seed eval a prior floor-off run already completed `['skill']`-only must gain its `control`
+  // cells when --floor is later turned on. INSERT OR IGNORE so the already-complete skill cells are
+  // untouched; the caller then runs only the new cells (skip = the complete ones) and re-finishes.
+  addCells(evalId, { model, replicates, conditions, tasks }) {
+    const cellList = enumerateCells({ matrix: { models: [model], conditions, replicates } }, tasks);
+    const ins = this.db.prepare(
+      `INSERT OR IGNORE INTO cells (eval_id, condition, task, replicate, status) VALUES (?, ?, ?, ?, 'pending')`
+    );
+    this.transaction(() => { for (const c of cellList) ins.run(evalId, c.condition, c.task, c.replicate); });
   }
 
   setCellStatus(evalId, cell, status) {
@@ -383,6 +427,14 @@ class Db {
   }
   runById(id) {
     return this.db.prepare(`SELECT * FROM runs WHERE id = ?`).get(id) ?? null;
+  }
+  // Delete a run + its attempts (the change history). Evaluations / cells / tests / genomes are shared
+  // across runs (content-addressed cache + genome store), so they're deliberately NOT touched here.
+  deleteRun(runId) {
+    this.transaction(() => {
+      this.db.prepare(`DELETE FROM attempts WHERE run_id = ?`).run(runId);
+      this.db.prepare(`DELETE FROM runs WHERE id = ?`).run(runId);
+    });
   }
   latestRun() {
     return this.db.prepare(`SELECT * FROM runs ORDER BY created_at DESC LIMIT 1`).get() ?? null;

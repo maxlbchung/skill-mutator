@@ -1,151 +1,113 @@
-// Home — pick the skill (nav), launch a mutation run by hand (a right-sidebar drawer popup), and watch
-// the current run's cycle timeline live. Only the banner / launches / timeline / curve regions repaint
-// on the 1.5s poll; the timeline is the live surface (the launch form lives in the drawer, on demand).
+// Home — the landing / management page. Browse every skill and its runs, start a new mutation run, open
+// a run on the Dashboard (the live timeline), or delete a finished run. The nav's skill/run pickers still
+// work globally; this page is the fuller browse-and-manage surface. Static render + a signature-guarded
+// live refresh so a run that finishes flips from "running" to "complete" without a manual reload.
 
-import { $, el, f4, apiPost, fmtWhen } from "../lib/util.js";
-import { nodeCard, curve, openNodeDrawer } from "../lib/components.js";
+import { $, el, apiPost, fmtWhen, shortModel, f4, dispRound } from "../lib/util.js";
+import { openLaunchDrawer } from "../lib/launcher.js";
 
-let selectedRound = null;
+// Signature of everything the page renders (run set + statuses + rounds) — the live tick re-renders only
+// when this changes, so an idle poll never rebuilds the list (and never resets an armed delete button).
+function sigOf(ctx) {
+  return (ctx.store.runs || []).map((r) => `${r.id}:${r.status}:${r.rounds_total}:${r.champion?.composite ?? ""}`).join("|");
+}
+let _sig = "";
 
 export async function render(root, ctx) {
-  if (!root.querySelector(".home-page")) buildSkeleton(root, ctx);
-  updateBanner(ctx);
-  updateLaunches(ctx);
-  updateTimeline(ctx);
-}
-
-// Live tick (poll): refresh the dynamic regions IN PLACE without a full re-render, preserving the page
-// scroll and the timeline's horizontal scroll so a live run doesn't yank the view every 1.5s.
-export function tick(ctx) {
-  if (!document.querySelector(".home-page")) return; // not built yet (route hasn't rendered)
-  const y = window.scrollY, x = window.scrollX;
-  updateBanner(ctx);
-  updateLaunches(ctx);
-  updateTimeline(ctx);
-  window.scrollTo(x, y);
-}
-
-function buildSkeleton(root, ctx) {
+  _sig = sigOf(ctx);
   root.innerHTML = "";
-  root.append(el("div", { class: "home-page" },
-    el("div", { id: "home-banner" }),
-    el("div", { class: "home-toolbar" },
-      el("button", { class: "btn-primary", onclick: () => openLaunchDrawer(ctx) }, "▶ Run a mutation")),
-    el("div", { id: "home-launches" }),
-    el("div", { class: "section-head" }, "Run timeline"),
-    el("div", { id: "home-timeline" }),
-    el("div", { class: "section-head" }, "Optimization curve"),
-    el("div", { id: "home-curve" })));
-}
+  const skills = ctx.store.skills || [];
+  const page = el("div", { class: "home-manage" });
 
-// ── launch form (right-sidebar drawer popup) ──────────────────────────────────
-function openLaunchDrawer(ctx) {
-  const cfg = ctx.store.cfg || {};
-  const suites = Object.keys(cfg.suites || {});
-  const models = cfg.models || [];
-  const seeds = cfg.seeds || [];
-  const opt = (v, label, sel) => el("option", { value: v, ...(sel ? { selected: "" } : {}) }, label ?? v);
+  page.append(el("div", { class: "hm-head" },
+    el("div", { class: "hm-head-text" },
+      el("div", { class: "hm-brand" }, "skill‑mutator"),
+      el("h2", { class: "hm-title" }, "Skills & runs"),
+      el("div", { class: "sub" }, "Open a run on the Dashboard, start a new mutation, or delete a finished run.")),
+    el("button", { class: "btn-primary", onclick: () => openLaunchDrawer(ctx) }, "▶ New run")));
 
-  const seedSel = el("select", {}, ...seeds.map((s, i) => opt(s.dir, `${s.name} — ${s.description || s.dir}`, i === 0)));
-  const suiteSel = el("select", {}, ...suites.map((s, i) => opt(s, s, i === 0)));
-  const holdoutSel = el("select", {}, opt("", "(none)", true), ...suites.map((s) => opt(s, s)));
-  const modelSel = el("select", {}, ...models.map((m) => opt(m, m, m === cfg.model)));
-  const mutSel = el("select", {}, ...models.map((m) => opt(m, m, m === cfg.mutatorModel)));
-  const reps = el("input", { type: "number", min: "1", max: "20", value: String(cfg.replicates ?? 5) });
-  const rounds = el("input", { type: "number", min: "1", max: "50", value: String(cfg.rounds ?? 8) });
-  const keepChk = el("input", { type: "checkbox" });
-  const status = el("div", { class: "lf-status" });
-
-  const field = (label, control) => el("label", { class: "lf-field" }, el("span", { class: "lf-label" }, label), control);
-
-  const start = el("button", { class: "btn-primary", onclick: async () => {
-    const body = {
-      real: true, skillDir: seedSel.value || null, suite: suiteSel.value, holdout: holdoutSel.value || null,
-      model: modelSel.value, mutatorModel: mutSel.value, replicates: Number(reps.value) || undefined,
-      rounds: Number(rounds.value) || undefined, keep: keepChk.checked,
-    };
-    status.textContent = "starting…"; status.className = "lf-status";
-    try {
-      const res = await apiPost("/api/launch", body);
-      if (!res.ok) { status.textContent = "✗ " + res.error; status.className = "lf-status err"; return; }
-      status.textContent = `✓ started — ${res.launch.cmd}`; status.className = "lf-status ok";
-      setTimeout(() => { ctx.closeDrawer(); ctx.reload(); }, 700);
-    } catch (e) { status.textContent = "✗ " + (e?.message || e); status.className = "lf-status err"; }
-  } }, "▶ Start run");
-
-  const nodes = [
-    el("h3", {}, "Run a mutation"),
-    el("div", { class: "sub" }, "Configure and start a mutation run (run.mjs). This spends tokens."),
-    el("div", { class: "lf-drawer" },
-      field("seed skill", seedSel),
-      field("suite (train)", suiteSel),
-      field("holdout (report-only)", holdoutSel),
-      field("eval model", modelSel),
-      field("mutator model", mutSel),
-      el("div", { class: "lf-row2" }, field("replicates", reps), field("rounds", rounds)),
-      el("label", { class: "lf-check" }, keepChk, el("span", {}, "keep cell artifacts")),
-      start, status),
-  ];
-  ctx.openDrawer(nodes, null);
-}
-
-// ── dynamic regions ───────────────────────────────────────────────────────────
-function updateBanner(ctx) {
-  const host = $("#home-banner");
-  if (!host) return;
-  host.innerHTML = "";
-  const run = ctx.store.run?.run;
-  if (!run) {
-    host.append(el("div", { class: "empty" }, ctx.store.skills.length ? "no run selected" : "no runs yet — start one with “Run a mutation”."));
+  if (!skills.length) {
+    page.append(el("div", { class: "empty" }, "No skills yet — start a mutation run with ▶ New run."));
+    root.append(page);
     return;
   }
-  const champ = run.champion;
-  host.append(el("div", { class: `banner ${run.status === "complete" ? "complete" : ""}` },
-    el("span", { class: "kv" }, "skill ", el("b", {}, run.skill_name || "—")),
-    el("span", { class: "kv" }, "run ", el("b", {}, run.id.slice(0, 12))),
-    el("span", { class: "kv" }, "suite ", el("b", {}, run.suite || "—"), run.holdout ? ` · holdout ${run.holdout}` : ""),
-    el("span", { class: "kv" }, `model ${run.model}`),
-    el("span", { class: "kv" }, `replicates ${run.replicates}`),
-    el("span", { class: "kv" }, "status ", el("b", {}, run.status || "?")),
-    champ ? el("span", { class: "kv" }, "champion ", el("b", {}, `round ${champ.round}`), ` comp ${f4(champ.composite)}`) : null));
+  for (const s of skills) page.append(skillCard(s, ctx));
+  root.append(page);
 }
 
-function updateLaunches(ctx) {
-  const host = $("#home-launches");
-  if (!host) return;
-  // dry runs are noise — only surface real (token-spending) launches.
-  const ls = (ctx.store.launches || []).filter((l) => l.real);
-  host.innerHTML = "";
-  if (!ls.length) return;
-  for (const l of ls) {
-    host.append(el("div", { class: `launch-card ${l.status}` },
-      el("div", { class: "launch-head" },
-        el("span", { class: `launch-dot ${l.status}` }),
-        el("b", {}, l.real ? "REAL" : "dry"),
-        el("span", { class: "mono" }, l.cmd),
-        el("span", { class: "launch-meta" }, `${l.status}${l.code != null ? ` (exit ${l.code})` : ""} · ${fmtWhen(l.startedAt)}`),
-        l.status === "running" ? el("button", { class: "btn-ghost sm", onclick: async () => { await apiPost(`/api/launch/${l.id}/stop`, {}); ctx.reload(); } }, "stop") : null),
-      l.tail?.length ? el("pre", { class: "launch-tail" }, l.tail.slice(-12).join("\n")) : null));
-  }
+// Live refresh: re-render only when the run set / statuses changed (a running run finishing, a new run
+// appearing, a delete elsewhere) — keeps the management list current without yanking anything mid-interaction.
+export function tick(ctx) {
+  const root = $("#page-root");
+  if (!root || !root.querySelector(".home-manage")) return;
+  if (sigOf(ctx) === _sig) return;
+  render(root, ctx);
 }
 
-function updateTimeline(ctx) {
-  const tl = $("#home-timeline"), cv = $("#home-curve");
-  if (!tl || !cv) return;
-  const detail = ctx.store.run;
-  const prevTree = tl.querySelector(".tree");
-  const scrollLeft = prevTree ? prevTree.scrollLeft : 0; // preserve horizontal scroll across the rebuild
-  tl.innerHTML = ""; cv.innerHTML = "";
-  if (!detail || !detail.attempts?.length) { tl.append(el("div", { class: "empty" }, "no rounds yet")); return; }
-  const tree = el("div", { class: "tree" });
-  for (const a of detail.attempts) tree.append(nodeCard(a, { selected: selectedRound === a.round, onClick: () => openNode(ctx, a.round) }));
-  tl.append(tree);
-  tree.scrollLeft = scrollLeft;
-  cv.append(curve(detail.attempts, (round) => openNode(ctx, round)));
+function skillCard(s, ctx) {
+  return el("div", { class: "hm-skill" },
+    el("div", { class: "hm-skill-head" },
+      el("div", { class: "hm-skill-id" },
+        el("span", { class: "hm-skill-name" }, s.name),
+        s.description ? el("span", { class: "hm-skill-desc" }, s.description) : null),
+      el("span", { class: "hm-skill-count" }, `${s.runCount} run${s.runCount === 1 ? "" : "s"}`)),
+    el("div", { class: "hm-runs" }, ...s.runs.map((r) => runRow(r, ctx))));
 }
 
-// ── node popup (shared with Lineage via components.openNodeDrawer) ──────────────
-function openNode(ctx, round) {
-  selectedRound = round;
-  openNodeDrawer(ctx, round);
+function runRow(r, ctx) {
+  const ms = r.models ? r.models.split(",") : (r.model ? [r.model] : []);
+  const champ = r.champion;
+  const statusCls = r.status === "complete" ? "complete" : r.status === "running" ? "running" : "";
+  const open = () => ctx.go("dashboard", { run: r.id });
+
+  const info = el("div", { class: "hm-run-info", onclick: open, title: "open on the Dashboard" },
+    el("span", { class: `hm-run-status ${statusCls}` }, r.status || "—"),
+    el("span", { class: "hm-run-when" }, fmtWhen(r.created_at)),
+    el("span", { class: "hm-run-cell" }, `${r.suite || "—"}${r.holdout ? " / " + r.holdout : ""}`),
+    el("span", { class: "hm-run-cell" }, ms.map(shortModel).join(", ") || "—"),
+    el("span", { class: "hm-run-cell" }, `${r.rounds_total ?? "—"} round${r.rounds_total === 1 ? "" : "s"}`),
+    champ
+      ? el("span", { class: "hm-run-champ" }, `★ round ${dispRound(champ.round)} · comp ${f4(champ.composite)}`)
+      : el("span", { class: "hm-run-cell dim" }, "no champion yet"),
+    el("span", { class: "mono hm-run-id" }, r.id.slice(0, 10)));
+
+  const actions = el("div", { class: "hm-run-actions" },
+    el("button", { class: "btn-ghost sm", onclick: open }, "Open"),
+    deleteButton(r, ctx));
+
+  return el("div", { class: `hm-run ${statusCls}` }, info, actions);
+}
+
+// Two-click inline delete (no native confirm dialog): first click arms ("Confirm?") for 3s, second click
+// deletes. Running runs can't be deleted (the child is still writing) — the button is disabled with a hint.
+function deleteButton(r, ctx) {
+  const running = r.status === "running";
+  const btn = el("button", { class: "btn-ghost sm hm-del", title: running ? "stop the run before deleting it" : "delete this run" }, "Delete");
+  if (running) { btn.disabled = true; return btn; }
+  let armed = false, timer = null;
+  btn.onclick = async (e) => {
+    e.stopPropagation();
+    if (!armed) {
+      armed = true; btn.textContent = "Confirm?"; btn.classList.add("danger");
+      timer = setTimeout(() => { armed = false; btn.textContent = "Delete"; btn.classList.remove("danger"); }, 3000);
+      return;
+    }
+    clearTimeout(timer);
+    btn.textContent = "deleting…"; btn.disabled = true; btn.classList.remove("danger");
+    const fail = (msg) => {
+      console.error("run delete failed:", msg);
+      btn.textContent = "✗ retry"; btn.title = String(msg); btn.classList.add("danger");
+      btn.disabled = false; armed = false;
+    };
+    try {
+      const res = await apiPost(`/api/run/${encodeURIComponent(r.id)}/delete`, {});
+      if (!res.ok) return fail(res.error || "failed"); // e.g. "no such run" (stale server) / "stop the run first"
+      await ctx.reload(); // re-renders the page without the deleted run (applySelection re-picks a run)
+    } catch (err) {
+      // apiPost throws on a non-2xx HTTP status — most often "HTTP 404 — no such run", which means the
+      // running server predates the delete route (a stale, not-actually-restarted dashboard).
+      fail(err?.message || "request error");
+    }
+  };
+  return btn;
 }

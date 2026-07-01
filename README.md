@@ -1,5 +1,27 @@
 # skill-mutator
 
+## Run the site
+
+```sh
+node run.mjs --serve
+```
+
+Starts the dashboard at **http://localhost:5210** (a zero-dep server over `mutator.db`). Add a loop to
+watch it work live, or run it bare to browse an existing run:
+
+```sh
+# Dashboard + a zero-spend dry run of the demo (no tokens):
+node run.mjs --serve --suite clean-train --holdout clean-test
+
+# Just the dashboard over whatever runs already exist:
+node run.mjs --serve
+```
+
+See [The dashboard](#the-dashboard) for the four pages and [Run it — one command](#run-it--one-command)
+for the full launcher.
+
+---
+
 Improves a skill by evolving it against a task suite. A single agent makes one change at a time; each
 change is evaluated and **kept only if it raises a composite score**, otherwise discarded. It's a
 greedy hill-climb with a memory of every attempt.
@@ -62,7 +84,7 @@ scripts/
   sandbox/
     index.js            picks the launcher from config.sandbox
     none.js omnibox.js  "none" (bare process) | "omnigent" (Omnibox wrap)
-  webpages/             the dashboard SPA (4 pages: Home · Run Analysis · Lineage · History)
+  webpages/             the dashboard SPA (4 pages: Home · Round Analysis · Lineage · History)
     app.js index.html app.css   shell: nav + skill/run pickers + hash router + live poll
     lib/                  util.js (dom/fmt/api/router) · charts.js (dropdown/scatter/clip) · components.js
     pages/                home.js · run.js · lineage.js · history.js
@@ -122,16 +144,16 @@ with a **running** run, so an in-progress run shows up even if you launched it e
   holdout / model / replicates / rounds — starts a real run), and watch the current
   run's **timeline of round nodes** (per-stage progress mutation → critic → build → grading → score)
   + the **optimization curve**, live. Click a node → its drawer; a button opens the detailed view.
-- **Run Analysis** — one round on a chosen split (train / holdout): the **mutation** (summary +
+- **Round Analysis** — one round on a chosen split (train / holdout): the **mutation** (summary +
   reasoning + the actual file **diff vs its parent**), the score & verdict vs the incumbent, **round
   vs seed-baseline** comparison bars, the per-test grid, the task×replicate cell grid (drill into a
   cell's build stream / grader result / error log), and a metric scatter over the round's cells.
 - **Lineage** — the champion→seed **ASCII chain** beside an interactive, drag/zoom, collapsible
   **genome tree** (kept genomes on the trunk, rejected/failed candidates as branches). Click a hash to
-  jump to its node or open it in Run Analysis.
+  jump to its node or open it in Round Analysis.
 - **History** — the iteration chart: a run is a regime (its own panel + y-axis), the X axis is the
   round, train vs holdout are the two conditions. Controls for type / metric / stats, zoom/pan, and
-  click-a-point → open that round in Run Analysis.
+  click-a-point → open that round in Round Analysis.
 
 ## Settings — how to choose
 

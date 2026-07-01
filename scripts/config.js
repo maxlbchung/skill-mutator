@@ -38,10 +38,30 @@ const DEFAULTS = {
   rounds: 8,
   maxTurns: 50,
   concurrency: 6,
+  // Per-mutate budget in ms. mutateTimeoutMs is the INITIAL grace (before the mutator's transcript first
+  // grows); mutateHeartbeatMs is the smaller IDLE timeout that takes over once it starts streaming, reset
+  // on every transcript write (see sandbox/watchdog.js). So a mutator that keeps making progress runs as
+  // long as it needs, while a SILENT/stalled one is killed ~heartbeat after its last output instead of
+  // burning the whole initial budget — the observed failure was an agent that emitted nothing for the full
+  // 5 min and got killed only at the flat deadline. A too-tight heartbeat surfaces as `mutate timed out`
+  // REJECTs that waste a round — raise it then. Overridable by --mutate-timeout-ms / --mutate-heartbeat-ms
+  // or SKILL_EVAL_MUTATE_TIMEOUT_MS / SKILL_EVAL_MUTATE_HEARTBEAT_MS.
+  mutateTimeoutMs: 600000,
+  mutateHeartbeatMs: 180000,
   port: 5210,
   sandbox: "none",
+  // The no-skill floor (design v3 §4): opt-in, off by default (honoring "control is not a default"). When
+  // on, round 0 also evaluates the seed with the `control` condition (no skill copied in) per model, giving
+  // a genome-independent reference the dashboard draws as a flat line. Report-only — the optimized eval is
+  // unchanged (score.js still reads only the skill cells). Overridable per-run with --floor.
+  floor: false,
   score: { wCost: 0.1, wSteps: 0.02, minImprovement: 0.0 },
   suites: {},
+  // Extra folders the dashboard scans for seed skills (beyond demo/). Each entry is a dir that either
+  // IS a skill (has a SKILL.md) or holds skills as direct children. Relative paths resolve from the
+  // project root; absolute paths (e.g. a personal ~/.claude/skills) also work. The launcher's free-text
+  // path field can still point at any skill outside these roots.
+  seedRoots: [],
 };
 
 function validatePricing(pricing) {
@@ -70,6 +90,7 @@ export function loadConfig(configPath = CONFIG_PATH) {
     score: { ...DEFAULTS.score, ...(raw.score ?? {}) },
     pricing: raw.pricing ?? DEFAULT_PRICING,
     sandbox: raw.sandbox ?? DEFAULTS.sandbox,
+    floor: raw.floor === true,
     omnigent: raw.omnigent ?? null,
   };
   validatePricing(cfg.pricing);

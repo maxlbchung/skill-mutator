@@ -2,10 +2,10 @@
 // jump to its node). Right: an interactive SVG tree of every genome the run produced — kept genomes on
 // the trunk, rejected/failed candidates as branches off the incumbent they mutated from. Drag to pan,
 // wheel to zoom, click a node's ⊟/⊞ to collapse/expand its subtree, click a node to focus it (and
-// open it in Run Analysis). Built entirely from the run's attempts (candidate_hash / parent_hash).
+// open it in Round Analysis). Built entirely from the run's attempts (candidate_hash / parent_hash).
 
-import { $, el, svg } from "../lib/util.js";
-import { verdict, openNodeDrawer } from "../lib/components.js";
+import { $, el, svg, dispRound } from "../lib/util.js";
+import { verdict, openNodeDrawer, baselineCard } from "../lib/components.js";
 
 export const live = false;
 
@@ -29,8 +29,11 @@ export async function render(root, ctx) {
   nodesById = model.byId;
 
   const layout = el("div", { class: "lin-layout" });
+  // The no-skill baseline is a STANDALONE card (no genome → not in the tree): it sits at the top of the
+  // lineage column, before the seed (round 1). Only shown when the run measured it (--floor / baseline on).
   const left = el("div", { class: "lin-ascii-col" },
     el("div", { class: "section-head", style: "margin-top:0;padding-top:0;border:none" }, "Lineage"),
+    detail.baseline ? el("div", { class: "lin-baseline" }, baselineCard(detail.baseline)) : null,
     buildAscii(model, ctx));
   const right = el("div", { class: "lin-graph-col" },
     el("div", { class: "lin-graph-toolbar" },
@@ -127,8 +130,7 @@ function buildAscii(model, ctx) {
       onclick: hash ? () => { focusHash = hash; centerOn(hash); ctx.go("lineage", { run: ctx.store.runId, focus: hash }); } : null,
     },
       el("span", { class: "lin-conn" }, connector),
-      el("span", { class: "lin-rd" }, `round ${a.round}`),
-      el("span", { class: "hash" }, hash ? hash.slice(0, 12) : "—"),
+      el("span", { class: "lin-rd" }, `round ${dispRound(a.round)}`),
       isChamp ? el("span", { class: "lin-star", title: "champion" }, "★") : null,
       isFail ? el("span", { class: "lin-x", title: "no genome (mutate/critic failed)" }, "✗") : null));
   });
@@ -170,8 +172,8 @@ function drawGraph(model, ctx) {
     const isChamp = n.hash && n.hash === model.champion;
     const g = svg("g", { class: `lin-node ${v.cls}${focusHash === n.hash ? " focus" : ""}${isChamp ? " champ" : ""}`, transform: `translate(${p.x},${p.y})` });
     g.append(svg("rect", { class: "lin-box", x: 0, y: 0, rx: 7, width: 150, height: 36 }));
-    const title = svg("text", { class: "lin-t1", x: 9, y: 15 }); title.textContent = `round ${n.round}${isChamp ? "  ★" : ""}`;
-    const sub = svg("text", { class: "lin-t2", x: 9, y: 28 }); sub.textContent = n.fail ? "✗ " + (a.note || "failed").slice(0, 16) : (n.hash || "").slice(0, 12);
+    const title = svg("text", { class: "lin-t1", x: 9, y: 15 }); title.textContent = `round ${dispRound(n.round)}${isChamp ? "  ★" : ""}`;
+    const sub = svg("text", { class: "lin-t2", x: 9, y: 28 }); sub.textContent = n.fail ? "✗ " + (a.note || "failed").slice(0, 16) : v.label;
     g.append(title, sub);
     g.append(svg("circle", { class: `lin-dot ${v.vcls}`, cx: 140, cy: 10, r: 4 }));
     // collapse toggle when there are children

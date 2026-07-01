@@ -5,6 +5,7 @@
 // beyond layout, so `--dangerously-skip-permissions` IS the danger — only run code you trust here.
 
 import { spawn, spawnSync } from "node:child_process";
+import { startWatchdog } from "./watchdog.js";
 
 function terminateTree(pid) {
   if (!pid) return;
@@ -18,7 +19,10 @@ function terminateTree(pid) {
 export function createLauncher() {
   return {
     mode: "none",
-    run(cmd, args, { cwd, env, timeoutMs, stdio } = {}) {
+    // timeoutMs is the INITIAL budget; heartbeatMs + heartbeatFile (mutate only) switch to a resettable
+    // idle timeout once the watched log starts growing (see watchdog.js). Eval spawns pass neither, so
+    // they keep the historical single-shot timeout.
+    run(cmd, args, { cwd, env, timeoutMs, heartbeatMs, heartbeatFile, stdio } = {}) {
       return new Promise((resolve) => {
         const capture = stdio !== "ignore";
         const child = spawn(cmd, args, {
@@ -30,23 +34,22 @@ export function createLauncher() {
         let out = "";
         let err = "";
         let timedOut = false;
-        let timer = null;
-        if (timeoutMs && timeoutMs > 0) {
-          timer = setTimeout(() => {
-            timedOut = true;
-            terminateTree(child.pid);
-          }, timeoutMs);
-        }
+        const wd = startWatchdog({
+          timeoutMs,
+          heartbeatMs,
+          heartbeatFile,
+          onExpire: () => { timedOut = true; terminateTree(child.pid); },
+        });
         if (capture) {
           child.stdout.on("data", (d) => (out += d));
           child.stderr.on("data", (d) => (err += d));
         }
         child.on("exit", (code) => {
-          if (timer) clearTimeout(timer);
+          wd.stop();
           resolve({ code: code ?? 1, stdout: out, stderr: err, timedOut });
         });
         child.on("error", (e) => {
-          if (timer) clearTimeout(timer);
+          wd.stop();
           resolve({ code: 1, stdout: out, stderr: `${err}\n${e.message}`, timedOut });
         });
       });

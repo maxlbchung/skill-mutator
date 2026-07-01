@@ -1,6 +1,6 @@
 // Sandbox selector (design §7, Part D). Two modes, one config switch — NO trust detection. Returns
 // the launcher matching `config.sandbox`, which the evaluator (build + grader spawns) and the mutate
-// step spawn through. The launcher contract is `run(cmd, args, { cwd, env, timeoutMs, stdio }) →
+// step spawn through. The launcher contract is `run(cmd, args, { cwd, env, timeoutMs, heartbeatMs, heartbeatFile, stdio }) →
 // Promise<{ code, stdout, stderr, timedOut }>`, identical across modes, so no loop/evaluate logic
 // changes with the mode — only what "run this command" means.
 
