@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+"""Reusable machinery for converting an external benchmark into a skill + eval suites.
+
+Two roles:
+  1. Library — imported by a bespoke skills/<name>/skill-building/build-suites.py adapter
+     (the only per-benchmark code you write). See SKILL.md for the workflow.
+  2. Scaffold CLI — lays out the whole skill skeleton with templates:
+       python suitegen.py scaffold skills/<name> [--prefix <name>] [--grader run-program|match-json]
+     Creates SIX suites: {train,val,test} x {lite,full}, named <prefix>-<split>-<size>.
+     Splits hold disjoint instances at a 2:1:7 train:val:test ratio; lite is a nested
+     subset of full (same split window, fewer tasks) so lite scores predict full.
+
+Everything here is deterministic by construction: no RNG, no timestamps. Suite selection
+must be reproducible from the raw data alone.
+"""
+
+import io
+import json
+import os
+import pickle
+import re
+import shutil
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+# ─── decoding helpers ────────────────────────────────────────────────────────────────────────────
+
+class PrimitiveOnlyUnpickler(pickle.Unpickler):
+    """Unpickler that refuses every global, so only primitive types (str/bytes/int/float/
+    list/dict/tuple/set/bool/None) can be reconstructed — safe on untrusted data."""
+
+    def find_class(self, module, name):
+        raise pickle.UnpicklingError(f"blocked global: {module}.{name}")
+
+
+def safe_unpickle_primitives(blob):
+    return PrimitiveOnlyUnpickler(io.BytesIO(blob)).load()
+
+
+def decode_b64_zlib_pickle_json(raw):
+    """The LiveCodeBench compressed-field chain: try plain JSON first, else
+    base64 → zlib → primitives-only pickle → JSON."""
+    import base64
+    import zlib
+    try:
+        return json.loads(raw)
+    except (json.JSONDecodeError, ValueError):
+        blob = zlib.decompress(base64.b64decode(raw.encode("utf-8")))
+        return json.loads(safe_unpickle_primitives(blob))
+
+
+# ─── deterministic selection ─────────────────────────────────────────────────────────────────────
+
+def pick_evenly(bucket, n):
+    """Evenly spaced deterministic sample of n items from an ALREADY-SORTED list.
+    Sort your bucket by a stable key (e.g. (date, id)) before calling."""
+    assert len(bucket) >= n, f"bucket has {len(bucket)} < {n}"
+    if n == 0:
+        return []
+    step = len(bucket) / n
+    return [bucket[int(i * step)] for i in range(n)]
+
+
+def split_chrono(items, ratio=(2, 1, 7)):
+    """Partition an ALREADY-SORTED list (oldest first) into contiguous (train, val, test)
+    windows at the given ratio. Test gets the NEWEST instances — the split where
+    contamination resistance matters most. Deterministic; windows are disjoint."""
+    total = sum(ratio)
+    n = len(items)
+    a = round(n * ratio[0] / total)
+    b = a + round(n * ratio[1] / total)
+    return items[:a], items[a:b], items[b:]
+
+
+def cap_tests(tests, max_tests=25, max_bytes=2_000_000, size_of=None):
+    """Keep tests in order up to the count/size budget (always keeps the first one).
+    Returns (kept, total). Caller should log kept/total — silent truncation reads as
+    full coverage. size_of(test) defaults to len of input+output string fields."""
+    if size_of is None:
+        size_of = lambda t: len(str(t.get("input", ""))) + len(str(t.get("output", "")))
+    kept, size = [], 0
+    for t in tests:
+        cost = size_of(t)
+        if kept and (len(kept) >= max_tests or size + cost > max_bytes):
+            break
+        kept.append(t)
+        size += cost
+    return kept, len(tests)
+
+
+# ─── suite writing ───────────────────────────────────────────────────────────────────────────────
+
+_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")  # mirror of scripts/eval/suite.js validateTaskId
+
+
+class SuiteWriter:
+    """Accumulates tasks for one suite dir; writes fixtures immediately and tasks.jsonl on
+    finish(). model_files are the ONLY files the agent sees (they become tasks.jsonl `inputs`);
+    grader_files (answer keys, hidden tests) live in fixtures/ but are never declared as inputs."""
+
+    def __init__(self, suite_dir, wipe=True):
+        self.suite_dir = suite_dir
+        self.fixtures = os.path.join(suite_dir, "fixtures")
+        self.rows = []
+        if wipe and os.path.isdir(self.fixtures):
+            shutil.rmtree(self.fixtures)
+        os.makedirs(self.fixtures, exist_ok=True)
+
+    def add_task(self, tid, prompt, model_files, grader_files, required, meta=None):
+        assert _ID_RE.match(tid) and "__" not in tid, f"bad task id: {tid}"
+        assert not any(n in model_files for n in grader_files), "a file can't be both model-visible and grader-only"
+        fdir = os.path.join(self.fixtures, tid)
+        os.makedirs(fdir)
+        for name, text in model_files.items():
+            assert isinstance(text, str), f"model file {name} must be text"
+            self._write(fdir, name, text)
+        for name, blob in grader_files.items():
+            self._write(fdir, name, blob if isinstance(blob, str) else json.dumps(blob))
+        if meta is not None:
+            self._write(fdir, "meta.json", json.dumps(meta, indent=2))
+        self.rows.append({"id": tid, "prompt": prompt, "inputs": list(model_files), "required": list(required)})
+        print(f"  {os.path.basename(self.suite_dir)}/{tid}: " + (json.dumps(meta) if meta else "ok"))
+
+    @staticmethod
+    def _write(fdir, name, text):
+        with open(os.path.join(fdir, name), "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+
+    def finish(self):
+        with open(os.path.join(self.suite_dir, "tasks.jsonl"), "w", encoding="utf-8", newline="\n") as f:
+            for row in self.rows:
+                f.write(json.dumps(row) + "\n")
+        print(f"{os.path.basename(self.suite_dir)}: {len(self.rows)} tasks written")
+
+
+# ─── scaffold CLI ────────────────────────────────────────────────────────────────────────────────
+
+# Six suites per skill: {train,val,test} x {lite,full}. The harness only accepts
+# split: train|test|dev (scripts/eval/suite.js), so the validation suites carry "dev".
+SPLITS = [("train", "train"), ("val", "dev"), ("test", "test")]
+SIZES = ["lite", "full"]
+
+SUITE_MD = """---
+name: @SUITE@
+split: "@SPLIT@"
+runner: ["python", "run-eval.py"]
+---
+
+# @SUITE@ — TODO one-line description (@SPLITU@ split, @SIZE@ size)
+
+TODO provenance: source benchmark + version, subset filter, deterministic selection rule,
+contamination note (test split holds the newest / post-cutoff instances), and what the
+grader scores (name the continuous partial-credit test and the all-or-nothing one).
+Splits are disjoint at a 2:1:7 train:val:test ratio; the lite suite is a nested subset of
+the full one (same split window, fewer tasks) — use lite while iterating, full for final
+numbers.
+
+This prose is human-only — it is never sent to the model. The per-task build instruction lives
+in tasks.jsonl; the capability lives in the skill under evaluation.
+"""
+
+SEED_SKILL_MD = """---
+name: @NAME@
+description: TODO one-line capability description (what the agent produces, not the benchmark name).
+---
+
+# @NAME@
+
+TODO: 5-8 numbered method steps — a minimal but sane seed procedure for the mutator to evolve.
+State the task shape (what inputs arrive, what deliverable goes to output/) and a basic
+strategy including "verify against the provided samples/checks before finishing".
+"""
+
+ADAPTER = '''#!/usr/bin/env python3
+# Build the @PREFIX@-{train,val,test}-{lite,full} suites from TODO-benchmark.
+# Deterministic: no RNG, no dates. Raw downloads go in data/ (gitignored via
+# skills/*/skill-building/data/) — record the exact source URL + version here so the
+# build is reproducible.
+
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "..", ".claude", "skills", "benchmark-to-suite", "scripts"))
+import suitegen  # noqa: E402
+
+DATA = os.path.join(HERE, "data")
+EVAL = os.path.normpath(os.path.join(HERE, "..", "eval"))
+
+# Tasks per suite, honoring the 2:1:7 train:val:test ratio at both sizes: lite ~30 tasks
+# total, full ~300. If the instance pool is smaller than the full total, scale ALL full
+# counts down proportionally (keep the ratio) rather than exhausting one split's window.
+FULL = {"train": 60, "val": 30, "test": 210}
+LITE = {"train": 6, "val": 3, "test": 21}
+
+# TODO: load raw data, filter to the uniform subset one grader can score, sort oldest→newest
+# by a stable key (e.g. (date, id)).
+items = []  # TODO
+
+windows = dict(zip(["train", "val", "test"], suitegen.split_chrono(items)))
+
+for split in ["train", "val", "test"]:
+    full = suitegen.pick_evenly(windows[split], FULL[split])   # apply difficulty quotas here
+    lite = suitegen.pick_evenly(full, LITE[split])             # lite NESTS inside full
+    for size, chosen in [("full", full), ("lite", lite)]:
+        w = suitegen.SuiteWriter(os.path.join(EVAL, f"@PREFIX@-{split}-{size}"))
+        for i, inst in enumerate(chosen, 1):
+            pass
+            # kept, total = suitegen.cap_tests(all_tests_of(inst))
+            # w.add_task(
+            #     f"t{i}", PROMPT.format(...),
+            #     model_files={"question.txt": statement},          # what the agent sees
+            #     grader_files={"tests.json": {"tests": kept}},     # answer key — never an input
+            #     required=["solution.py"],
+            #     meta={"source_id": ..., "tests_kept": len(kept), "tests_available": total},
+            # )
+        w.finish()
+'''
+
+
+def scaffold(skill_dir, prefix, grader):
+    name = os.path.basename(os.path.normpath(skill_dir))
+    prefix = prefix or name
+    grader_src = os.path.join(HERE, "graders", grader + ".py")
+    assert os.path.exists(grader_src), f"unknown grader template: {grader}"
+    made = []
+
+    def put(rel, content):
+        p = os.path.join(skill_dir, rel)
+        if os.path.exists(p):
+            return
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8", newline="\n") as f:
+            f.write(content)
+        made.append(rel)
+
+    put("SKILL.md", SEED_SKILL_MD.replace("@NAME@", name))
+    put(os.path.join("skill-building", "build-suites.py"), ADAPTER.replace("@PREFIX@", prefix))
+    os.makedirs(os.path.join(skill_dir, "skill-building", "data"), exist_ok=True)
+    for split, split_fm in SPLITS:
+        for size in SIZES:
+            suite = f"{prefix}-{split}-{size}"
+            put(os.path.join("eval", suite, "suite.md"),
+                SUITE_MD.replace("@SUITE@", suite).replace("@SPLIT@", split_fm)
+                        .replace("@SPLITU@", split.upper()).replace("@SIZE@", size.upper()))
+            dst = os.path.join(skill_dir, "eval", suite, "run-eval.py")
+            if not os.path.exists(dst):
+                shutil.copyfile(grader_src, dst)
+                made.append(os.path.join("eval", suite, "run-eval.py"))
+
+    print(f"scaffolded {skill_dir}:")
+    for rel in made:
+        print("  +", rel)
+    print("next: fill TODOs in skill-building/build-suites.py, run it, edit suite.md prose,")
+    print("      add the six suites to config.json, then smoke.py + validate.mjs (see SKILL.md)")
+
+
+def main():
+    args = sys.argv[1:]
+    if len(args) < 2 or args[0] != "scaffold":
+        sys.exit("usage: python suitegen.py scaffold <skill-dir> [--prefix <name>] [--grader run-program|match-json]")
+    opt = {"--grader": "run-program", "--prefix": None}
+    skill_dir, rest = args[1], args[2:]
+    for i in range(0, len(rest), 2):
+        opt[rest[i]] = rest[i + 1]
+    scaffold(skill_dir, opt["--prefix"], opt["--grader"])
+
+
+if __name__ == "__main__":
+    main()

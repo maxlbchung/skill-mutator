@@ -41,8 +41,10 @@ CREATE TABLE IF NOT EXISTS runs (
 CREATE TABLE IF NOT EXISTS attempts (
   run_id        TEXT NOT NULL,
   round         INTEGER NOT NULL,
+  sequence      INTEGER NOT NULL DEFAULT 0,
   candidate_hash TEXT,
   parent_hash   TEXT,
+  ref_hashes    TEXT,
   summary       TEXT,
   reasoning     TEXT,
   eval          REAL,
@@ -55,8 +57,11 @@ CREATE TABLE IF NOT EXISTS attempts (
   d_composite   REAL,
   accepted      INTEGER,
   note          TEXT,
+  sibling_group TEXT,
+  strategy_role TEXT,
+  pool_snapshot TEXT,
   created_at    TEXT,
-  PRIMARY KEY (run_id, round)
+  PRIMARY KEY (run_id, round, sequence)
 );
 
 CREATE TABLE IF NOT EXISTS evaluations (
@@ -104,6 +109,28 @@ CREATE TABLE IF NOT EXISTS genomes (
   parent_hash TEXT,
   created_at  TEXT
 );
+
+CREATE TABLE IF NOT EXISTS test_runs (
+  run_id      TEXT NOT NULL,
+  seq         INTEGER NOT NULL,
+  suite_id    TEXT,
+  genome_hash TEXT,
+  round       INTEGER,
+  replicates  INTEGER,
+  status      TEXT,
+  created_at  TEXT,
+  ended_at    TEXT,
+  PRIMARY KEY (run_id, seq)
+);
+
+CREATE TABLE IF NOT EXISTS excerpts (
+  eval_id   TEXT NOT NULL,
+  condition TEXT NOT NULL DEFAULT 'skill',
+  task      TEXT NOT NULL,
+  replicate INTEGER NOT NULL,
+  excerpt   TEXT,
+  PRIMARY KEY (eval_id, condition, task, replicate)
+);
 `;
 
 const nowIso = () => new Date().toISOString();
@@ -126,6 +153,67 @@ export function openDb(dbPath) {
   // the higher cap (no second process) and a finished run is resumed toward it. NULL for legacy runs → the
   // loop falls back to its --rounds arg.
   try { db.exec(`ALTER TABLE runs ADD COLUMN rounds_target INTEGER`); } catch {}
+  // v4 migration: strategy + strategy_opts + formula_json ride the run row so replay ("Add rounds") reproduces
+  // both the search topology and the value function. NULL on legacy rows (greedy-composite default is implicit).
+  try { db.exec(`ALTER TABLE runs ADD COLUMN strategy TEXT`); } catch {}
+  try { db.exec(`ALTER TABLE runs ADD COLUMN strategy_opts TEXT`); } catch {}
+  try { db.exec(`ALTER TABLE runs ADD COLUMN formula_json TEXT`); } catch {}
+  // Migration: meta_md/meta_round — the run's distilled "meta skill" (pipeline §3): cross-round lessons
+  // about which KINDS of edits get kept/rejected on this suite, re-distilled from the full attempt log
+  // every cfg.distillEvery rounds. Kept OUTSIDE the genome (never evaluated, never in the skill hash);
+  // prepended to the mutator briefing. meta_round = the round it was last distilled at.
+  try { db.exec(`ALTER TABLE runs ADD COLUMN meta_md TEXT`); } catch {}
+  try { db.exec(`ALTER TABLE runs ADD COLUMN meta_round INTEGER`); } catch {}
+  // Migration: test_runs.replicates — a test run may use its OWN replicate count (e.g. a cheap 2-rep
+  // sanity test vs a 10-rep final measurement). NULL on old rows → readers fall back to run.replicates.
+  try { db.exec(`ALTER TABLE test_runs ADD COLUMN replicates INTEGER`); } catch {}
+  // Migration: attempts.ref_hashes — the ADDITIONAL merge parents as a JSON array (["<hash>", …]),
+  // generalizing the old single parent2_hash column so a strategy can merge from N parents. Existing
+  // parent2_hash data is folded in so prior crossover rows keep their lineage metadata; the legacy
+  // column itself is left in place on old DBs (nothing reads it) — both ALTER and UPDATE no-op where
+  // they don't apply (fresh DBs have ref_hashes in the DDL and no parent2_hash column).
+  try { db.exec(`ALTER TABLE attempts ADD COLUMN ref_hashes TEXT`); } catch {}
+  try { db.exec(`UPDATE attempts SET ref_hashes = json_array(parent2_hash) WHERE parent2_hash IS NOT NULL AND ref_hashes IS NULL`); } catch {}
+
+  // v4 attempts extension: siblings + crossover + population snapshot. SQLite can't alter a PK in place,
+  // so if the existing table is on the old (run_id, round) PK we rebuild it — one-shot, transactional,
+  // seeded with sequence=0 so every existing row keeps its identity. New DBs get the extended DDL above
+  // directly; the rebuild is only for pre-v4 stores.
+  const cols = db.prepare(`PRAGMA table_info(attempts)`).all();
+  const hasSequence = cols.some((c) => c.name === "sequence");
+  if (!hasSequence && cols.length) {
+    db.exec(`
+      BEGIN;
+      ALTER TABLE attempts RENAME TO attempts_pre_v4;
+      CREATE TABLE attempts (
+        run_id        TEXT NOT NULL,
+        round         INTEGER NOT NULL,
+        sequence      INTEGER NOT NULL DEFAULT 0,
+        candidate_hash TEXT,
+        parent_hash   TEXT,
+        ref_hashes    TEXT,
+        summary       TEXT,
+        reasoning     TEXT,
+        eval          REAL, cost REAL, steps REAL, composite REAL,
+        d_eval        REAL, d_cost REAL, d_steps REAL, d_composite REAL,
+        accepted      INTEGER,
+        note          TEXT,
+        sibling_group TEXT, strategy_role TEXT, pool_snapshot TEXT,
+        created_at    TEXT,
+        PRIMARY KEY (run_id, round, sequence)
+      );
+      INSERT INTO attempts
+        (run_id, round, sequence, candidate_hash, parent_hash, summary, reasoning,
+         eval, cost, steps, composite, d_eval, d_cost, d_steps, d_composite,
+         accepted, note, created_at)
+        SELECT run_id, round, 0, candidate_hash, parent_hash, summary, reasoning,
+               eval, cost, steps, composite, d_eval, d_cost, d_steps, d_composite,
+               accepted, note, created_at
+          FROM attempts_pre_v4;
+      DROP TABLE attempts_pre_v4;
+      COMMIT;
+    `);
+  }
   return new Db(db);
 }
 
@@ -157,8 +245,8 @@ class Db {
       .prepare(
         `INSERT OR REPLACE INTO runs
            (id, suite, holdout, model, models, mutator_model, replicates, weights_json, seed_hash,
-            status, launch_json, created_at, ended_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            status, launch_json, strategy, strategy_opts, formula_json, created_at, ended_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         run.id,
@@ -172,6 +260,9 @@ class Db {
         run.seedHash ?? null,
         run.status ?? "running",
         run.launchJson ? (typeof run.launchJson === "string" ? run.launchJson : JSON.stringify(run.launchJson)) : null,
+        run.strategy ?? null,
+        run.strategyOpts ? (typeof run.strategyOpts === "string" ? run.strategyOpts : JSON.stringify(run.strategyOpts)) : null,
+        run.formula ? (typeof run.formula === "string" ? run.formula : JSON.stringify(run.formula)) : null,
         run.createdAt ?? nowIso(),
         run.endedAt ?? null
       );
@@ -208,24 +299,38 @@ class Db {
     this.db.prepare(`UPDATE runs SET rounds_target = ? WHERE id = ?`).run(target, id);
   }
 
+  // The run's distilled meta skill (pipeline §3). Re-written wholesale each distillation — the lessons
+  // are re-derived from the full attempt log (never incrementally edited), so a wrong lesson can't
+  // persist past the next distillation.
+  setRunMeta(runId, metaMd, round) {
+    this.db.prepare(`UPDATE runs SET meta_md = ?, meta_round = ? WHERE id = ?`).run(metaMd ?? null, round ?? null, runId);
+  }
+
   // ---- attempts (the change history) ---------------------------------------
 
   // Insert the round's row. Called right after mutate+critic+commit (before/at eval), so the
   // dashboard sees a live round node; the scores/verdict land later via setAttemptOutcome.
+  // v4: `sequence` (default 0 = greedy) makes room for branching/population siblings under a
+  // shared (run_id, round) generation; `refHashes` (JSON array of additional merge parents),
+  // `siblingGroup`, `strategyRole`, `poolSnapshot` are the strategy-specific extras (all NULL on
+  // a greedy row).
   recordAttempt(a) {
+    const refHashes = a.refHashes?.length ? JSON.stringify(a.refHashes) : null;
     this.db
       .prepare(
         `INSERT OR REPLACE INTO attempts
-           (run_id, round, candidate_hash, parent_hash, summary, reasoning,
+           (run_id, round, sequence, candidate_hash, parent_hash, ref_hashes, summary, reasoning,
             eval, cost, steps, composite, d_eval, d_cost, d_steps, d_composite,
-            accepted, note, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            accepted, note, sibling_group, strategy_role, pool_snapshot, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         a.runId,
         a.round,
+        a.sequence ?? 0,
         a.candidateHash ?? null,
         a.parentHash ?? null,
+        refHashes,
         a.summary ?? null,
         a.reasoning ?? null,
         a.scores?.eval ?? null,
@@ -238,18 +343,27 @@ class Db {
         a.deltas?.composite ?? null,
         a.accepted == null ? null : a.accepted ? 1 : 0,
         a.note ?? null,
+        a.siblingGroup ?? null,
+        a.strategyRole ?? null,
+        a.poolSnapshot ? (typeof a.poolSnapshot === "string" ? a.poolSnapshot : JSON.stringify(a.poolSnapshot)) : null,
         a.createdAt ?? nowIso()
       );
   }
 
-  setAttemptOutcome(runId, round, { scores, deltas, accepted, note } = {}) {
+  setAttemptOutcome(runId, round, arg2, arg3) {
+    // Back-compat overload: setAttemptOutcome(runId, round, { scores, deltas, accepted, note })
+    // is the greedy path (sequence defaults to 0). setAttemptOutcome(runId, round, sequence, { … })
+    // is the branching/population path where the caller resolves the specific sibling.
+    const sequence = typeof arg2 === "number" ? arg2 : 0;
+    const { scores, deltas, accepted, note, poolSnapshot } = typeof arg2 === "number" ? (arg3 ?? {}) : (arg2 ?? {});
     this.db
       .prepare(
         `UPDATE attempts
             SET eval = ?, cost = ?, steps = ?, composite = ?,
                 d_eval = ?, d_cost = ?, d_steps = ?, d_composite = ?,
-                accepted = ?, note = COALESCE(?, note)
-          WHERE run_id = ? AND round = ?`
+                accepted = ?, note = COALESCE(?, note),
+                pool_snapshot = COALESCE(?, pool_snapshot)
+          WHERE run_id = ? AND round = ? AND sequence = ?`
       )
       .run(
         scores?.eval ?? null,
@@ -262,9 +376,35 @@ class Db {
         deltas?.composite ?? null,
         accepted == null ? null : accepted ? 1 : 0,
         note ?? null,
+        poolSnapshot ? (typeof poolSnapshot === "string" ? poolSnapshot : JSON.stringify(poolSnapshot)) : null,
         runId,
-        round
+        round,
+        sequence
       );
+  }
+
+  // ---- test runs (the on-demand test timeline) ------------------------------
+  // A test run is one dashboard-triggered "run test" click: the run's CURRENT champion evaluated on a
+  // user-chosen test suite. Appended (seq) — never gates or steers the search, and re-testing after
+  // more mutation rounds appends a new entry rather than replacing the old one. Scores are NOT stored
+  // here: they live in the evaluations/cells the test run created (single source of truth); this table
+  // records WHICH (genome, suite) was tested, at which champion round, and whether it finished.
+
+  insertTestRun({ runId, suiteId, genomeHash, round, replicates }) {
+    const r = this.db.prepare(`SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM test_runs WHERE run_id = ?`).get(runId);
+    const seq = r.seq;
+    this.db
+      .prepare(`INSERT INTO test_runs (run_id, seq, suite_id, genome_hash, round, replicates, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'running', ?)`)
+      .run(runId, seq, suiteId ?? null, genomeHash ?? null, round ?? null, replicates ?? null, nowIso());
+    return seq;
+  }
+
+  finishTestRun(runId, seq, status = "complete", endedAt = nowIso()) {
+    this.db.prepare(`UPDATE test_runs SET status = ?, ended_at = ? WHERE run_id = ? AND seq = ?`).run(status, endedAt, runId, seq);
+  }
+
+  testRunsFor(runId) {
+    return this.db.prepare(`SELECT * FROM test_runs WHERE run_id = ? ORDER BY seq`).all(runId);
   }
 
   // ---- evaluations + cells -------------------------------------------------
@@ -440,7 +580,7 @@ class Db {
     return this.db.prepare(`SELECT * FROM runs ORDER BY created_at DESC LIMIT 1`).get() ?? null;
   }
   attemptsFor(runId) {
-    return this.db.prepare(`SELECT * FROM attempts WHERE run_id = ? ORDER BY round`).all(runId);
+    return this.db.prepare(`SELECT * FROM attempts WHERE run_id = ? ORDER BY round, sequence`).all(runId);
   }
   allGenomes() {
     return this.db.prepare(`SELECT * FROM genomes ORDER BY created_at`).all();
@@ -473,6 +613,35 @@ class Db {
     return this.db
       .prepare(`SELECT * FROM tests WHERE eval_id = ? AND condition = ? AND task = ? AND replicate = ?`)
       .all(evalId, condition, task, replicate);
+  }
+
+  // Per-(task, test) mean scores over an evaluation's SKILL cells, averaged across replicates — the
+  // briefing's failure evidence (which tasks lose points, and on which grader tests).
+  testStatsFor(evalId) {
+    return this.db
+      .prepare(
+        `SELECT task, name, AVG(score) AS mean_score, COUNT(*) AS n
+           FROM tests WHERE eval_id = ? AND condition = 'skill'
+          GROUP BY task, name ORDER BY task, name`
+      )
+      .all(evalId);
+  }
+
+  // ---- excerpts (worst-rollout transcript tails) ----------------------------
+
+  // Persist a cell's transcript excerpt (pipeline §1: full-trajectory evidence). Captured at eval-end,
+  // BEFORE the cell artifacts are pruned — the excerpt is the only piece of the transcript that
+  // survives pruning, so the briefing can show HOW the worst rollout failed, not just that it did.
+  saveExcerpt(evalId, cell, excerpt) {
+    this.db
+      .prepare(`INSERT OR REPLACE INTO excerpts (eval_id, condition, task, replicate, excerpt) VALUES (?, ?, ?, ?, ?)`)
+      .run(evalId, cell.condition ?? "skill", cell.task, cell.replicate, excerpt);
+  }
+
+  excerptsFor(evalId, condition = "skill") {
+    return this.db
+      .prepare(`SELECT task, replicate, excerpt FROM excerpts WHERE eval_id = ? AND condition = ? ORDER BY task`)
+      .all(evalId, condition);
   }
 
   // A compact roll-up of an evaluation for the dashboard: cell statuses + the skill-cell means.

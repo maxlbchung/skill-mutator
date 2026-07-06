@@ -22,15 +22,20 @@ export function failNote(note, fallback) {
   return s || fallback;
 }
 
-export function stages(a) {
+export function stages(a, modelCount = 1) {
   // Aggregate across ALL eval models (multi-model runs) so the card's build/grade counts cover every
   // model's cells equally, not just the first one's. evalSoFar is the mean of the per-model running means.
   // Count SKILL cells only — the no-skill floor's `control` cells (design v3 §4) are baseline work shown on
   // their own card, so counting them here would inflate the denominator and disagree with the popup matrix
   // (skill-only) and evalSoFar (already skill-only). ev.total includes control, so derive total from cells.
   const evs = a.evaluations?.length ? a.evaluations.map((e) => e.rollup).filter(Boolean) : (a.evaluation ? [a.evaluation] : []);
-  const cells = evs.flatMap((ev) => ev?.cells ?? []).filter((c) => c.condition !== "control");
-  const total = cells.length;
+  const perModel = evs.map((ev) => (ev?.cells ?? []).filter((c) => c.condition !== "control"));
+  const cells = perModel.flat();
+  // Models are evaluated one after another, so a not-yet-started model has no rollup (and no cells) yet.
+  // Size the denominator to the whole run — cells-per-model × the run's model count — so the progress bar
+  // spans ALL models from the start instead of refilling from zero when the next model's eval begins.
+  const grid = Math.max(0, ...perModel.map((cs) => cs.length));
+  const total = Math.max(cells.length, grid * Math.max(modelCount, evs.length));
   const count = (pred) => cells.filter(pred).length;
   const built = count((c) => c.status !== "pending" && c.status !== "building");
   const graded = count((c) => c.status === "complete");
@@ -45,7 +50,8 @@ export function stages(a) {
   return {
     total, built, graded, failed, done, active,
     evalSoFar: esf.length ? esf.reduce((x, y) => x + y, 0) / esf.length : undefined,
-    running: evs.some((ev) => ev?.status === "running") || cells.some((c) => c.status === "building" || c.status === "pending"),
+    running: evs.some((ev) => ev?.status === "running") || cells.some((c) => c.status === "building" || c.status === "pending")
+      || (a.composite == null && !mutateFailed && !criticFailed && evs.length < modelCount),
     mutateFailed, criticFailed,
   };
 }
@@ -55,7 +61,7 @@ export function stages(a) {
 // extended past it for the cells currently IN PROGRESS; the remaining track is cells not yet started. A
 // caption underneath reads "<done>/<total> built[ · <n> running]". Shown only while a round is still
 // evaluating — once it's scored, the card swaps this bar out for the eval/comp scores (see nodeCard).
-function progressBar(st) {
+export function progressBar(st, label) {
   const total = st.total || 0;
   const bar = el("div", { class: "pbar" });
   if (total) {
@@ -65,14 +71,16 @@ function progressBar(st) {
       el("div", { class: "pbar-fill active", style: `width:${activePct.toFixed(1)}%` }),
       el("div", { class: "pbar-fill done", style: `width:${donePct.toFixed(1)}%` }));
   }
-  const cap = total ? `${st.done}/${total} built${st.active ? ` · ${st.active} running` : ""}` : "waiting to evaluate…";
+  const cap = total ? `${label ? label + " " : ""}${st.done}/${total} built${st.active ? ` · ${st.active} running` : ""}` : `${label ? label + " — " : ""}waiting to evaluate…`;
   return el("div", { class: "pbar-wrap" }, bar, el("div", { class: "pbar-cap" }, cap));
 }
 
-// One round node for the timeline. opts: { selected, onClick }.
-export function nodeCard(a, { selected = false, onClick } = {}) {
+// One round node for the mutation timeline. opts: { selected, onClick, modelCount } — modelCount is how
+// many eval models the RUN evaluates, so the progress bar spans all of them (see stages). Test-suite
+// measurements live on their OWN timeline (the test strip under this one), never folded into round cards.
+export function nodeCard(a, { selected = false, onClick, modelCount = 1 } = {}) {
   const v = verdict(a);
-  const st = stages(a);
+  const st = stages(a, modelCount);
   let headline;
   if (st.mutateFailed) headline = failNote(a.note, "mutate failed");
   else if (st.criticFailed) headline = failNote(a.note, "broken reference — rejected pre-eval");
@@ -107,8 +115,9 @@ export function nodeCard(a, { selected = false, onClick } = {}) {
 }
 
 // The standalone no-skill baseline card (design v3 §4 floor): the bare agent with NO skill copied in, on
-// the suite, per eval model. It is NOT a round — it sits before round 1 on the timeline and standalone in
-// lineage. `baseline` is runDetail.baseline ({ byModel: { <model>: { eval, steps, n } } }) or null.
+// the suite, per eval model. It is NOT a round — it sits before round 1 on the timeline; in lineage it
+// lives inside the tree as the seed's antecedent. `baseline` is runDetail.baseline
+// ({ byModel: { <model>: { eval, cost, steps, n, composite, rollup } }, eval, composite }) or null.
 export function baselineCard(baseline, { onClick } = {}) {
   const models = baseline?.byModel ? Object.keys(baseline.byModel) : [];
   const card = el("div", { class: "node baseline-node", onclick: onClick, title: "no-skill baseline — the bare agent with no skill copied in, measured on the suite" },
@@ -126,27 +135,165 @@ export function baselineCard(baseline, { onClick } = {}) {
   return card;
 }
 
+// The baseline drawer: the no-skill floor in detail — per-model control scores (eval / composite /
+// steps over the completed control cells, the composite seed-normalized exactly like the round curve)
+// and each model's control task×replicate matrix (click a cell → its drill-down, back returns here).
+// Reads ctx.store.run.baseline, so a live poll's reopen hook keeps it fresh.
+export function openBaselineDrawer(ctx) {
+  const b = ctx.store.run?.baseline;
+  if (!b) return;
+  const models = Object.keys(b.byModel ?? {});
+  const nodes = [
+    el("div", { class: "dr-top" },
+      el("div", { class: "dr-title" },
+        el("h3", {}, "No-skill baseline"),
+        el("span", { class: "badge v-baseline" }, "no skill"))),
+    el("div", { class: "sub" }, "the bare agent with NO skill copied in, measured once on the train suite — the floor every round should clear (report only)"),
+  ];
+  const grid = el("div", { class: "score-grid bl" },
+    el("span", { class: "h" }, ""), el("span", { class: "h" }, "eval"), el("span", { class: "h" }, "comp"),
+    el("span", { class: "h" }, "steps"), el("span", { class: "h" }, "cells"));
+  for (const m of models) {
+    const v = b.byModel[m];
+    grid.append(el("span", {}, shortModel(m)),
+      el("span", { class: "mono" }, f4(v.eval)), el("span", { class: "mono" }, f4(v.composite)),
+      el("span", { class: "mono" }, v.steps != null ? f2(v.steps) : "—"), el("span", { class: "mono" }, String(v.n ?? "—")));
+  }
+  nodes.push(el("div", { class: "dr-section" }, el("h4", {}, "Scores (control cells, per model)"), grid));
+  const sec = el("div", { class: "dr-section" }, el("h4", {}, "Cells (task × replicate — control)"));
+  for (const m of models) {
+    const rollup = b.byModel[m]?.rollup;
+    if (models.length > 1) sec.append(el("div", { class: "cells-model-h" }, shortModel(m)));
+    sec.append(rollup
+      ? cellGrid(rollup, (evalId, c) => openCellDrawer(ctx, evalId, c, null, () => openBaselineDrawer(ctx)), { condition: "control" })
+      : el("div", { class: "empty" }, "no control cells for this model."));
+  }
+  nodes.push(sec);
+  ctx.openDrawer(nodes, () => openBaselineDrawer(ctx));
+}
+
+// ── the test timeline (on-demand test runs) ──────────────────────────────────
+// Progress of ONE test run's measurement across every run model. A model whose evaluation hasn't
+// been opened yet contributes a full grid of not-started cells (grid = the largest rollup seen so far),
+// so the bar never resets when the next model's eval begins — the same sizing rule as stages().
+export function testStages(g, modelCount = 1) {
+  const perEval = (g.evaluations ?? []).map((e) => e.rollup).filter(Boolean)
+    .map((r) => (r.cells ?? []).filter((c) => c.condition !== "control"));
+  const cells = perEval.flat();
+  const grid = Math.max(0, ...perEval.map((cs) => cs.length));
+  const slots = Math.max(modelCount, 1);
+  const total = Math.max(cells.length, grid * slots);
+  const count = (pred) => cells.filter(pred).length;
+  const done = count((c) => c.status === "complete" || c.status === "failed");
+  const active = count((c) => c.status === "building" || c.status === "grading");
+  const complete = perEval.length >= slots && total > 0 && done >= total && g.test?.eval != null;
+  return { total, done, active, complete };
+}
+
+// One card of the test timeline: test #seq — the then-champion (round R) measured on a chosen suite.
+// Mirrors nodeCard's three states: failed → error line; scored → test eval/comp beside the champion's
+// train scores; measuring → live progress bar. Appended left-to-right in click order (seq).
+export function testCard(t, { onClick, modelCount = 1 } = {}) {
+  const st = testStages(t, modelCount);
+  const failed = t.status === "failed";
+  const scored = st.complete || (t.status === "complete" && t.test?.composite != null);
+  const node = el("div", { class: `node test-node ${failed ? "reject" : scored ? "kept" : "running"}`, onclick: onClick },
+    el("div", { class: "node-head" },
+      el("span", { class: "node-round" }, `test ${t.seq}`),
+      el("span", { class: `node-verdict ${failed ? "v-reject" : scored ? "v-kept" : "v-running"}` }, failed ? "failed" : scored ? "done" : "testing")),
+    el("div", { class: "node-headline", title: `champion of round ${dispRound(t.round)} on ${t.suite}${t.replicates != null ? ` at ${t.replicates} replicate${t.replicates === 1 ? "" : "s"} per task` : ""}` },
+      `${t.suite} · champion @ round ${dispRound(t.round)}${t.replicates != null ? ` · ${t.replicates}×` : ""}`));
+  if (failed) {
+    node.append(el("div", { class: "node-error" }, "⚠ test failed — open for details"));
+  } else if (scored) {
+    const cell = (k, val) => [el("span", { class: "ns-k" }, k), el("span", { class: "ns-v" }, val)];
+    node.append(el("div", { class: "node-score standalone" },
+      ...cell("t·eval", f4(t.test.eval)),
+      ...cell("t·comp", f4(t.test.composite)),
+      ...(t.train ? [...cell("eval", f4(t.train.eval)), ...cell("comp", f4(t.train.composite))] : [])));
+  } else {
+    node.append(progressBar(st, "test"));
+  }
+  return node;
+}
+
+// The test-run drawer: what was tested (champion round + genome), the test-vs-train scores, and the
+// per-model test cell matrices with drill-down. Reads ctx.store.run.testRuns so the live poll's reopen
+// hook keeps a RUNNING test's cells animating.
+export function openTestDrawer(ctx, seq) {
+  const t = (ctx.store.run?.testRuns ?? []).find((x) => x.seq === seq);
+  if (!t) return;
+  const run = ctx.store.run?.run;
+  const nodes = [
+    el("div", { class: "dr-top" },
+      el("div", { class: "dr-title" },
+        el("h3", {}, `Test ${t.seq} — ${t.suite}`),
+        el("span", { class: `badge ${t.status === "failed" ? "v-reject" : t.status === "complete" ? "v-kept" : "v-running"}` }, t.status)),
+      el("div", { class: "dr-actions-top" },
+        t.hash ? el("button", { class: "btn-ghost sm", onclick: () => { ctx.go("run", { run: ctx.store.runId, round: t.round, split: "test" }); ctx.closeDrawer(); } }, "Detailed analysis →") : null)),
+    el("div", { class: "sub" }, `the champion of round ${dispRound(t.round)} (${(t.hash || "").slice(0, 12)}) measured on ${t.suite}${t.replicates != null ? ` at ${t.replicates} replicate${t.replicates === 1 ? "" : "s"} per task` : ""} — on demand, never part of the optimization`),
+  ];
+  if (t.test?.composite != null || t.train) {
+    const grid = el("div", { class: "score-grid" },
+      el("span", { class: "h" }, ""), el("span", { class: "h" }, "test"), el("span", { class: "h" }, "train"));
+    for (const k of ["eval", "composite"]) {
+      grid.append(el("span", {}, k),
+        el("span", { class: "mono" }, f4(t.test?.[k])),
+        el("span", { class: "mono" }, f4(t.train?.[k])));
+    }
+    nodes.push(el("div", { class: "dr-section" }, el("h4", {}, "Scores (test vs the champion's train)"), grid));
+  }
+  const runModels = run?.models ? run.models.split(",") : (run?.model ? [run.model] : []);
+  const byModel = new Map((t.evaluations || []).map((e) => [e.model, e.rollup]));
+  const models = runModels.length ? runModels : [...byModel.keys()];
+  if (models.length) {
+    const sec = el("div", { class: "dr-section" }, el("h4", {}, `Cells (task × replicate — ${t.suite})`));
+    for (const model of models) {
+      const rollup = byModel.get(model);
+      if (models.length > 1) sec.append(el("div", { class: "cells-model-h" }, shortModel(model)));
+      sec.append(rollup
+        ? cellGrid(rollup, (evalId, c) => openCellDrawer(ctx, evalId, c, null, () => openTestDrawer(ctx, seq)))
+        : el("div", { class: "empty" }, "not measured for this model yet."));
+    }
+    nodes.push(sec);
+  }
+  ctx.openDrawer(nodes, () => openTestDrawer(ctx, seq));
+}
+
 // The optimization curve — the AVERAGE composite score per round (the gate metric), drawn as a connected
-// line. Overlaid on top: the held-out (test-suite) COMPOSITE as STANDALONE points with no connecting line
-// (loop.js measures the holdout only at the seed + champion, so it's a sparse scatter, not a series); it
-// shows whether the train gains generalize. Both series are composite, so the legend just names the two
-// suites. opts = { suite, holdout } supplies those names. onPick(round) fires when a point is clicked; an
-// accepted round is a filled dot, a rejected one a hollow dot.
-export function curve(attempts, onPick, { suite, holdout } = {}) {
-  const W = 600, H = 340, padL = 44, padR = 16, padT = 18, padB = 30, COLOR = "#3b82f6", TEST = "#f59e0b";
+// line. Overlaid on top: each on-demand TEST RUN's composite as STANDALONE points with no connecting line
+// (tests are user-triggered per champion, so it's a sparse scatter, not a series); it shows whether the
+// train gains generalize. When the run measured the no-skill floor (--floor), its cross-model average
+// composite is drawn as a flat DOTTED line — the genome-independent reference every round should clear.
+// All series are composite, so the legend just names them. opts = { suite, tests, baseline } supplies the
+// train suite name + runDetail.testRuns + runDetail.baseline. onPick(round) fires when a point is clicked;
+// an accepted round is a filled dot, a rejected one a hollow dot.
+export function curve(attempts, onPick, { suite, tests, baseline } = {}) {
+  const W = 600, H = 340, padL = 44, padR = 16, padT = 18, padB = 30, COLOR = "#3b82f6", TEST = "#f59e0b", FLOOR = "#94a3b8";
   const pts = attempts.filter((a) => a.composite != null);
-  const testPts = attempts.filter((a) => a.test_composite != null);
+  // One diamond per (round, suite, replicates) with a settled composite — two test runs of the same
+  // champion+suite+reps share one evaluation, so duplicates collapse; a re-test at a DIFFERENT replicate
+  // count is a distinct measurement and keeps its own point.
+  const testMap = new Map();
+  for (const t of tests ?? []) {
+    if (t.round == null || t.test?.composite == null) continue;
+    testMap.set(`${t.round}|${t.suite}|${t.replicates ?? ""}`, { round: t.round, suite: t.suite, composite: t.test.composite });
+  }
+  const testPts = [...testMap.values()];
+  const floor = baseline?.composite != null && Number.isFinite(baseline.composite) ? baseline.composite : null;
   const card = el("div", { class: "curve-card" });
   if (!pts.length) { card.append(el("div", { class: "empty" }, "no scored rounds yet")); return card; }
-  // Both series are composite — the legend distinguishes them by suite name alone. The test series is only
-  // advertised once there's actually a held-out point to show.
+  // All series are composite — the legend distinguishes them by name alone. The test / baseline series
+  // are only advertised once there's actually something to show.
+  const testSuites = [...new Set(testPts.map((p) => p.suite))];
   const legend = el("div", { class: "curve-legend" },
     el("span", {}, lineSwatch(COLOR), suite || "train"),
-    testPts.length ? el("span", {}, diamondSwatch(TEST), holdout || "test") : null);
+    testPts.length ? el("span", {}, diamondSwatch(TEST), `test (${testSuites.join(", ")})`) : null,
+    floor != null ? el("span", {}, dashSwatch(FLOOR), "no skill") : null);
   const rounds = pts.map((p) => p.round);
   const xs = [...rounds, ...testPts.map((p) => p.round)];
   const xmin = Math.min(...xs), xmax = Math.max(...xs, xmin + 1);
-  const vals = [...pts.map((p) => p.composite), ...testPts.map((p) => p.test_composite)].filter((v) => v != null);
+  const vals = [...pts.map((p) => p.composite), ...testPts.map((p) => p.composite), ...(floor != null ? [floor] : [])].filter((v) => v != null);
   let ymin = Math.min(...vals), ymax = Math.max(...vals);
   const pad = (ymax - ymin) * 0.12 || 0.05; ymin -= pad; ymax += pad;
   const X = (r) => padL + ((r - xmin) / (xmax - xmin || 1)) * (W - padL - padR);
@@ -159,6 +306,13 @@ export function curve(attempts, onPick, { suite, holdout } = {}) {
   }
   s.append(svg("line", { class: "axis", x1: padL, y1: padT, x2: padL, y2: H - padB }));
   for (const r of rounds) { const t = svg("text", { class: "tick", x: X(r), y: H - padB + 14, "text-anchor": "middle" }); t.textContent = dispRound(r); s.append(t); }
+  // No-skill floor: a flat dotted line across the plot (genome-independent, so no x dependence). Drawn
+  // before the round line so the curve reads on top of it.
+  if (floor != null) {
+    const fl = svg("line", { class: "curve-floor", x1: padL, y1: Y(floor), x2: W - padR, y2: Y(floor), stroke: FLOOR, "stroke-width": 1.5, "stroke-dasharray": "2 5", "stroke-linecap": "round", opacity: 0.9 });
+    const title = svg("title"); title.textContent = `no-skill baseline — composite ${f4(floor)} (bare agent, averaged across models)`; fl.append(title);
+    s.append(fl);
+  }
   const path = pts.map((p, i) => `${i ? "L" : "M"}${X(p.round)},${Y(p.composite)}`).join(" ");
   s.append(svg("path", { d: path, fill: "none", stroke: COLOR, "stroke-width": 2, opacity: 0.9 }));
   for (const p of pts) {
@@ -166,11 +320,11 @@ export function curve(attempts, onPick, { suite, holdout } = {}) {
     if (onPick) { c.style.cursor = "pointer"; c.addEventListener("click", () => onPick(p.round)); }
     s.append(c);
   }
-  // Held-out composite scatter: points only (no path), a diamond in the test colour so it never reads as
+  // Test-run composite scatter: points only (no path), a diamond in the test colour so it never reads as
   // part of the train composite line. Clickable to open the same round drawer.
   for (const p of testPts) {
-    const d = svg("path", { class: "pt pt-test", d: diamond(X(p.round), Y(p.test_composite), 4.4), fill: TEST, stroke: "#0f172a", "stroke-width": 1 });
-    const title = svg("title"); title.textContent = `round ${dispRound(p.round)} — ${holdout || "test"} composite ${f4(p.test_composite)}`; d.append(title);
+    const d = svg("path", { class: "pt pt-test", d: diamond(X(p.round), Y(p.composite), 4.4), fill: TEST, stroke: "#0f172a", "stroke-width": 1 });
+    const title = svg("title"); title.textContent = `round ${dispRound(p.round)} — ${p.suite || "test"} composite ${f4(p.composite)}`; d.append(title);
     if (onPick) { d.style.cursor = "pointer"; d.addEventListener("click", () => onPick(p.round)); }
     s.append(d);
   }
@@ -183,6 +337,13 @@ function lineSwatch(color) {
   const s = svg("svg", { width: 22, height: 10, style: "overflow:visible" });
   s.append(svg("line", { x1: 0, y1: 5, x2: 22, y2: 5, stroke: color, "stroke-width": 2 }));
   s.append(svg("circle", { cx: 11, cy: 5, r: 3, fill: color, stroke: color, "stroke-width": 1 }));
+  return s;
+}
+
+// Legend swatch for the no-skill floor: a short dotted line, mirroring how it's drawn on the curve.
+function dashSwatch(color) {
+  const s = svg("svg", { width: 22, height: 10, style: "overflow:visible" });
+  s.append(svg("line", { x1: 0, y1: 5, x2: 22, y2: 5, stroke: color, "stroke-width": 1.5, "stroke-dasharray": "2 5", "stroke-linecap": "round" }));
   return s;
 }
 
@@ -212,13 +373,13 @@ export function scoreGrid(a) {
 // The task×replicate matrix for an evaluation rollup: tasks are ROW headers, replicates are COLUMN
 // headers, each inner cell is one (task, replicate) run. No status colour — the glyph alone conveys
 // state: blank pending · "…" building/grading · the mean score (0–1) complete · "✗" failed.
-// onCell(evalId, cell) fires on click.
-export function cellGrid(ev, onCell) {
-  // Only the candidate's own cells belong in this matrix. The no-skill floor's `control` cells (design v3
-  // §4) share the same (task, replicate) coordinates as the skill cells and are surfaced separately as the
-  // baseline card — if left in, they collide with the skill cell in byKey below and (being unscored/pending)
-  // blank it out. Keep skill + any unlabelled legacy cells; drop control.
-  const cells = ev.cells.filter((c) => c.condition !== "control");
+// onCell(evalId, cell) fires on click. opts.condition picks which cells: the default keeps skill + any
+// unlabelled legacy cells; "control" shows ONLY the no-skill floor's control cells (the baseline drawer).
+export function cellGrid(ev, onCell, { condition = "skill" } = {}) {
+  // Only one condition's cells belong in a matrix. The no-skill floor's `control` cells (design v3 §4)
+  // share the same (task, replicate) coordinates as the skill cells — if mixed, they collide in byKey
+  // below and (being unscored/pending) blank the skill cell out.
+  const cells = ev.cells.filter((c) => (condition === "control" ? c.condition === "control" : c.condition !== "control"));
   const tasks = [...new Set(cells.map((c) => c.task))].sort();
   const reps = [...new Set(cells.map((c) => c.replicate))].sort((x, y) => x - y);
   const byKey = new Map(cells.map((c) => [`${c.task}\0${c.replicate}`, c]));
@@ -229,7 +390,7 @@ export function cellGrid(ev, onCell) {
   for (const t of tasks) {
     grid.append(el("div", { class: "cellmx-rowh", title: t }, t));
     for (const r of reps) {
-      const c = byKey.get(`${t}\0${r}`) || { task: t, replicate: r, status: "pending" };
+      const c = byKey.get(`${t}\0${r}`) || { task: t, replicate: r, status: "pending", ...(condition === "control" ? { condition: "control" } : {}) };
       const score = c.total > 0 ? (c.score_sum / c.total).toFixed(2) : "";
       const face = c.status === "failed" ? "✗"
         : c.status === "complete" ? score
@@ -341,6 +502,8 @@ export function openNodeDrawer(ctx, round) {
   const byModel = new Map((a.evaluations || []).map((e) => [e.model, e.rollup]));
   if (!byModel.size && a.evaluation) byModel.set(a.evaluation.model, a.evaluation);
   const models = runModels.length ? runModels : [...byModel.keys()];
+  // Train cells only — test-suite measurements live on the test timeline (testCard/openTestDrawer),
+  // never folded into a round's drawer.
   if (a.candidate_hash && models.length) {
     const sec = el("div", { class: "dr-section" }, el("h4", {}, "Cells (task × replicate)"));
     for (const model of models) {
@@ -355,9 +518,170 @@ export function openNodeDrawer(ctx, round) {
   ctx.openDrawer(nodes, () => openNodeDrawer(ctx, round));
 }
 
-export async function openCellDrawer(ctx, evalId, c, round) {
+export async function openCellDrawer(ctx, evalId, c, round, onBack) {
   // clear the drawer's reopen hook synchronously (before the fetch) so a live poll can't revert this
   ctx.openDrawer([el("div", { class: "empty" }, "loading cell…")], null);
-  const nodes = await cellDrawerNodes(evalId, c, { pricing: ctx.store.cfg?.pricing, onBack: round != null ? () => openNodeDrawer(ctx, round) : () => ctx.closeDrawer() });
+  const back = onBack ?? (round != null ? () => openNodeDrawer(ctx, round) : () => ctx.closeDrawer());
+  const nodes = await cellDrawerNodes(evalId, c, { pricing: ctx.store.cfg?.pricing, onBack: back });
   ctx.openDrawer(nodes, null);
+}
+
+// ── v4 formula block builder ─────────────────────────────────────────────────
+// The launch drawer's replacement for the wCost/wSteps inputs. The user assembles a linear
+// combination of {eval, cost, steps}, each with a coefficient and a "normalize / seed" toggle. The
+// live preview line renders the SAME prose the mutator agent will read (proseFor equivalent), so
+// what you see is what the agent sees. .getFormula() returns the tree; .isValid() gates the Start
+// button. Default state = today's composite (defaultCompositeFrom(cfg.score)) → an untouched drawer
+// produces the exact current run id.
+
+const METRICS = ["eval", "cost", "steps"];
+
+// Mirror of formulas.js proseFor — kept in the browser bundle so the preview doesn't need a fetch.
+function proseForClient(formula) {
+  const parts = [];
+  for (const t of (formula?.terms ?? [])) {
+    if (!METRICS.includes(t.metric)) continue;
+    const c = Number(t.coefficient);
+    if (c === 0) continue;
+    const abs = Math.abs(c);
+    const sign = c > 0 ? (parts.length ? " + " : "") : (parts.length ? " − " : "−");
+    const mag = abs === 1 ? "" : `${abs.toFixed(abs < 0.01 ? 4 : 2)}·`;
+    const term = t.normalize === "seed" ? `(${t.metric} / seed ${t.metric})` : t.metric;
+    parts.push(`${sign}${mag}${term}`);
+  }
+  return parts.length ? parts.join("") : "(empty formula)";
+}
+
+export function formulaBuilder({ initial } = {}) {
+  // Copy so we own it; default to the composite triple if no initial state was passed.
+  let terms = Array.isArray(initial?.terms) && initial.terms.length
+    ? initial.terms.map((t) => ({ metric: t.metric, coefficient: Number(t.coefficient), normalize: t.normalize }))
+    : [
+        { metric: "eval",  coefficient:  1.0, normalize: "none" },
+        { metric: "cost",  coefficient: -0.1, normalize: "seed" },
+        { metric: "steps", coefficient: -0.02, normalize: "seed" },
+      ];
+
+  const preview = el("div", { class: "fb-preview" });
+  const list = el("div", { class: "fb-list" });
+  const addRow = el("div", { class: "fb-add" });
+  const status = el("div", { class: "fb-status" });
+
+  function rebuild() {
+    list.innerHTML = "";
+    for (let i = 0; i < terms.length; i++) {
+      const t = terms[i];
+      const metricSel = el("select", { class: "fb-metric" },
+        ...METRICS.map((m) => el("option", { value: m, ...(m === t.metric ? { selected: "" } : {}) }, m)));
+      metricSel.addEventListener("change", () => { terms[i].metric = metricSel.value; refresh(); });
+      const coefIn = el("input", { class: "fb-coef", type: "number", step: "0.01", value: String(t.coefficient) });
+      coefIn.addEventListener("input", () => { const v = Number(coefIn.value); if (Number.isFinite(v)) { terms[i].coefficient = v; refresh(); } });
+      const normSel = el("select", { class: "fb-norm" },
+        el("option", { value: "none", ...(t.normalize === "none" ? { selected: "" } : {}) }, "raw"),
+        el("option", { value: "seed", ...(t.normalize === "seed" ? { selected: "" } : {}) }, "/ seed"));
+      normSel.addEventListener("change", () => { terms[i].normalize = normSel.value; refresh(); });
+      const rm = el("button", { class: "fb-rm", type: "button", onclick: () => { terms.splice(i, 1); rebuild(); refresh(); } }, "×");
+      list.append(el("div", { class: "fb-row" }, metricSel, el("span", { class: "fb-x" }, "×"), coefIn, normSel, rm));
+    }
+    // Add-term dropdown: only offers metrics that aren't already in the list (v4 is linear; adding
+    // the same metric twice doesn't add expressiveness).
+    addRow.innerHTML = "";
+    const used = new Set(terms.map((t) => t.metric));
+    const remaining = METRICS.filter((m) => !used.has(m));
+    if (remaining.length) {
+      const sel = el("select", { class: "fb-addsel" }, el("option", { value: "" }, "+ add term…"), ...remaining.map((m) => el("option", { value: m }, m)));
+      sel.addEventListener("change", () => {
+        if (!sel.value) return;
+        const defaults = { eval: { c: 1.0, n: "none" }, cost: { c: -0.1, n: "seed" }, steps: { c: -0.02, n: "seed" } };
+        const d = defaults[sel.value];
+        terms.push({ metric: sel.value, coefficient: d.c, normalize: d.n });
+        rebuild(); refresh();
+      });
+      addRow.append(sel);
+    }
+  }
+  function refresh() {
+    preview.textContent = `preview: ${proseForClient({ terms })}`;
+    const nonzero = terms.some((t) => Number(t.coefficient) !== 0);
+    status.textContent = nonzero ? "" : "at least one coefficient must be non-zero";
+    status.className = "fb-status" + (nonzero ? "" : " err");
+  }
+  rebuild(); refresh();
+
+  const root = el("div", { class: "fb" },
+    el("div", { class: "fb-head" }, el("span", { class: "lf-label" }, "score formula")),
+    list, addRow, preview, status);
+
+  return {
+    root,
+    getFormula() { return { terms: terms.map((t) => ({ metric: t.metric, coefficient: Number(t.coefficient), normalize: t.normalize })) }; },
+    isValid() { return terms.length > 0 && terms.some((t) => Number(t.coefficient) !== 0) && terms.every((t) => METRICS.includes(t.metric) && Number.isFinite(Number(t.coefficient))); },
+  };
+}
+
+// ── v4 strategy sub-form ─────────────────────────────────────────────────────
+// The launcher's per-strategy tuning block. Choosing a strategy in the picker swaps in the
+// matching field set (branching → width, crossover → parent2, population → pool/children/rate);
+// greedy has no options and hides the block. .getOpts() returns the current values as a JSON-ready
+// object; the launcher folds it into --strategy-opts.
+
+export function strategyOptions() {
+  const fields = {};
+  function num(id, val, min, max, step = "1") {
+    const inp = el("input", { type: "number", value: String(val), min: String(min), max: String(max ?? ""), step });
+    fields[id] = inp;
+    return inp;
+  }
+  const branchingRow = el("div", { class: "lf-row2" },
+    el("label", { class: "lf-field" }, el("span", { class: "lf-label" }, "width (K candidates / round)"), num("width", 3, 1, 12)),
+    el("div", { class: "lf-hint" }, "K mutate + K evaluate calls per round"));
+  const crossoverRow = el("div", { class: "lf-row2" },
+    el("label", { class: "lf-field" }, el("span", { class: "lf-label" }, "second parent"),
+      (() => {
+        const sel = el("select", {},
+          el("option", { value: "top-2", selected: "" }, "top-2 (second-best kept)"),
+          el("option", { value: "random-kept" }, "random kept"),
+          el("option", { value: "last-rejected" }, "last rejected"));
+        fields.parent2 = sel;
+        return sel;
+      })()),
+    el("div", { class: "lf-hint" }, "the mutator receives both parents and combines them"));
+  const popRow = el("div", { class: "lf-row2" },
+    el("label", { class: "lf-field" }, el("span", { class: "lf-label" }, "pool (N)"), num("pool", 4, 1, 20)),
+    el("label", { class: "lf-field" }, el("span", { class: "lf-label" }, "children (M)"), num("children", 2, 1, 8)));
+  const popRow2 = el("div", { class: "lf-row2" },
+    el("label", { class: "lf-field" }, el("span", { class: "lf-label" }, "crossover rate (0–1)"),
+      (() => { const inp = el("input", { type: "number", value: "0.5", min: "0", max: "1", step: "0.05" }); fields.crossoverRate = inp; return inp; })()),
+    el("div", { class: "lf-hint" }, "M mutate + M evaluate per generation"));
+
+  const wraps = {
+    greedy: el("div", {}),
+    branching: el("div", { class: "lf-reveal" }, branchingRow),
+    crossover: el("div", { class: "lf-reveal" }, crossoverRow),
+    population: el("div", { class: "lf-reveal" }, popRow, popRow2),
+  };
+  const root = el("div", { class: "lf-strategy-opts" });
+  let current = "greedy";
+  function show(strategy) {
+    current = strategy;
+    root.innerHTML = "";
+    root.append(wraps[strategy] ?? wraps.greedy);
+  }
+  show("greedy");
+
+  return {
+    root,
+    show,
+    getOpts() {
+      const numv = (k) => { const v = Number(fields[k]?.value); return Number.isFinite(v) ? v : undefined; };
+      if (current === "branching") return { width: numv("width") ?? 3 };
+      if (current === "crossover") return { parent2: fields.parent2?.value ?? "top-2" };
+      if (current === "population") return {
+        pool: numv("pool") ?? 4,
+        children: numv("children") ?? 2,
+        crossoverRate: numv("crossoverRate") ?? 0.5,
+      };
+      return {};
+    },
+  };
 }

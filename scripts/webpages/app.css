@@ -25,6 +25,11 @@
 .stale-banner { background: color-mix(in srgb, var(--fail) 24%, var(--bg)); color: #fecaca; border-bottom: 1px solid var(--fail); padding: .55rem 1rem; font-size: .85rem; text-align: center; line-height: 1.4; }
 .stale-banner[hidden] { display: none; }
 .stale-banner code { color: #fff; background: rgba(0,0,0,.25); padding: .05rem .3rem; border-radius: 4px; }
+.stale-banner button { margin-left: .6rem; padding: .15rem .6rem; font-size: .8rem; color: #fff; background: rgba(0,0,0,.3); border: 1px solid var(--fail); border-radius: 5px; cursor: pointer; }
+.stale-banner button:hover:not(:disabled) { background: rgba(0,0,0,.5); }
+.stale-banner button:disabled { opacity: .6; cursor: default; }
+.stale-banner #stale-msg { margin-left: .6rem; color: #fff; }
+.stale-banner #stale-msg:empty { display: none; }
 body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
 * { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 ::-webkit-scrollbar { width: 8px; height: 8px; }
@@ -154,6 +159,8 @@ main { margin: 0 auto; padding: 1.5rem 2rem 4rem; max-width: 1500px; }
 .dd-opt { display: flex; align-items: center; gap: .5rem; padding: .34rem .45rem; border-radius: .35rem; cursor: pointer; font-size: .88rem; color: var(--muted); }
 .dd-opt:hover { background: var(--panel); color: var(--text); }
 .dd-opt input { accent-color: var(--run); margin: 0; }
+/* marker swatch inside a dropdown option (the Comparison rounds dropdown doubles as the plot legend) */
+.dd-opt .dd-sw { vertical-align: -3px; margin-right: .4rem; overflow: visible; }
 .seg { display: flex; background: var(--panel); border: 1px solid var(--line); border-radius: .45rem; overflow: hidden; }
 .seg-btn { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; background: none; border: none; font-family: inherit; font-size: .88rem; color: var(--muted); padding: .42rem .5rem; cursor: pointer; }
 .seg-btn:not(:last-child) { border-right: 1px solid var(--line); }
@@ -354,6 +361,9 @@ pre.log { background: #0b1220; border: 1px solid var(--line); border-radius: .45
 .lin-dot.v-seed { fill: var(--run); }
 .lin-dot.v-running { fill: var(--building); }
 .lin-dot.v-fail { fill: var(--fail); }
+/* the synthetic no-skill baseline node (seed's antecedent): dashed outline, control colour */
+.lin-node.baseline .lin-box { stroke: var(--control); stroke-dasharray: 4 3; }
+.lin-dot.v-baseline { fill: var(--control); }
 .lin-toggle circle { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; cursor: pointer; }
 .lin-toggle:hover circle { stroke: #475569; }
 .lin-tg-t { fill: var(--text); font-size: 13px; font-weight: 700; pointer-events: none; }
@@ -405,12 +415,17 @@ pre.log { background: #0b1220; border: 1px solid var(--line); border-radius: .45
 .iter-chart .axis-title { fill: var(--dim); font-size: 11px; text-anchor: middle; }
 .iter-chart .zeroline { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4,4; opacity: .6; }
 
-/* scatter (Round Analysis) */
-.scatter-graph { flex: 0 1 52%; min-width: 320px; position: relative; }
-.scatter-vis { flex: 1 1 320px; min-width: 260px; align-self: flex-start; }
-.scatter-ctl-row { display: grid; grid-template-columns: 1fr 1fr; gap: .7rem 1rem; }
+/* scatter (Comparison page) — the plot fills chart-main; the controls are side-cards on the right */
+#cmp-graph { flex: 1 1 auto; min-height: 0; position: relative; display: flex; padding: .2rem .8rem .8rem; }
+#cmp-graph .chart-tip { pointer-events: none; max-width: 240px; }
+#cmp-graph > .empty { flex: 1; align-self: center; }
+.scatter-area.fill { flex: 1; min-width: 0; min-height: 0; }
+.scatter-area.fill .iter-chart { width: 100%; height: 100%; display: block; }
+.side-cards { display: contents; } /* scatter side-cards join .chart-side's column directly */
+.scatter-ctl-row { display: grid; grid-template-columns: 1fr; gap: .7rem 1rem; }
 .scatter-ctl-row .dd { margin-bottom: 0; }
-.scatter-section-h { margin-top: 1.2rem; }
+.scatter-analysis { display: grid; grid-template-columns: 1fr; gap: .7rem 1rem; align-items: start; }
+.scatter-analysis .dd { margin-bottom: 0; }
 .hd-note { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--dim); }
 .leg-list { display: flex; flex-wrap: wrap; gap: .4rem .5rem; }
 .leg-toggle { background: var(--bg); border: 1px solid var(--line); font-family: inherit; padding: .3rem .55rem; border-radius: .4rem; cursor: pointer; color: var(--muted); display: inline-flex; align-items: center; gap: .35rem; font-size: .82rem; }
@@ -487,15 +502,41 @@ pre.log { background: #0b1220; border: 1px solid var(--line); border-radius: .45
 .switch.on .switch-knob { transform: translateX(18px); background: var(--run); }
 .switch:focus-visible { outline: 2px solid var(--run); outline-offset: 2px; }
 
+/* v4 formula block builder + strategy sub-form (advanced section of the launch drawer) */
+.fb { display: flex; flex-direction: column; gap: .35rem; padding: .5rem .55rem; background: var(--panel); border: 1px solid var(--line); border-radius: .5rem; }
+.fb-head { display: flex; justify-content: space-between; align-items: center; }
+.fb-list { display: flex; flex-direction: column; gap: .3rem; }
+.fb-row { display: grid; grid-template-columns: 5.5rem .8rem 5rem 6rem 1.6rem; gap: .35rem; align-items: center; }
+.fb-x { color: var(--dim); text-align: center; font-size: .82rem; }
+.fb-metric, .fb-norm, .fb-coef { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: .35rem; padding: .3rem .45rem; font-size: .82rem; font-family: inherit; }
+.fb-metric:focus, .fb-norm:focus, .fb-coef:focus { outline: none; border-color: var(--run); }
+.fb-rm { background: transparent; color: var(--dim); border: 1px solid var(--line); border-radius: .35rem; cursor: pointer; font-size: .95rem; line-height: 1; padding: .1rem .3rem; }
+.fb-rm:hover { color: var(--fail); border-color: var(--fail); }
+.fb-add { display: flex; align-items: center; }
+.fb-addsel { background: var(--bg); color: var(--muted); border: 1px dashed var(--line); border-radius: .35rem; padding: .3rem .45rem; font-size: .8rem; font-family: inherit; }
+.fb-preview { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .78rem; color: var(--muted); padding: .35rem .1rem 0; }
+.fb-status { font-size: .72rem; color: var(--dim); min-height: 1em; }
+.fb-status.err { color: var(--fail); }
+
+.lf-strategy-opts { padding: .25rem 0; }
+.lf-strategy-opts:empty { display: none; }
+
 /* standalone no-skill baseline card (timeline leading card + lineage column) */
 .baseline-node { border-top-color: var(--control); }
-.baseline-node .v-baseline { color: #fde68a; background: rgba(245,158,11,.16); }
+.baseline-node .v-baseline, .badge.v-baseline { color: #fde68a; background: rgba(245,158,11,.16); }
 .baseline-scores { margin-top: .5rem; padding-top: .45rem; border-top: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: .2rem; font-size: .74rem; }
 .baseline-row { display: flex; align-items: baseline; gap: .5rem; }
 .baseline-row .baseline-m { color: var(--muted); flex: 1; min-width: 0; }
 .baseline-row .ns-v { margin-left: auto; }
-.lin-baseline { margin: .2rem 0 .9rem; }
-.lin-baseline .baseline-node { flex: none; cursor: default; }
+/* held-out (test suite) data folded into a round's card + drawer: the drawer lays the train and test
+   cell matrices SIDE BY SIDE per model, each under a small suite header in the TEST colour family. */
+.cells-splits { display: flex; gap: 1.2rem; flex-wrap: wrap; align-items: flex-start; }
+.cells-split { min-width: 0; }
+.cells-split-h { color: var(--muted); font-size: .68rem; text-transform: uppercase; letter-spacing: .04em; margin: .35rem 0 .25rem; }
+/* the baseline drawer's 5-column per-model score grid */
+.score-grid.bl { grid-template-columns: auto repeat(4, minmax(0, auto)); }
+/* the no-skill baseline bar in Round Analysis comparison charts */
+.bar.bar-noskill { background: #94a3b8; }
 
 /* comparison bar whiskers + spread (restored from skill-eval) */
 .bar-whisker { position: absolute; top: 50%; height: 12px; transform: translateY(-50%); border-left: 2px solid rgba(226,232,240,.85); border-right: 2px solid rgba(226,232,240,.85); pointer-events: none; }
@@ -537,11 +578,8 @@ pre.log { background: #0b1220; border: 1px solid var(--line); border-radius: .45
 .scatter-area .iter-chart .dot:hover { fill-opacity: 1; stroke-width: 2.5; }
 .scatter-area .iter-chart .cluster-hull { pointer-events: none; }
 .scatter-area .iter-chart .cluster-x { pointer-events: auto; cursor: help; }
-.scatter-graph .chart-tip { pointer-events: none; max-width: 240px; }
 .scatter-models-cell { min-width: 0; }
 .scatter-models-h { margin-top: 0; margin-bottom: .45rem; }
-.scatter-analysis { display: grid; grid-template-columns: 1fr 1fr; gap: .7rem 1rem; align-items: start; }
-.scatter-analysis .dd { margin-bottom: 0; }
 .cluster-leg:not(:empty) { margin-top: .85rem; }
 .cl-leg-list { display: flex; flex-wrap: wrap; gap: .3rem .8rem; }
 .cl-leg-item { display: inline-flex; align-items: center; gap: .35rem; color: var(--muted); font-size: .82rem; }
@@ -556,6 +594,9 @@ pre.log { background: #0b1220; border: 1px solid var(--line); border-radius: .45
 
 /* lineage ascii — one compact line per round */
 .lin-row { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* the no-skill baseline is its own block above the chain, not the chain's root */
+.lin-row.lin-baseline { border: 1px dashed var(--line); margin-bottom: .5rem; }
+.lin-row.lin-baseline .lin-rd { color: #fde68a; }
 .lin-conn { color: var(--dim); width: 1.4rem; flex: none; }
 .lin-rd { color: var(--text); width: 4.6rem; flex: none; }
 .lin-row .hash { color: #cbd5e1; }
@@ -598,3 +639,19 @@ pre.log { background: #0b1220; border: 1px solid var(--line); border-radius: .45
 .hm-run-actions { display: flex; gap: .4rem; flex: none; }
 .hm-del.danger { color: #fecaca; border-color: color-mix(in srgb, var(--fail) 55%, var(--line)); background: color-mix(in srgb, var(--fail) 16%, transparent); }
 @media (max-width: 720px) { .hm-run { flex-wrap: wrap; } .hm-run-id { margin-left: 0; } }
+
+/* ── test controller (title card) + test timeline strip ──────────────────── */
+.tc-test { margin-top: .55rem; }
+.tc-test-row { display: flex; align-items: center; gap: .5rem; font-size: .85rem; }
+.tc-test-k { font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--dim); flex: none; }
+/* dark-themed form controls (the .lf-field styling, scoped to this row — it lives outside the drawer) */
+.tc-test-row select, .tc-test-row input[type=number] { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: .4rem; padding: .32rem .5rem; font-size: .82rem; font-family: inherit; box-sizing: border-box; }
+.tc-test-row select:focus, .tc-test-row input[type=number]:focus { outline: none; border-color: var(--run); }
+.tc-test-row select.test-suite-sel { flex: 1 1 auto; min-width: 0; max-width: 24rem; text-overflow: ellipsis; }
+.tc-test-reps { display: inline-flex; align-items: center; gap: .35rem; flex: none; }
+.tc-test-reps input { width: 3.4rem; }
+.tc-test-row .btn-primary { flex: none; }
+.tc-test-bar { flex: 1 1 auto; min-width: 0; }
+.test-status { font-size: .8rem; color: #fca5a5; }
+.node.test-node { border-top-color: #f59e0b; }
+.node.test-node.running { border-top-color: var(--run); }

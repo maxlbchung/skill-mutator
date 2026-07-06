@@ -1,0 +1,30 @@
+Logic grid puzzle t1: 4 houses in a row, numbered 1 (leftmost) to 4 (rightmost).
+Each house has exactly one value from each category, and each value belongs to exactly one house.
+
+Categories and values:
+- nationality: brit, dane, norwegian, swede
+- color: blue, green, red, yellow
+- drink: coffee, milk, tea, water
+- pet: bird, cat, dog, fish
+
+Clues:
+1. The house with drink water is not the same house as the house with pet fish.
+2. The house with color red is not the same house as the house with drink tea.
+3. The house with color blue is next to the house with drink milk.
+4. The house with nationality brit is not the same house as the house with drink milk.
+5. The house with drink water is somewhere to the left of the house with pet dog.
+6. The house with color red is not the same house as the house with pet dog.
+7. The house with nationality swede is next to the house with color yellow.
+8. The house with color green is next to the house with pet dog.
+9. The house with nationality dane is next to the house with pet bird.
+10. The house with color green is not the same house as the house with drink tea.
+11. The house with nationality norwegian is next to the house with pet cat.
+12. The house with nationality brit is next to the house with drink tea.
+13. The house with nationality brit is next to the house with pet bird.
+
+Clue semantics:
+- "immediately to the left of" means the position is exactly one less.
+- "somewhere to the left of" means any smaller position.
+- "next to" means the positions differ by exactly 1.
+- "strictly between" means the position is greater than one and less than the other, in either order.
+Exactly one assignment satisfies all clues.

@@ -1,0 +1,32 @@
+{
+  "houses": [
+    {
+      "position": 1,
+      "nationality": "brit",
+      "color": "red",
+      "drink": "water",
+      "pet": "cat"
+    },
+    {
+      "position": 2,
+      "nationality": "norwegian",
+      "color": "blue",
+      "drink": "tea",
+      "pet": "bird"
+    },
+    {
+      "position": 3,
+      "nationality": "dane",
+      "color": "yellow",
+      "drink": "milk",
+      "pet": "dog"
+    },
+    {
+      "position": 4,
+      "nationality": "swede",
+      "color": "green",
+      "drink": "coffee",
+      "pet": "fish"
+    }
+  ]
+}

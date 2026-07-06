@@ -3,9 +3,10 @@
   "version": "0.1.0",
   "type": "module",
   "private": true,
-  "description": "Evolves a skill by driving the skill-eval tester as a tool: parallel edits -> combine -> critic -> evaluate -> keep/dump, with a held-out generalization gate.",
+  "description": "Evolves a skill by driving the skill-eval tester as a tool: parallel edits -> combine -> critic -> evaluate -> keep/dump, with on-demand held-out testing.",
   "engines": { "node": ">=22.5" },
   "scripts": {
-    "mutate": "node run.mjs"
+    "mutate": "node run.mjs",
+    "test": "node --test \"test/*.test.mjs\""
   }
 }

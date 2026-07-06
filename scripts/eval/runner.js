@@ -44,13 +44,22 @@ export function validateResultJson(text) {
 // { status:'failed', reason } (and appends the failure detail to the cell's eval.log, files-are-truth
 // for the dashboard drill-down). No DB.
 //   legacy graders take <output-dir> <result>; suite graders take <task-id> <cell-cwd> <result>.
+// Backstop only — per-test time limits belong to the suite's grader. Without this, a wedged grader
+// (e.g. blocked feeding test input to a stalled solution) hangs its cell forever: no layer above
+// gradeCell times the grade phase, and with cells pooled that can stall the whole round.
+const GRADE_TIMEOUT_MS = 10 * 60_000;
+
 export async function gradeCell({ cell, cellDir, runner, evalDir, legacy, launcher }) {
   const resultPath = path.join(cellDir, "result.json");
   const args = legacy ? [path.join(cellDir, "output"), resultPath] : [cell.task, cellDir, resultPath];
 
-  const { code, stdout, stderr } = await launcher.run(runner[0], [...runner.slice(1), ...args], { cwd: evalDir });
+  const { code, stdout, stderr, timedOut } = await launcher.run(runner[0], [...runner.slice(1), ...args], {
+    cwd: evalDir,
+    timeoutMs: GRADE_TIMEOUT_MS,
+  });
 
   try {
+    if (timedOut) throw new Error(`grader killed by ${GRADE_TIMEOUT_MS / 60_000}m backstop timeout`);
     if (!fs.existsSync(resultPath)) throw new Error(`runner exited ${code} without writing result.json`);
     const tests = validateResultJson(fs.readFileSync(resultPath, "utf-8"));
     const scoreSum = tests.reduce((a, t) => a + t.score, 0);

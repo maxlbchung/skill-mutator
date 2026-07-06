@@ -1,0 +1,85 @@
+---
+name: benchmark-to-suite
+description: Convert an external benchmark into a skill folder with train/test eval suites for the mutation loop. Use when asked to add a new benchmark, task family, or eval suite to this repo.
+---
+
+# benchmark-to-suite
+
+Turn an external benchmark (HuggingFace dataset, published eval, generated task family) into
+`skills/<name>/` with a seed `SKILL.md` and SIX eval suites the mutation loop can run:
+three disjoint splits — train (optimize on), val (holdout during evolution), test (touch only
+for final reporting) — at a **2:1:7 task-count ratio**, each in two sizes — **lite** (fewer
+tasks, cheap iteration) and **full** (final numbers), with lite a nested subset of full so
+lite scores predict full. Naming: `<name>-<split>-<size>`, e.g. `lcb-train-lite`. The harness
+accepts only `split: train|test|dev` in suite.md, so val suites carry `split: "dev"`.
+The reference implementation of the pipeline is `skills/livecodebench/` — read its
+`skill-building/build-suites.py` when in doubt.
+
+All reusable machinery lives in `scripts/` next to this file. The ONLY bespoke code per
+benchmark is a thin adapter (`skills/<name>/skill-building/build-suites.py`) that parses the
+raw data and calls the library. Do not re-implement fixture writing, graders, smoke tests, or
+validation.
+
+## Requirements a benchmark must meet (reject it otherwise)
+
+- **Deterministic verification** — a program can score the deliverable exactly (execute tests,
+  compare output). No LLM judges, no multiple choice (invites memorization, not procedure).
+- **Fair** — solvable from the task inputs by reasoning alone; no external knowledge lookups
+  the agent can't do, no hidden conventions.
+- **Headroom with gradient** — the subject model (see `config.json` `model`) should land
+  mid-range at baseline, not ~0% or ~100%; the grader must emit continuous partial credit,
+  not just pass/fail, or the loop has no gradient.
+- **Uniform subset** — filter to instances one grader can score identically (e.g. LCB was
+  filtered to stdin/stdout problems, dropping functional-call ones).
+
+## Workflow
+
+1. **Scaffold** the skeleton (safe to re-run; never overwrites existing files) — creates all
+   six suite dirs with suite.md templates and grader copies:
+   `python .claude/skills/benchmark-to-suite/scripts/suitegen.py scaffold skills/<name> [--prefix <short>] --grader run-program`
+   Graders: `run-program` (program vs hidden stdin/stdout tests) or `match-json` (JSON
+   deliverable vs answer key, leaf-level partial credit). A custom grader must follow the
+   contract documented at the top of either template.
+2. **Download** raw data to `skills/<name>/skill-building/data/` (already gitignored). Record
+   the exact URL + version in the adapter header. If a field needs unpickling (untrusted!),
+   use `suitegen.decode_b64_zlib_pickle_json` / `safe_unpickle_primitives` — never raw
+   `pickle.loads`, the permission sandbox will (rightly) block it.
+3. **Write the adapter** by filling the scaffolded `build-suites.py` TODOs, using from
+   `suitegen`: `SuiteWriter` (fixtures + tasks.jsonl), `split_chrono` (2:1:7 disjoint
+   windows, newest → test), `pick_evenly` (deterministic selection), `cap_tests` (bound
+   grading time; log kept/total). Rules:
+   - Deterministic end to end: no RNG, no timestamps; sort oldest→newest by a stable key,
+     then `split_chrono` — the test window gets the newest / post-cutoff instances, where
+     contamination resistance matters most.
+   - Sizes per suite honor the ratio at both scales: lite ≈ 30 tasks total (6/3/21), full
+     ≈ 300 (60/30/210). A pool smaller than the full total → scale all full counts down
+     proportionally, keeping the ratio; never exhaust one split's window to hit a quota.
+     Mind cost: each task costs replicates × rounds agent sessions, so full suites are for
+     one-shot measurement, not loop iteration. Build lite by `pick_evenly` over the FULL
+     suite's chosen instances (nested subset), never an independent draw.
+   - Difficulty quotas within each window, mid-heavy (headroom lives in medium problems);
+     apply them when picking the full suite.
+   - `model_files` = everything the agent sees (statement, samples); `grader_files` = answer
+     key (`tests.json`/`expected.json`) — never listed as inputs.
+   - The prompt row states the deliverable path/format, mentions provided sample files, and
+     discloses grading conditions the agent must plan for (time limits, hidden edge cases).
+     Capability guidance belongs in the seed SKILL.md, not the prompt.
+4. **Write prose**: fill the suite.md TODOs (provenance, selection rule, what the grader
+   scores — human-only text) and the seed `skills/<name>/SKILL.md` (minimal sane method,
+   5-8 steps, ends with "verify before finishing"; the loop evolves it from there).
+5. **Wire** `config.json`: add all six suites under `"suites"` as
+   `"<prefix>-<split>-<size>": "skills/<name>/eval/<prefix>-<split>-<size>"`.
+6. **Verify** (all three must pass before declaring done):
+   - `node .claude/skills/benchmark-to-suite/scripts/validate.mjs skills/<name>/eval/*` (all six).
+   - `python .claude/skills/benchmark-to-suite/scripts/smoke.py <suite-dir> t1 <known-correct-solution>` → solved 1.0.
+     Hand-solve the easiest task to produce this solution; also run a known-wrong one (expect
+     partial credit) and `--empty` (expect 0, not a crash).
+   - Spot-read 2-3 fixtures: statement complete, samples present, answer key plausible.
+
+## Launch
+
+Iterate with the lite suites, report with the full ones. Val is the holdout the loop sees
+between rounds; the test suites stay untouched until a final, one-shot measurement — repeated
+peeking at test turns it into a second validation set.
+
+`node scripts/loop.js --skill-dir skills/<name> --suite <prefix>-train-lite --holdout <prefix>-val-lite`

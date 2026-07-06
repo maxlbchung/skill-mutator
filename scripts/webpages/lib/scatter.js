@@ -1,15 +1,18 @@
-// Metric scatter — a faithful port of skill-eval's scatter, generalized. One point per cell; pick any
-// metric for each axis; subset by SERIES (skill-eval's condition → here round/seed) and toggle GROUPS
-// (skill-eval's model → here task) on/off; zoom Dynamic (fit) / Constant (freeze frame); and overlay
-// CLUSTERS (off / group / series / both) drawn as convex-hull outlines + centroid X marks. Rich hover
-// tooltips for both points and centroids.
+// Metric scatter — a faithful port of skill-eval's scatter, generalized, rendered into the History-style
+// chart layout: the plot fills hosts.graph, every control renders as side-cards into hosts.side (the
+// settings panel on the right), and the caption line goes to hosts.caption. One point per cell; pick any
+// metric for each axis; subset by SERIES (e.g. model) and toggle GROUPS (e.g. round) on/off; zoom
+// Dynamic (fit) / Constant (freeze frame); and overlay CLUSTERS (off / group / series / both) drawn as
+// convex-hull outlines + centroid X marks. Rich hover tooltips for both points and centroids.
 //
-// renderScatter(host, {
+// renderScatter({ graph, side, caption? }, {
 //   points:   [{ group, series, label, sub, vals: { metricKey: number } }],
 //   metrics:  [{ key, label, cat?, fmt?(v) }],
-//   seriesDefs: [{ key, label, color }],   // e.g. round (green) + seed (amber)
+//   seriesDefs: [{ key, label, color }],   // e.g. one per model; the "show" filter + cluster colours
 //   groupOrder: [groupKey…],               // stable order → stable colour/shape
-//   groupLabel: "task",
+//   groupLabel: "round",
+//   groupColors: { groupKey: color },      // optional per-group colour override (e.g. baseline → gray)
+//   seriesLabel: "model",                  // label on the "show" filter toggle
 //   initial:  { x, y },
 // })
 
@@ -19,39 +22,46 @@ import { dropdown, segToggle, markerShape, niceTicks, convexHull, colorAt, shape
 const state = { x: null, y: null, series: "both", hidden: new Set(), zoom: "fit", frozenFrame: null, lastFrame: null, cluster: "off" };
 const ZOOMS = [{ key: "fit", label: "Dynamic" }, { key: "full", label: "Constant" }];
 
-export function renderScatter(host, cfg) {
+export function renderScatter(hosts, cfg) {
   const { metrics, initial } = cfg;
   if (!state.x || !metrics.some((m) => m.key === state.x)) state.x = initial?.x || metrics[0].key;
   if (!state.y || !metrics.some((m) => m.key === state.y)) state.y = initial?.y || (metrics[1]?.key ?? metrics[0].key);
+  if (state.series !== "both" && !cfg.seriesDefs.some((s) => s.key === state.series)) state.series = "both";
 
-  host.innerHTML = "";
-  const cap = el("div", { class: "chart-title" }, "Metric scatter");
-  const area = el("div", { class: "scatter-area" });
+  hosts.graph.innerHTML = "";
+  const cap = hosts.caption || el("div", {});
+  const area = el("div", { class: "scatter-area fill" });
   const tip = el("div", { class: "chart-tip", hidden: "" });
-  const graph = el("div", { class: "chart-box scatter-graph" }, cap, area, tip);
+  hosts.graph.append(area, tip);
 
   const ctlRow = el("div", { class: "scatter-ctl-row" });
-  const groupsCell = el("div", { class: "scatter-models-cell" },
+  // The groups show/hide legend card is optional (groupLegend: false) — a host page whose own controls
+  // already decide which groups are plotted (e.g. Comparison's rounds dropdown) doesn't get a second one.
+  const groupsCell = cfg.groupLegend === false ? null : el("div", { class: "scatter-models-cell" },
     el("div", { class: "side-card-h scatter-models-h" }, `${cfg.groupLabel}s `, el("span", { class: "hd-note" }, "click to show/hide")),
     el("div", { class: "leg-list scatter-legend" }));
   const analysis = el("div", { class: "scatter-analysis" });
   const clusterLeg = el("div", { class: "cluster-leg" });
-  const vis = el("div", { class: "chart-box scatter-vis" },
-    el("div", { class: "side-card-h" }, "Visualize"), ctlRow,
-    el("div", { class: "side-card-h scatter-section-h" }, "analysis"), analysis, clusterLeg);
 
-  host.append(el("div", { class: "charts" }, graph, vis));
+  hosts.side.innerHTML = "";
+  hosts.side.append(...[
+    el("div", { class: "side-card" }, el("div", { class: "side-card-h" }, "visualize"), ctlRow),
+    groupsCell ? el("div", { class: "side-card" }, groupsCell) : null,
+    el("div", { class: "side-card" }, el("div", { class: "side-card-h" }, "analysis"), analysis, clusterLeg),
+  ].filter(Boolean));
 
   const metricGroups = groupMetrics(metrics);
   const metricLabel = (k) => metrics.find((m) => m.key === k)?.label ?? k;
-  const draw = () => drawScatter({ cfg, area, cap, tip, legendBox: groupsCell.querySelector(".scatter-legend"), clusterLeg });
+  const draw = () => drawScatter({ cfg, area, cap, tip, legendBox: groupsCell?.querySelector(".scatter-legend") ?? null, clusterLeg });
 
-  const seriesOpts = [{ key: "both", label: "both" }, ...cfg.seriesDefs.map((s) => ({ key: s.key, label: s.label }))];
   ctlRow.append(
     dropdown({ label: "x axis", multi: false, groupsDefs: metricGroups, isOn: (k) => state.x === k, pick: (k) => { state.x = k; }, summarize: () => metricLabel(state.x), onChange: draw }),
-    dropdown({ label: "y axis", multi: false, groupsDefs: metricGroups, isOn: (k) => state.y === k, pick: (k) => { state.y = k; }, summarize: () => metricLabel(state.y), onChange: draw }),
-    segToggle({ label: "show", options: seriesOpts, current: () => state.series, pick: (k) => { state.series = k; }, onChange: draw }),
-    groupsCell);
+    dropdown({ label: "y axis", multi: false, groupsDefs: metricGroups, isOn: (k) => state.y === k, pick: (k) => { state.y = k; }, summarize: () => metricLabel(state.y), onChange: draw }));
+  // The series filter only earns its row when there is more than one series to filter between.
+  if (cfg.seriesDefs.length > 1) {
+    const seriesOpts = [{ key: "both", label: "all" }, ...cfg.seriesDefs.map((s) => ({ key: s.key, label: s.label }))];
+    ctlRow.append(segToggle({ label: cfg.seriesLabel || "show", options: seriesOpts, current: () => state.series, pick: (k) => { state.series = k; }, onChange: draw }));
+  }
   analysis.append(
     segToggle({ label: "zoom", options: ZOOMS, current: () => state.zoom, pick: (k) => { state.zoom = k; if (k === "full") state.frozenFrame = state.lastFrame; }, onChange: draw }),
     segToggle({ label: "clusters", options: [{ key: "off", label: "Off" }, { key: "group", label: cap1(cfg.groupLabel) }, { key: "series", label: "Series" }, { key: "both", label: "Both" }], current: () => state.cluster, pick: (k) => { state.cluster = k; }, onChange: draw }));
@@ -75,7 +85,7 @@ function fmtVal(metrics, key, v) {
 function drawScatter({ cfg, area, cap, tip, legendBox, clusterLeg }) {
   const { points, metrics, seriesDefs, groupOrder } = cfg;
   if (tip) tip.hidden = true;
-  const groupStyle = (g) => { const i = Math.max(0, groupOrder.indexOf(g)); return { color: colorAt(i), shape: shapeAt(i) }; };
+  const groupStyle = (g) => { const i = Math.max(0, groupOrder.indexOf(g)); return { color: (cfg.groupColors || {})[g] || colorAt(i), shape: shapeAt(i) }; };
   const seriesColor = (s) => seriesDefs.find((d) => d.key === s)?.color || "#94a3b8";
   const xDef = metrics.find((m) => m.key === state.x), yDef = metrics.find((m) => m.key === state.y);
 
@@ -88,7 +98,9 @@ function drawScatter({ cfg, area, cap, tip, legendBox, clusterLeg }) {
   const present = groupOrder.filter((g) => allPts.some((p) => p.group === g));
   renderGroupLegend(legendBox, present, groupStyle, () => drawScatter({ cfg, area, cap, tip, legendBox, clusterLeg }));
 
-  const framePts = allPts.filter((p) => !state.hidden.has(p.group));
+  // With no legend there is no way to unhide, so hidden state must not apply (the host page's own
+  // controls decide what is plotted).
+  const framePts = cfg.groupLegend === false ? allPts : allPts.filter((p) => !state.hidden.has(p.group));
   if (!framePts.length) { area.innerHTML = `<div class="empty">No ${cfg.groupLabel}s selected.</div>`; if (clusterLeg) clusterLeg.innerHTML = ""; if (cap) cap.textContent = ""; return; }
   const pts = framePts.filter((p) => state.series === "both" || p.series === state.series);
 
@@ -103,7 +115,11 @@ function drawScatter({ cfg, area, cap, tip, legendBox, clusterLeg }) {
     state.lastFrame = { xMin, xMax, yMin, yMax };
   }
 
-  const W = 540, H = 420, padL = 58, padR = 16, padT = 14, padB = 48;
+  // Fill the hosting area (the History-style chart-main); fall back to a sane frame before first layout.
+  const arect = area.getBoundingClientRect();
+  const W = arect.width > 100 ? Math.round(arect.width) : 560;
+  const H = arect.height > 100 ? Math.round(arect.height) : 420;
+  const padL = 58, padR = 16, padT = 14, padB = 48;
   const plotW = W - padL - padR, plotH = H - padT - padB;
   const xt = niceTicks(xMin, xMax, 5), yt = niceTicks(yMin, yMax, 5);
   const x0 = xt[0], x1 = xt[xt.length - 1], y0 = yt[0], y1 = yt[yt.length - 1];
@@ -134,7 +150,9 @@ function drawScatter({ cfg, area, cap, tip, legendBox, clusterLeg }) {
       const html = cx && cx.dataset.cidx != null ? centroidTip(clusters.meta[+cx.dataset.cidx], cfg) : dot ? pointTip(pts[+dot.dataset.idx], cfg) : null;
       if (!html) { tip.hidden = true; return; }
       tip.innerHTML = html; tip.hidden = false;
-      const br = area.getBoundingClientRect();
+      // Anchor to the element the tip is absolutely positioned against (the graph host), not the plot
+      // area — the host may pad the area inward, and the two rects differ by exactly that padding.
+      const br = (tip.offsetParent || area).getBoundingClientRect();
       let left = e.clientX - br.left + 14, top = e.clientY - br.top + 14;
       if (left + tip.offsetWidth > br.width) left = e.clientX - br.left - tip.offsetWidth - 14;
       if (top + tip.offsetHeight > br.height) top = e.clientY - br.top - tip.offsetHeight - 14;

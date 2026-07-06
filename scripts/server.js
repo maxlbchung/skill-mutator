@@ -24,7 +24,8 @@ import { openDb } from "./db.js";
 import { loadConfig, DB_PATH, GENOMES_DIR, EVALS_DIR, PROJECT_ROOT } from "./config.js";
 import { makeLauncher } from "./sandbox/index.js";
 import { parseStreamMetrics } from "./eval/stream-metrics.js";
-import { rawScores, scoreEvaluation } from "./score.js";
+import { rawScores, scoreEvaluation, controlScores, composite } from "./score.js";
+import { defaultCompositeFrom } from "./formulas.js";
 import { cellDirName, replicateWidth } from "./eval/cells.js";
 import { loadSuite, isSuite } from "./eval/suite.js";
 
@@ -215,7 +216,7 @@ function runDetail(db, runId, cfg) {
   const runModels = run.models ? run.models.split(",") : (run.model ? [run.model] : []);
   // For the held-out composite we reuse the loop's normalization: cost/steps are divided by the SEED's
   // TRAIN cost/steps (refByModel), so the test-suite composite is on the same footing as the train curve.
-  const weights = parseWeights(run, cfg);
+  const formula = formulaOf(run, cfg);
   const refByModel = seedTrainRef(db, cfg, run, runModels);
   const attempts = db.attemptsFor(runId).map((a) => {
     // One rollup PER eval model (multi-model runs evaluate every model on the optimization suite). All
@@ -236,15 +237,37 @@ function runDetail(db, runId, cfg) {
       }
       if (evaluations.length) evaluation = evaluations[0].rollup;
     }
-    return { ...a, accepted: a.accepted == null ? null : !!a.accepted, evaluation, evaluations, test_composite: testCompositeOf(db, cfg, run, runModels, refByModel, weights, a.candidate_hash) };
+    return { ...a, accepted: a.accepted == null ? null : !!a.accepted, evaluation, evaluations };
   });
-  return { run: { ...run, skill_name: skillNameOfRun(run), champion: championOf(attempts) }, attempts, baseline: baselineOf(db, run, runModels) };
+  return {
+    run: { ...run, skill_name: skillNameOfRun(run), champion: championOf(attempts) },
+    attempts,
+    baseline: baselineOf(db, cfg, run, runModels, refByModel, formula),
+    // The on-demand test timeline (db.test_runs): the loop never evaluates the test suite; each entry
+    // here is one dashboard/CLI "run test" of the then-champion. Rendered as its own strip under the
+    // mutation timeline; testSuites feeds the "Run test" suite picker.
+    testRuns: testRunsOf(db, cfg, run, runModels, refByModel, formula, attempts),
+    testSuites: testSuiteOptions(run),
+  };
 }
 
 // A run's composite weights: the persisted run.weights_json, falling back to the config defaults.
 function parseWeights(run, cfg) {
   try { if (run.weights_json) return JSON.parse(run.weights_json); } catch {}
   return { wCost: cfg?.score?.wCost ?? 0, wSteps: cfg?.score?.wSteps ?? 0 };
+}
+
+// The run's value function in the ONE shape scoreEvaluation/evalFormula understand: the persisted v4
+// formula tree when the run has one, else the legacy composite derived from the stored wCost/wSteps
+// weights (defaultCompositeFrom reproduces the pre-v4 composite byte-for-byte).
+function formulaOf(run, cfg) {
+  try {
+    if (run.formula_json) {
+      const f = JSON.parse(run.formula_json);
+      if (f && Array.isArray(f.terms) && f.terms.length) return f;
+    }
+  } catch {}
+  return defaultCompositeFrom(parseWeights(run, cfg));
 }
 
 // Per-model cost/steps reference = the SEED's TRAIN eval (what the loop normalizes every composite to).
@@ -260,44 +283,106 @@ function seedTrainRef(db, cfg, run, runModels) {
   return ref;
 }
 
-// The held-out ("test" suite) COMPOSITE for one genome, averaged across the run's eval models (loop.js
-// scores the holdout only for the seed + the champion at run's end, so most rounds have none). Normalized
-// to the seed's train cost/steps (refByModel) exactly like the train curve, so the two are comparable.
-// null when the run has no holdout, the genome was never scored on it, or no cell scored yet. Surfaced on
-// the optimization curve as scatter points (no connecting line) to show generalization.
-function testCompositeOf(db, cfg, run, runModels, refByModel, weights, genomeHash) {
-  if (!run.holdout || !genomeHash) return null;
-  const comps = [];
-  for (const mdl of runModels) {
-    const ev = db.evaluationFor({ genomeHash, model: mdl, replicates: run.replicates, suiteId: run.holdout });
-    if (!ev) continue;
-    const sc = scoreEvaluation(db, cfg, ev.id, refByModel[mdl] ?? { cost: 1, steps: 1 }, weights);
-    if (sc.composite != null) comps.push(sc.composite);
-  }
-  return comps.length ? comps.reduce((a, b) => a + b, 0) / comps.length : null;
+// The run's TEST TIMELINE: one entry per on-demand test run (db.test_runs — a dashboard "Run test"
+// click or `run.mjs --test-run`). Each entry carries the tested champion's identity (genome + round),
+// its TRAIN scores (from the attempt row, for the generalization gap at a glance), its TEST scores
+// averaged across the run's models and normalized to the seed's train cost/steps (refByModel) exactly
+// like the train curve, and the per-model eval rollups so a RUNNING test animates live cell progress.
+// Scores are derived from the evaluations the test created — the test_runs row only records what was
+// tested; re-testing the same champion+suite cache-hits the same evaluation.
+function testRunsOf(db, cfg, run, runModels, refByModel, formula, attempts) {
+  return db.testRunsFor(run.id).map((tr) => {
+    const trained = attempts.find((a) => a.candidate_hash === tr.genome_hash);
+    const replicates = tr.replicates ?? run.replicates; // per-test override; NULL = the run's own count
+    const entry = {
+      seq: tr.seq,
+      suite: tr.suite_id,
+      round: tr.round,
+      hash: tr.genome_hash,
+      replicates,
+      status: tr.status,
+      created_at: tr.created_at,
+      ended_at: tr.ended_at,
+      train: trained ? { eval: trained.eval, composite: trained.composite } : null,
+      evaluations: [],
+    };
+    const evals = [], comps = [];
+    for (const mdl of runModels) {
+      const ev = tr.genome_hash && tr.suite_id
+        ? db.evaluationFor({ genomeHash: tr.genome_hash, model: mdl, replicates, suiteId: tr.suite_id })
+        : null;
+      if (!ev) continue;
+      entry.evaluations.push({ model: mdl, rollup: evalRollup(db, ev.id) });
+      const sc = scoreEvaluation(db, cfg, ev.id, refByModel[mdl] ?? { cost: 1, steps: 1 }, formula);
+      if (sc.eval != null) evals.push(sc.eval);
+      if (sc.composite != null) comps.push(sc.composite);
+    }
+    entry.test = {
+      eval: evals.length ? evals.reduce((a, b) => a + b, 0) / evals.length : null,
+      composite: comps.length ? comps.reduce((a, b) => a + b, 0) / comps.length : null,
+    };
+    return entry;
+  });
 }
 
-// The no-skill baseline (design v3 §4 floor) for a run: per-model control eval, read from the seed's
-// train eval's `control` cells (the bare agent, no skill). Kept per model — no averaging. null when the
-// run wasn't launched with --floor (no control cells). Surfaced as a standalone card before round 1 on
-// the timeline + lineage; eval only (cost/steps the client can price from /api/history if it needs them).
-function baselineOf(db, run, runModels) {
+// Suite options for the "Run test" picker — ONLY this skill's own suites, never the whole config
+// catalogue (a clean-normalize run must not offer logic/lcb suites). Genome snapshots EXCLUDE eval/
+// (contamination boundary), so the suites are listed from the ORIGINAL seed dir recorded in the launch
+// spec; a skill that ships no eval/ suites (e.g. the demo, whose suites live in demo/suites/) falls
+// back to the two suites the run was actually launched with. Values are exactly what the test runner's
+// resolveSuite accepts (a suite dir path or a config name). `preferred` = the run's configured holdout
+// when it's among the options, else the first test-split suite.
+function testSuiteOptions(run) {
+  let spec = {};
+  try { spec = JSON.parse(run.launch_json ?? "{}"); } catch {}
+  const out = [];
+  const seen = new Set();
+  const add = (value, label, split = null) => {
+    if (!value || seen.has(value)) return;
+    seen.add(value);
+    out.push({ value, label: label ?? value, split });
+  };
+  if (spec.skillDir) {
+    try {
+      for (const s of listSkillSuites(spec.skillDir)) add(s.dir, `${s.id} · ${s.split || "?"} · ${s.tasks} task${s.tasks === 1 ? "" : "s"}`, s.split);
+    } catch {}
+  }
+  if (!out.length) {
+    add(spec.holdout, run.holdout ?? spec.holdout, "test");
+    add(spec.suite, run.suite ?? spec.suite, "train"); // testing on the train suite is a legitimate (if unusual) ask
+  }
+  const preferred = spec.holdout && seen.has(spec.holdout)
+    ? spec.holdout
+    : (out.find((o) => o.split === "test")?.value ?? out[0]?.value ?? null);
+  return { options: out.map(({ value, label }) => ({ value, label })), preferred };
+}
+
+// The no-skill baseline (design v3 §4 floor) for a run: per-model control scores (eval/cost/steps + a
+// composite on the SAME footing as the round curve: seed-normalized via refByModel + the run's formula),
+// read from the seed's train eval's `control` cells (the bare agent, no skill). Kept per model, plus a
+// cross-model average composite/eval for the curve's flat dotted floor line. Each model also carries its
+// eval rollup so the baseline drawer can render the control task×replicate matrix with cell drill-down.
+// null when the run wasn't launched with --floor (no control cells anywhere).
+function baselineOf(db, cfg, run, runModels, refByModel, formula) {
   if (!run.seed_hash || !run.suite) return null;
   const byModel = {};
   let any = false;
   for (const mdl of runModels) {
     const ev = db.evaluationFor({ genomeHash: run.seed_hash, model: mdl, replicates: run.replicates, suiteId: run.suite });
     if (!ev) continue;
-    const cells = db.cellsFor(ev.id).filter((c) => c.condition === "control" && c.status === "complete" && c.total > 0);
-    if (!cells.length) continue;
+    const raw = controlScores(db, cfg, ev.id);
+    if (!raw) continue;
     byModel[mdl] = {
-      eval: cells.reduce((s, c) => s + c.score_sum / c.total, 0) / cells.length,
-      steps: cells.reduce((s, c) => s + (c.steps || 0), 0) / cells.length,
-      n: cells.length,
+      ...raw,
+      composite: composite(raw, refByModel[mdl] ?? { cost: 1, steps: 1 }, formula),
+      rollup: evalRollup(db, ev.id),
     };
     any = true;
   }
-  return any ? { byModel } : null;
+  if (!any) return null;
+  const vals = (k) => Object.values(byModel).map((b) => b[k]).filter((v) => v != null && Number.isFinite(v));
+  const avg = (k) => { const v = vals(k); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : null; };
+  return { byModel, eval: avg("eval"), composite: avg("composite") };
 }
 
 // Delete a run: drop the run row + its change history (attempts). Evaluations / cells / genomes are
@@ -383,39 +468,67 @@ function historyFor(db, skill) {
   const modelSet = new Set();
   for (const run of runs) {
     const runModels = run.models ? run.models.split(",") : (run.model ? [run.model] : []);
+    const slimCell = (c) => ({
+      task: c.task, replicate: c.replicate,
+      score_sum: c.score_sum, total: c.total, steps: c.steps,
+      input_tokens: c.input_tokens, cache_creation_tokens: c.cache_creation_tokens,
+      cache_read_tokens: c.cache_read_tokens, output_tokens: c.output_tokens,
+    });
     for (const a of db.attemptsFor(run.id)) {
-      if (!a.candidate_hash) continue;
-      for (const [split, suiteId] of [["train", run.suite], ["test", run.holdout]]) {
-        if (!suiteId) continue;
-        for (const model of runModels) {
-          const ev = db.evaluationFor({ genomeHash: a.candidate_hash, model, replicates: run.replicates, suiteId });
-          if (!ev || ev.status !== "complete") continue;
-          modelSet.add(model);
-          for (const c of db.cellsFor(ev.id)) {
-            const cell = {
-              task: c.task, replicate: c.replicate,
-              score_sum: c.score_sum, total: c.total, steps: c.steps,
-              input_tokens: c.input_tokens, cache_creation_tokens: c.cache_creation_tokens,
-              cache_read_tokens: c.cache_read_tokens, output_tokens: c.output_tokens,
-            };
-            if (c.condition === "control") {
-              if (c.status === "complete") control.push({ run_id: run.id, model: ev.model, ...cell });
-              continue;
-            }
-            if (c.condition !== "skill") continue;
-            rows.push({
-              run_id: run.id,
-              round: a.round,
-              genome_hash: a.candidate_hash,
-              eval_id: ev.id,
-              split,
-              suite_id: suiteId,
-              created_at: ev.created_at,
-              model: ev.model,
-              condition: split, // chart "type" reuses skill-eval's skill/control machinery as train/test
-              ...cell,
-            });
+      if (!a.candidate_hash || !run.suite) continue;
+      for (const model of runModels) {
+        const ev = db.evaluationFor({ genomeHash: a.candidate_hash, model, replicates: run.replicates, suiteId: run.suite });
+        if (!ev || ev.status !== "complete") continue;
+        modelSet.add(model);
+        for (const c of db.cellsFor(ev.id)) {
+          if (c.condition === "control") {
+            if (c.status === "complete") control.push({ run_id: run.id, model: ev.model, ...slimCell(c) });
+            continue;
           }
+          if (c.condition !== "skill") continue;
+          rows.push({
+            run_id: run.id,
+            round: a.round,
+            genome_hash: a.candidate_hash,
+            eval_id: ev.id,
+            split: "train",
+            suite_id: run.suite,
+            created_at: ev.created_at,
+            model: ev.model,
+            condition: "train", // chart "type" reuses skill-eval's skill/control machinery as train/test
+            ...slimCell(c),
+          });
+        }
+      }
+    }
+    // Test points come from the ON-DEMAND test timeline (db.test_runs), not from the attempts: the loop
+    // never evaluates the test suite, so a round has test cells only where a "Run test" measured its
+    // genome. Plotted at the tested champion's round; two test runs of the same champion+suite share
+    // one evaluation (cache), deduped here so the chart doesn't double-weight the point.
+    const seenTest = new Set();
+    for (const tr of db.testRunsFor(run.id)) {
+      if (!tr.genome_hash || !tr.suite_id || tr.round == null) continue;
+      for (const model of runModels) {
+        const ev = db.evaluationFor({ genomeHash: tr.genome_hash, model, replicates: tr.replicates ?? run.replicates, suiteId: tr.suite_id });
+        if (!ev || ev.status !== "complete") continue;
+        const key = `${ev.id}|${tr.round}`;
+        if (seenTest.has(key)) continue;
+        seenTest.add(key);
+        modelSet.add(model);
+        for (const c of db.cellsFor(ev.id)) {
+          if (c.condition !== "skill") continue;
+          rows.push({
+            run_id: run.id,
+            round: tr.round,
+            genome_hash: tr.genome_hash,
+            eval_id: ev.id,
+            split: "test",
+            suite_id: tr.suite_id,
+            created_at: ev.created_at,
+            model: ev.model,
+            condition: "test",
+            ...slimCell(c),
+          });
         }
       }
     }
@@ -538,9 +651,10 @@ function diffVsParent(db, hash) {
 }
 
 // ── round view (everything the Round Analysis page needs for one round) ─────────
-// One round of a run, resolved for a chosen split (train = the run's suite, test = its holdout): the
-// attempt row, the candidate + seed (baseline) evaluation rollups for that split, the aggregated
-// per-test means, and the diff that IS the mutation. One fetch drives the whole page.
+// One round of a run, resolved for a chosen split (train = the run's suite, test = the suite an
+// on-demand test run measured this genome on): the attempt row, the candidate + seed (baseline)
+// evaluation rollups for that split, the aggregated per-test means, and the diff that IS the
+// mutation. One fetch drives the whole page.
 function aggregateTests(db, evalId) {
   const rows = db.db
     .prepare(`SELECT name, score FROM tests WHERE eval_id = ? AND condition = 'skill'`)
@@ -562,25 +676,44 @@ function roundView(db, runId, roundArg, splitParam) {
   const attempt = attempts.find((a) => a.round === Number(roundArg));
   if (!attempt) return null;
   const seed = attempts.find((a) => a.round === 0) || null;
-  const splitMap = { train: run.suite, test: run.holdout };
+  // test = the suite this round's genome was last TESTED on (the on-demand test timeline), falling back
+  // to the run's configured holdout for stores predating test runs. The loop itself never evaluates a
+  // test suite, so the toggle only appears where a "Run test" actually measured this genome.
+  const testedSuites = db.testRunsFor(runId)
+    .filter((t) => t.genome_hash === attempt.candidate_hash && t.suite_id)
+    .map((t) => t.suite_id);
+  const splitMap = { train: run.suite, test: testedSuites[testedSuites.length - 1] ?? run.holdout };
 
   // The run's own eval models (multi-model runs evaluate every one each round, weighted equally).
   const runModels = run.models ? run.models.split(",") : (run.model ? [run.model] : []);
   const modelInList = runModels.map(() => "?").join(",");
 
-  // Did THIS run ATTEMPT the genome on this suite? Match the run's OWN models + replicate count, not just
-  // "any eval exists" — otherwise a stray cross-run eval (same content-addressed genome, different config)
-  // makes a split toggle appear that belongs to another run. A completed eval ROW is enough — even one whose
-  // cells all errored (a failed holdout) counts as "attempted", so the split stays visible and the page can
-  // show WHICH model failed rather than silently dropping it. (Client renders the failed model as empty +
-  // an "eval failed" tag.) Splits never attempted (no eval row at all) are still hidden — nothing to show.
-  const anyEval = (hash, suiteId) => hash && suiteId && runModels.length
-    ? db.db.prepare(`SELECT 1 FROM evaluations WHERE genome_hash = ? AND suite_id IS ? AND model IN (${modelInList}) AND replicates = ? AND status = 'complete' LIMIT 1`).get(hash, suiteId, ...runModels, run.replicates)
+  // Replicate counts that legitimately belong to this run per split: the run's own count on train, plus
+  // any per-test override a "Run test" used on this genome (test runs may pick their own replicates).
+  const repsFor = (sp) => {
+    const reps = new Set([Number(run.replicates)]);
+    if (sp === "test") {
+      for (const t of db.testRunsFor(runId)) {
+        if (t.genome_hash === attempt.candidate_hash && t.suite_id === splitMap.test) reps.add(Number(t.replicates ?? run.replicates));
+      }
+    }
+    return reps;
+  };
+
+  // Did THIS run ATTEMPT the genome on this suite? Match the run's OWN models + legitimate replicate
+  // counts, not just "any eval exists" — otherwise a stray cross-run eval (same content-addressed genome,
+  // different config) makes a split toggle appear that belongs to another run. A completed eval ROW is
+  // enough — even one whose cells all errored counts as "attempted", so the split stays visible and the
+  // page can show WHICH model failed rather than silently dropping it. (Client renders the failed model
+  // as empty + an "eval failed" tag.) Splits never attempted (no eval row at all) are still hidden.
+  const anyEval = (hash, suiteId, reps) => hash && suiteId && runModels.length && reps.size
+    ? db.db.prepare(`SELECT 1 FROM evaluations WHERE genome_hash = ? AND suite_id IS ? AND model IN (${modelInList}) AND replicates IN (${[...reps].map(() => "?").join(",")}) AND status = 'complete' LIMIT 1`).get(hash, suiteId, ...runModels, ...reps)
     : null;
   const splits = [];
-  for (const sp of ["train", "test"]) if (anyEval(attempt.candidate_hash, splitMap[sp])) splits.push(sp);
+  for (const sp of ["train", "test"]) if (anyEval(attempt.candidate_hash, splitMap[sp], repsFor(sp))) splits.push(sp);
   const split = splits.includes(splitParam) ? splitParam : (splits[0] || "train");
   const suiteId = splitMap[split];
+  const allowedReps = repsFor(split);
 
   // Every (model, replicates) that produced a COMPLETE eval ROW of the candidate genome on this split —
   // so the page renders one column group per model (sorted alphabetically — all models are equal, none is
@@ -592,7 +725,7 @@ function roundView(db, runId, roundArg, splitParam) {
   const modelRows = (attempt.candidate_hash && suiteId
     ? db.db.prepare(`SELECT DISTINCT model, replicates FROM evaluations WHERE genome_hash = ? AND suite_id IS ? AND status = 'complete'`).all(attempt.candidate_hash, suiteId)
     : []
-  ).filter((r) => Number(r.replicates) === Number(run.replicates) && runModels.includes(r.model));
+  ).filter((r) => allowedReps.has(Number(r.replicates)) && runModels.includes(r.model));
   modelRows.sort((a, b) => a.model.localeCompare(b.model));
 
   const rollupBy = (hash, model, replicates) => {
@@ -621,7 +754,7 @@ function roundView(db, runId, roundArg, splitParam) {
     attempt: { ...attempt, accepted: attempt.accepted == null ? null : !!attempt.accepted },
     seed,
     rounds: attempts.map((a) => ({ round: a.round, candidate_hash: a.candidate_hash, accepted: a.accepted == null ? null : !!a.accepted, summary: a.summary, note: a.note })),
-    split, splits, suiteId, byModel, diff,
+    split, splits, suiteId, suiteBySplit: splitMap, byModel, diff,
   };
 }
 
@@ -718,10 +851,17 @@ function startLaunch(opts, cfg) {
     kind = "additive";
     additiveRunId = opts.runId;
     opts = { ...r.spec, real: true, rounds: newTarget };
-  } else if (opts.fresh) {
-    // "New run": force a distinct run id even with identical settings.
-    kind = "fresh";
-    opts = { ...opts, nonce: opts.nonce || freshNonce() };
+  } else if (opts.testRun) {
+    // "Run test" (the on-demand test timeline): spawn `run.mjs --test-run <runId> --suite <suite>` to
+    // evaluate the run's CURRENT champion on the picked suite and append a test_runs row. Serialized
+    // with mutation by the same single-launch guard below ("no parallel testing and building") plus the
+    // child's own run.status check (covers loops started outside this server).
+    const run = CURRENT.db.runById(opts.testRun);
+    if (!run) return { ok: false, error: "no such run" };
+    if (run.status === "running") return { ok: false, error: "this run is still mutating — wait for it to finish before testing" };
+    kind = "test";
+    additiveRunId = opts.testRun; // the launch card + live tail attach to this run
+    opts = { ...opts, real: opts.real !== false };
   }
 
   // Everything past here SPAWNS a loop process — refuse a second concurrent one (single DB writer).
@@ -746,17 +886,41 @@ function startLaunch(opts, cfg) {
     return { ok: false, error: `sandbox “${sandbox}”: ${String(err?.message || err)}` };
   }
 
-  // Composite-gate weights + execution knobs (the launcher's "advanced" fields). All optional — each
-  // falls back to config.json in loop.js when absent. wCost/wSteps/minImprovement may legitimately be 0,
-  // so we test presence (!= null), not truthiness; maxTurns/concurrency must be a positive integer.
-  for (const [k, v] of [["wCost", opts.wCost], ["wSteps", opts.wSteps], ["minImprovement", opts.minImprovement]]) {
+  // Composite-gate + strategy + execution knobs (the launcher's "advanced" fields). All optional —
+  // each falls back to config.json in loop.js when absent. wCost/wSteps stay as legacy fields to
+  // support "Add rounds" replaying old runs; v4 launches from the drawer use `formula`/`strategy`
+  // and skip them. minImprovement may legitimately be 0, so we test presence, not truthiness.
+  for (const [k, v] of [["wCost", opts.wCost], ["wSteps", opts.wSteps], ["minImprovement", opts.minImprovement], ["gateZ", opts.gateZ]]) {
     if (v != null && !Number.isFinite(Number(v))) return { ok: false, error: `${k} must be a number` };
+  }
+  if (opts.gateZ != null && Number(opts.gateZ) < 0) return { ok: false, error: "gateZ must be ≥ 0" };
+  if (opts.distillEvery != null && !(Number.isInteger(Number(opts.distillEvery)) && Number(opts.distillEvery) >= 0)) {
+    return { ok: false, error: "distillEvery must be an integer ≥ 0" };
   }
   if (opts.wCost != null && Number(opts.wCost) < 0) return { ok: false, error: "wCost must be ≥ 0" };
   if (opts.wSteps != null && Number(opts.wSteps) < 0) return { ok: false, error: "wSteps must be ≥ 0" };
-  for (const [k, v] of [["maxTurns", opts.maxTurns], ["concurrency", opts.concurrency]]) {
+  for (const [k, v] of [["maxTurns", opts.maxTurns], ["concurrency", opts.concurrency], ["replicates", opts.replicates]]) {
     if (v != null && !(Number.isInteger(Number(v)) && Number(v) >= 1)) return { ok: false, error: `${k} must be an integer ≥ 1` };
   }
+  // v4: validate strategy + formula shape early so a bad payload doesn't get halfway through the loop.
+  if (opts.strategy != null && typeof opts.strategy !== "string") return { ok: false, error: "strategy must be a string id" };
+  if (opts.strategy && !["greedy", "branching", "crossover", "population"].includes(opts.strategy)) {
+    return { ok: false, error: `unknown strategy "${opts.strategy}"` };
+  }
+  if (opts.strategyOpts != null && (typeof opts.strategyOpts !== "object" || Array.isArray(opts.strategyOpts))) {
+    return { ok: false, error: "strategyOpts must be a JSON object" };
+  }
+  if (opts.formula != null) {
+    if (typeof opts.formula !== "object" || !Array.isArray(opts.formula.terms) || !opts.formula.terms.length) {
+      return { ok: false, error: "formula must be { terms: [ … ] } with at least one term" };
+    }
+    const nonzero = opts.formula.terms.some((t) => Number(t.coefficient) !== 0);
+    if (!nonzero) return { ok: false, error: "formula must have at least one non-zero term" };
+  }
+
+  // "New run" (fresh:true): mint the nonce that deriveRunId folds into the identity, so an
+  // otherwise-identical experiment gets its OWN run row instead of resuming the existing one.
+  if (opts.fresh && !opts.nonce) opts.nonce = freshNonce();
 
   // Eval models (skill-eval style): a subset of the configured models. EVERY selected model is evaluated
   // each round and the KEEP/REJECT gate is the AVERAGE composite across them — all models are weighted
@@ -766,6 +930,7 @@ function startLaunch(opts, cfg) {
     : (opts.model ? [String(opts.model).trim()] : []);
   const args = ["run.mjs"];
   if (opts.real) args.push("--real");
+  if (opts.testRun) args.push("--test-run", String(opts.testRun)); // test mode: run.mjs runs test-run.js, not the loop
   if (skillDir) args.push("--skill-dir", skillDir);
   if (opts.suite) args.push("--suite", opts.suite);
   if (opts.holdout) args.push("--holdout", opts.holdout);
@@ -776,6 +941,14 @@ function startLaunch(opts, cfg) {
   if (opts.wCost != null) args.push("--w-cost", String(opts.wCost));
   if (opts.wSteps != null) args.push("--w-steps", String(opts.wSteps));
   if (opts.minImprovement != null) args.push("--min-improvement", String(opts.minImprovement));
+  if (opts.gateZ != null) args.push("--gate-z", String(opts.gateZ)); // noise-calibrated KEEP gate (pipeline §2)
+  if (opts.distillEvery != null) args.push("--distill-every", String(opts.distillEvery)); // meta-skill cadence (pipeline §3)
+  // v4 strategy + formula. `--formula-json` carries the tree inline (the drawer POSTs structured
+  // JSON; no file needed). strategyOpts is JSON-serialized; a greedy strategy with no opts is
+  // valid — the fold-only-when-non-default guard in deriveRunId keeps its id byte-stable.
+  if (opts.strategy) args.push("--strategy", String(opts.strategy));
+  if (opts.strategyOpts && Object.keys(opts.strategyOpts).length) args.push("--strategy-opts", JSON.stringify(opts.strategyOpts));
+  if (opts.formula) args.push("--formula-json", JSON.stringify(opts.formula));
   if (opts.maxTurns != null) args.push("--max-turns", String(opts.maxTurns));
   if (opts.concurrency != null) args.push("--concurrency", String(opts.concurrency));
   if (opts.sandbox) args.push("--sandbox", String(opts.sandbox));
@@ -822,6 +995,51 @@ function stopLaunch(id) {
   if (l.status !== "running") return { ok: true, launch: publicLaunch(l) };
   try { l._child.kill(); } catch {}
   return { ok: true, launch: publicLaunch(l) };
+}
+
+// ── self-restart (the stale banner's "Restart server" button) ─────────────────
+// Respawn this dashboard as a detached `node scripts/server.js --db <served store> --port <same port>`
+// and exit, so edited server code loads without a terminal round-trip. Refused while anything is live:
+// a dashboard-spawned loop child (exiting would lose its handle AND reset the in-memory single-writer
+// guard, letting a second writer spawn), or a run marked running in the served store (an in-process
+// `run.mjs --suite` loop would die mid-round). The replacement inherits our env (a dry server's fake
+// bins persist) but is DETACHED: after the first self-restart the server no longer belongs to the
+// launching terminal — Ctrl+C there won't stop it; stop it by killing the node process. In-memory
+// launch history (tails of past launches) is lost across a restart; the DB is not.
+const BOUND = { server: null, port: null }; // set by startServer — the live http.Server + its bound port
+let _restarting = false;
+
+function restartAction() {
+  if (_restarting) return { ok: true, restarting: true };
+  if (runningLaunch()) return { ok: false, error: "a launched run is in progress — stop it before restarting" };
+  let liveRun = null;
+  try { liveRun = CURRENT.db.listRuns().find((r) => r.status === "running") || null; } catch {}
+  if (liveRun) return { ok: false, error: `run ${liveRun.id} is running — stop it first (restarting would orphan it)` };
+  if (!BOUND.server) return { ok: false, error: "no server handle — restart manually" };
+  _restarting = true;
+  // Let the ok-response flush, then: drop keep-alive connections, stop listening (freeing the port for
+  // the replacement), spawn the detached replacement on the SAME port, and exit. A watchdog respawns +
+  // exits even if close() stalls on a connection Node can't reap. Order matters: the port must be free
+  // before the child binds, or listenWithFallback walks it to the next port and the SPA's reload 404s.
+  setTimeout(() => {
+    let spawned = false;
+    const respawn = () => {
+      if (spawned) return;
+      spawned = true;
+      try { CURRENT.db?.close(); } catch {}
+      const serverJs = fileURLToPath(new URL("./server.js", import.meta.url));
+      try {
+        spawn(process.execPath, [serverJs, "--db", CURRENT.path, "--port", String(BOUND.port)], {
+          cwd: PROJECT_ROOT, env: process.env, detached: true, stdio: "ignore",
+        }).unref();
+      } catch {}
+      process.exit(0);
+    };
+    try { BOUND.server.closeAllConnections?.(); } catch {}
+    try { BOUND.server.close(respawn); } catch { respawn(); }
+    setTimeout(respawn, 2000).unref();
+  }, 300);
+  return { ok: true, restarting: true };
 }
 
 // Round control (the dashboard's round-controller bar): adjust a run's round CAP (rounds_target) live.
@@ -995,6 +1213,12 @@ function discoverStores() {
     for (const e of fs.readdirSync(path.join(PROJECT_ROOT, "runs"), { withFileTypes: true }))
       if (e.isDirectory()) cands.add(path.join(PROJECT_ROOT, "runs", e.name, "mutator.db"));
   } catch {}
+  // Any direct child dir of the project that holds a mutator.db is a store too (a past --data-dir like
+  // data-verify/ shouldn't vanish from the picker just because this server was started without that env).
+  try {
+    for (const e of fs.readdirSync(PROJECT_ROOT, { withFileTypes: true }))
+      if (e.isDirectory() && e.name !== "node_modules") cands.add(path.join(PROJECT_ROOT, e.name, "mutator.db"));
+  } catch {}
   const out = [];
   const seen = new Set();
   for (const c of cands) {
@@ -1057,6 +1281,8 @@ function handle(req, res, cfg) {
         maxTurns: cfg.maxTurns,
         concurrency: cfg.concurrency,
         sandbox: cfg.sandbox,
+        floor: cfg.floor === true,
+        distillEvery: cfg.distillEvery,
         score: cfg.score,
         pricing: cfg.pricing,
         suites: cfg.suites ?? {},
@@ -1086,6 +1312,7 @@ function handle(req, res, cfg) {
     if (p === "/api/control" && req.method === "POST") {
       return readBody(req).then((body) => sendJson(res, 200, roundControl(body, cfg)));
     }
+    if (p === "/api/restart" && req.method === "POST") return sendJson(res, 200, restartAction());
 
     let m;
     if ((m = p.match(/^\/api\/launch\/([^/]+)\/stop$/)) && req.method === "POST") {
@@ -1165,20 +1392,25 @@ function listenWithFallback(server, startPort, maxTries = 64) {
   });
 }
 
-export async function startServer(db, cfg, dbPath = DB_PATH) {
+export async function startServer(db, cfg, dbPath = DB_PATH, preferredPort = null) {
   CURRENT.db = db;
   CURRENT.path = path.resolve(dbPath);
   const server = http.createServer((req, res) => handle(req, res, cfg));
-  const port = await listenWithFallback(server, cfg.port ?? 5210);
+  const port = await listenWithFallback(server, preferredPort ?? cfg.port ?? 5210);
+  BOUND.server = server;
+  BOUND.port = port;
   return { server, port };
 }
 
-// Standalone: serve over a DB (default mutator.db; --db <path> to override).
+// Standalone: serve over a DB (default mutator.db; --db <path> to override). --port pins the start
+// port (the self-restart respawn uses it so the replacement lands on the SAME port as the old server).
 if (process.argv[1] && path.basename(process.argv[1]) === "server.js") {
   const cfg = loadConfig();
   const i = process.argv.indexOf("--db");
   const dbPath = i !== -1 ? process.argv[i + 1] : DB_PATH;
+  const pi = process.argv.indexOf("--port");
+  const portArg = pi !== -1 ? Number(process.argv[pi + 1]) : null;
   const db = openDb(dbPath);
-  const { port } = await startServer(db, cfg, dbPath);
+  const { port } = await startServer(db, cfg, dbPath, Number.isFinite(portArg) ? portArg : null);
   console.log(`skill-mutator dashboard on http://localhost:${port}  (db: ${dbPath})`);
 }

@@ -7,6 +7,7 @@
 //   node run.mjs [--real] [--data-dir <dir>] [--serve] [--no-serve] [--sandbox none|omnigent] \
 //                [--skill-dir <seed>] --suite <suite> [--holdout <suite>] \
 //                [--model <id>] [--mutator-model <id>] [--replicates N] [--rounds N] [--run-nonce <id>] [--keep]
+//   node run.mjs --test-run <runId> --suite <suite> [--real]     # test the run's champion on demand
 //
 // A loop run AUTO-STARTS the dashboard (reusing one already on the configured port) so it's watchable
 // without a separate --serve; pass --no-serve to suppress that (the dashboard does this for runs it spawns).
@@ -111,7 +112,15 @@ if (wantDashboard) {
   }
 }
 
-if (suite || !serve) {
+// --test-run <runId>: the on-demand test runner (scripts/test-run.js) instead of the mutation loop —
+// evaluate the run's current champion on --suite and append a row to its test timeline. Same env seams
+// as the loop (dry = fake build agent, --real = real claude), so a dry store tests dry.
+const testRunId = arg("--test-run");
+if (testRunId) {
+  const { runTest } = await import(pathToFileURL(path.join(ROOT, "scripts", "test-run.js")).href);
+  await runTest();
+  if (server?.db) console.log(`\n[run] test done — dashboard still serving on http://localhost:${server.port} (Ctrl+C to stop)`);
+} else if (suite || !serve) {
   const { runLoop } = await import(pathToFileURL(path.join(ROOT, "scripts", "loop.js")).href);
   await runLoop();
   if (server?.db) console.log(`\n[run] loop done — dashboard still serving on http://localhost:${server.port} (Ctrl+C to stop)`);

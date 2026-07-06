@@ -1,0 +1,39 @@
+{
+  "houses": [
+    {
+      "position": 1,
+      "nationality": "german",
+      "color": "blue",
+      "drink": "coffee",
+      "pet": "cat"
+    },
+    {
+      "position": 2,
+      "nationality": "swede",
+      "color": "green",
+      "drink": "milk",
+      "pet": "bird"
+    },
+    {
+      "position": 3,
+      "nationality": "dane",
+      "color": "white",
+      "drink": "water",
+      "pet": "dog"
+    },
+    {
+      "position": 4,
+      "nationality": "norwegian",
+      "color": "yellow",
+      "drink": "juice",
+      "pet": "fish"
+    },
+    {
+      "position": 5,
+      "nationality": "brit",
+      "color": "red",
+      "drink": "tea",
+      "pet": "horse"
+    }
+  ]
+}

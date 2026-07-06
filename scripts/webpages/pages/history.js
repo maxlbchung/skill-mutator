@@ -1,8 +1,8 @@
 // History — the iteration chart, ported from skill-eval and adapted to the mutator. A skill's runs are
 // the comparable regimes (each its own panel + y-axis); within a run the X axis is the round, plotting
-// the TRAIN suite trajectory (the only metric measured every round). Holdout is evaluated report-only at
-// seed + champion, so it is NOT a per-round series here — its generalization is shown in Round Analysis
-// (seed vs champion, per model) and the end-of-run generalization-gap log. With multiple eval models,
+// the TRAIN suite trajectory (the only metric measured every round). Test-suite data comes from the
+// ON-DEMAND test timeline ("Run test" clicks): each test run contributes points at the tested champion's
+// round, drawn as a sparse dashed series alongside the train trajectory. With multiple eval models,
 // each model is its own colour+shape series. Controls: no-skill floor · metric · stats · models. The
 // no-skill floor card (design v3 §4) overlays the bare-agent reference line ("floor") or plots the skill's
 // lift over it ("improvement"), per eval model — only when a run was launched with --floor (else the card
@@ -12,7 +12,7 @@
 
 import { $, el, api, rowCost, fmtTokens, shortModel, dispRound } from "../lib/util.js";
 import {
-  dropdown, segToggle, computeStats, niceTicks, markerShape, colorAt, shapeAt,
+  dropdown, segToggle, computeStats, niceTicks, markerShape, modelStyle as baseModelStyle,
   clipPolylineRuns, clipPolyToBox, statUsedPositions, zigzagLine,
 } from "../lib/charts.js";
 
@@ -25,7 +25,8 @@ let CTX = null, PRICING = null, DATA = null;
 let CONTROL = [];
 let sidebarCollapsed = false;
 // `models` is the set of eval models to show (multi-model runs); lazily filled from DATA.models.
-// type is pinned to "train": holdout isn't a per-round series (it's measured only at seed + champion).
+// type is pinned to "train"; the test series (on-demand test runs) rides along automatically wherever
+// test rows exist — it's sparse (only tested champions have points), so it's an overlay, not a mode.
 // floor: "off" | "show" (overlay the no-skill floor line) | "diff" (plot skill − floor, the lift).
 const chartState = { type: "train", metric: "score", stats: new Set(["mean"]), regimeSel: "all", models: null, floor: "off" };
 const floorDiff = () => chartState.floor === "diff";
@@ -37,7 +38,7 @@ const multiModel = () => allModels().length > 1;
 const selectedModels = () => allModels().filter((m) => !chartState.models || chartState.models.has(m));
 function modelStyle(model) {
   const i = Math.max(0, allModels().indexOf(model));
-  return { color: colorAt(i), shape: shapeAt(i) };
+  return baseModelStyle(model, i);
 }
 
 const STAT_DEFS = [
@@ -148,14 +149,19 @@ function computeRegimes() {
   return regimes;
 }
 
-// Series for the chart. Only the TRAIN suite is a per-round trajectory (holdout is seed+champion only,
-// not charted here). With ONE model there's a single green train line; with MULTIPLE, each model is its
-// own series — colour + marker shape encode the model (stable identity) and markers are fanned a few px
-// (dodge) so co-located points don't fully overlap.
-const CONDDEF = { train: [{ key: "train", conds: ["train"], dash: "" }] };
-const COND_COLOR = { train: "#22c55e" };
+// Series for the chart. The TRAIN suite is the per-round trajectory; the TEST series (on-demand test
+// runs) is added only when test rows exist for this skill — a sparse dashed series with points at the
+// tested champions' rounds. With ONE model there's a single green train line; with MULTIPLE, each model
+// is its own series — colour + marker shape encode the model (stable identity) and markers are fanned a
+// few px (dodge) so co-located points don't fully overlap; condition stays encoded as line texture.
+const COND_COLOR = { train: "#22c55e", test: "#f59e0b" };
+function condDefsFor() {
+  const defs = [{ key: "train", conds: ["train"], dash: "" }];
+  if (DATA?.rows?.some((r) => r.condition === "test")) defs.push({ key: "test", conds: ["test"], dash: "2,3" });
+  return defs;
+}
 function buildSeries() {
-  const condDefs = CONDDEF[chartState.type] || CONDDEF.train;
+  const condDefs = condDefsFor();
   const statKeys = STAT_DEFS.filter((s) => chartState.stats.has(s.key)).map((s) => s.key);
   const sel = selectedModels();
   const series = [];
@@ -425,14 +431,17 @@ function renderRegimePanel(host, regime, { interactive }) {
       if (chartState.stats.has("q1") && chartState.stats.has("q3")) p += bandPath(s.key, "q1", "q3", s.color, 0.16, s.dodge);
     }
     // No-skill floor: a flat reference line per series (model), beneath the trajectory. Zigzag texture so it
-    // reads apart from the skill line; model colour in multi-model, amber otherwise. (Clipped by the plot.)
+    // reads apart from the skill line; model colour in multi-model, amber otherwise. Shifted horizontally
+    // per model (the same dodge as the markers), which offsets the zigzag's PHASE — so models with
+    // IDENTICAL floors interleave instead of drawing one on top of the other. (Clipped by the plot.)
     if (chartState.floor === "show") {
       for (const s of series) {
         const f = floorBySeries[s.key];
         if (f == null) continue;
         const y = sy(f);
         if (y < padT - clipPad - 4 || y > padT + plotH + clipPad + 4) continue;
-        p += zigzagLine(padL, padL + plotW, y, multiModel() ? s.color : "#f59e0b", { amp: 2.4, per: 9, width: 1.5, opacity: 0.85 });
+        const dodge = s.dodge || 0;
+        p += zigzagLine(padL + dodge, padL + plotW + dodge, y, multiModel() ? s.color : "#f59e0b", { amp: 2.4, per: 9, width: 1.5, opacity: 0.85 });
       }
     }
     const isTest = (s) => s.conds.length === 1 && s.conds[0] === "test";

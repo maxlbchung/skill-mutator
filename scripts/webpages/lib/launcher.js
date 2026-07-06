@@ -4,6 +4,7 @@
 // synchronously). Extracted from the old home.js so both pages can open it without importing each other.
 
 import { el, api, apiPost, switchToggle } from "./util.js";
+import { formulaBuilder, strategyOptions } from "./components.js";
 
 // After a fresh launch the run id isn't known synchronously (the child derives it), so poll the runs list
 // until a run that wasn't there before the launch appears, then return its id (null if it never shows —
@@ -126,28 +127,47 @@ export function openLaunchDrawer(ctx) {
   const keepSw = switchToggle({ checked: false });
   const status = el("div", { class: "lf-status" });
 
-  // ── advanced (composite gate + execution) — knobs that otherwise only come from config.json. The
-  // composite gate (wCost, wSteps, minImprovement) defines KEEP/REJECT; tuning it here is per-run, and
-  // changing the weights forks a new optimization (they're part of the run identity). Defaults mirror cfg.
+  // ── advanced (score formula + execution) — knobs that otherwise only come from config.json. v4:
+  // the formula is a linear block-builder; the strategy owns search topology. Default state matches
+  // cfg.score.{wCost,wSteps} so an untouched drawer reproduces the current run id (deriveRunId only
+  // folds a formula/strategy into the id when they differ from the defaults).
   const score = cfg.score || {};
-  const wCost = el("input", { type: "number", min: "0", step: "0.01", value: String(score.wCost ?? 0.1) });
-  const wSteps = el("input", { type: "number", min: "0", step: "0.01", value: String(score.wSteps ?? 0.02) });
+  const defaultFormula = {
+    terms: [
+      { metric: "eval",  coefficient:  1.0, normalize: "none" },
+      { metric: "cost",  coefficient: -(score.wCost ?? 0.1), normalize: "seed" },
+      { metric: "steps", coefficient: -(score.wSteps ?? 0.02), normalize: "seed" },
+    ],
+  };
+  const fb = formulaBuilder({ initial: defaultFormula });
   const minImp = el("input", { type: "number", step: "0.001", value: String(score.minImprovement ?? 0) });
+  // Noise-calibrated KEEP gate (pipeline §2): the mean PAIRED per-task composite delta must clear
+  // max(minImprovement, z · SE of the paired deltas). 0 disables (raw minImprovement gate).
+  const gateZ = el("input", { type: "number", min: "0", step: "0.1", value: String(score.gateZ ?? 1) });
   const maxTurns = el("input", { type: "number", min: "1", max: "200", value: String(cfg.maxTurns ?? 50) });
   const concurrency = el("input", { type: "number", min: "1", max: "32", value: String(cfg.concurrency ?? 6) });
+  // Meta-skill distillation cadence (pipeline §3): every N rounds re-distill the run's lessons from the
+  // full attempt log into the mutator briefing. 0 = off (each distillation is one extra agent call).
+  const distillEvery = el("input", { type: "number", min: "0", max: "50", step: "1", value: String(cfg.distillEvery ?? 0) });
   const numv = (input) => { const t = input.value.trim(); return t === "" ? undefined : Number(t); };
 
   const start = el("button", { class: "btn-primary", onclick: async () => {
-    if (!modeSel.value) { status.textContent = "✗ select a mutation mode"; status.className = "lf-status err"; return; }
+    if (!modeSel.value) { status.textContent = "✗ select a mutation strategy"; status.className = "lf-status err"; return; }
     const chosen = selectedModels();
     if (!chosen.length) { status.textContent = "✗ select at least one eval model"; status.className = "lf-status err"; return; }
     if (!suiteSel.value) { status.textContent = "✗ no suite — this skill ships none in eval/; add eval/<name>/suite.md"; status.className = "lf-status err"; return; }
+    if (!fb.isValid()) { status.textContent = "✗ formula must have at least one non-zero term"; status.className = "lf-status err"; return; }
     const body = {
       real: true, fresh: true, skillDir: seedPath.value.trim() || null, suite: suiteSel.value, holdout: holdoutSel.value || null,
       models: chosen, mutatorModel: mutSel.value, replicates: Number(reps.value) || undefined,
       rounds: Number(rounds.value) || undefined, sandbox: sandboxSw.isOn() ? "omnigent" : "none", keep: keepSw.isOn(),
       floor: baselineSw.isOn(),
-      wCost: numv(wCost), wSteps: numv(wSteps), minImprovement: numv(minImp),
+      // v4: strategy + formula + strategyOpts replace the wCost/wSteps pair. The server-side
+      // startLaunch translates them into --strategy / --strategy-opts / --formula-json for run.mjs.
+      strategy: modeSel.value,
+      strategyOpts: sOpts.getOpts(),
+      formula: fb.getFormula(),
+      minImprovement: numv(minImp), gateZ: numv(gateZ), distillEvery: numv(distillEvery),
       maxTurns: numv(maxTurns), concurrency: numv(concurrency),
     };
     const before = new Set((ctx.store.runs || []).map((r) => r.id));
@@ -164,21 +184,31 @@ export function openLaunchDrawer(ctx) {
     } catch (e) { status.textContent = "✗ " + (e?.message || e); status.className = "lf-status err"; }
   } }, "▶ Start run");
 
-  // ── mutation mode: choosing a mode progressively reveals that mode's settings (only one mode today). ──
-  const MODES = [{ key: "hillclimb", label: "Hill-climb (greedy · composite)", hint: "Single-agent greedy search: each round makes one change and keeps it only if the composite improves." }];
-  const modeSel = el("select", {}, opt("", "Select a mutation mode…", true), ...MODES.map((m) => opt(m.key, m.label)));
+  // ── mutation strategy (v4): four topologies, each with its own sub-form. modeSel.value is the
+  // strategy id passed to the loop as --strategy; sOpts.getOpts() is the per-strategy tuning that
+  // rides as --strategy-opts. Greedy is the default — it reproduces today's behavior byte-for-byte.
+  const MODES = [
+    { key: "greedy", label: "Hill-climb (greedy)", hint: "Single-agent greedy search: one change per round, keep only if the composite improves." },
+    { key: "branching", label: "Branching (K-fanout keep-best)", hint: "Fan out K candidates per round; keep the highest-composite one. K × the mutate + evaluate spend." },
+    { key: "crossover", label: "Crossover (merge two parents)", hint: "Combine the incumbent with a prior kept genome. One evaluate per round like greedy." },
+    { key: "population", label: "Population (lightweight GA)", hint: "Maintain a pool of N genomes; each generation produces M children via mutate + crossover." },
+  ];
+  const modeSel = el("select", {}, opt("", "Select a strategy…", true), ...MODES.map((m) => opt(m.key, m.label)));
   const modeHint = el("div", { class: "lf-modehint" });
+  const sOpts = strategyOptions();
   const advanced = el("details", { class: "lf-advanced" },
-    el("summary", {}, "Advanced — composite gate & execution"),
+    el("summary", {}, "Advanced — score formula & execution"),
     el("div", { class: "lf-reveal", style: "margin-top:.7rem" },
-      el("div", { class: "lf-subhead" }, "Composite gate (KEEP / REJECT)"),
-      el("div", { class: "lf-row2" }, field("cost weight (wCost)", wCost), field("step weight (wSteps)", wSteps)),
-      el("div", { class: "lf-row2" },
-        field("min improvement", minImp),
-        el("div", { class: "lf-field" }, el("span", { class: "lf-label" }, " "),
-          el("div", { class: "lf-hint" }, "a change is KEPT only if it raises the composite by more than this"))),
+      el("div", { class: "lf-subhead" }, "Score formula (KEEP / REJECT)"),
+      fb.root,
+      el("div", { class: "lf-row2" }, field("min improvement", minImp), field("noise gate (z)", gateZ)),
+      el("div", { class: "lf-hint" }, "a change is KEPT only if the mean paired Δcomposite clears max(min improvement, z · SE of the paired per-task deltas) — z = 0 disables the noise gate"),
       el("div", { class: "lf-subhead" }, "Execution"),
-      el("div", { class: "lf-row2" }, field("max turns / cell", maxTurns), field("concurrency", concurrency))));
+      el("div", { class: "lf-row2" }, field("max turns / cell", maxTurns), field("concurrency", concurrency)),
+      el("div", { class: "lf-row2" },
+        field("distill every N rounds", distillEvery),
+        el("div", { class: "lf-field" }, el("span", { class: "lf-label" }, " "),
+          el("div", { class: "lf-hint" }, "re-distill the run's lessons into the mutator briefing every N rounds (0 = off)")))));
 
   // A capsule-toggle field (label + sliding switch, one small sub-line below). The three sit side by side
   // on one row; the longer explanation rides along as the card's hover title.
@@ -191,6 +221,7 @@ export function openLaunchDrawer(ctx) {
       el("label", { class: "lf-field" }, el("span", { class: "lf-label" }, "eval models"), evalModelsBox, evalHint),
       field("mutator model", mutSel)),
     el("div", { class: "lf-row2" }, field("replicates", reps), field("rounds", rounds)),
+    sOpts.root,
     el("div", { class: "lf-subhead" }, "Options"),
     el("div", { class: "lf-switches" },
       toggleField("sandbox", sandboxSw, sandboxState, "isolate cell builds (omnigent needs WSL2 + omnibox)"),
@@ -203,6 +234,7 @@ export function openLaunchDrawer(ctx) {
     const m = MODES.find((x) => x.key === modeSel.value);
     modeHint.textContent = m ? m.hint : "";
     modeSettings.style.display = m ? "" : "none";
+    if (m) sOpts.show(m.key); // swap in the per-strategy sub-form
   });
 
   const nodes = [
@@ -210,7 +242,7 @@ export function openLaunchDrawer(ctx) {
     el("div", { class: "sub" }, "Configure and start a FRESH mutation run (run.mjs) — a new run id even if the settings match an existing run. This spends tokens."),
     el("div", { class: "lf-drawer" },
       el("label", { class: "lf-field" }, el("span", { class: "lf-label" }, "seed skill"), seedSel, seedPath, seedInfo),
-      el("div", { class: "lf-row2" }, field("suite (train)", suiteSel), field("holdout (report-only)", holdoutSel)),
+      el("div", { class: "lf-row2" }, field("suite (train)", suiteSel), field("test suite (on-demand — never auto-run)", holdoutSel)),
       el("div", { class: "lf-row2" }, field("mutation mode", modeSel),
         el("div", { class: "lf-field" }, el("span", { class: "lf-label" }, " "), modeHint)),
       modeSettings),

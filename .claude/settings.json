@@ -1,0 +1,53 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(node .claude/hooks/run-status.mjs:*)",
+      "PowerShell(node .claude/hooks/run-status.mjs:*)",
+      "Bash(node --no-warnings .claude/hooks/run-status.mjs:*)",
+      "PowerShell(node --no-warnings .claude/hooks/run-status.mjs:*)",
+      "Bash(node .claude/skills/db-and-artifacts/scripts/query.mjs:*)",
+      "PowerShell(node .claude/skills/db-and-artifacts/scripts/query.mjs:*)",
+      "Bash(node --no-warnings .claude/skills/db-and-artifacts/scripts/query.mjs:*)",
+      "PowerShell(node --no-warnings .claude/skills/db-and-artifacts/scripts/query.mjs:*)",
+      "Bash(npm test:*)",
+      "PowerShell(npm test:*)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node --no-warnings .claude/hooks/run-status.mjs",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node --no-warnings .claude/hooks/guard.mjs",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node --no-warnings .claude/hooks/post-edit.mjs",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

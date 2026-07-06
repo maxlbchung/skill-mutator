@@ -1,0 +1,44 @@
+{
+  "houses": [
+    {
+      "position": 1,
+      "nationality": "norwegian",
+      "color": "yellow",
+      "drink": "water",
+      "pet": "bird",
+      "hobby": "reading"
+    },
+    {
+      "position": 2,
+      "nationality": "swede",
+      "color": "green",
+      "drink": "tea",
+      "pet": "horse",
+      "hobby": "painting"
+    },
+    {
+      "position": 3,
+      "nationality": "brit",
+      "color": "red",
+      "drink": "juice",
+      "pet": "fish",
+      "hobby": "gardening"
+    },
+    {
+      "position": 4,
+      "nationality": "dane",
+      "color": "blue",
+      "drink": "coffee",
+      "pet": "dog",
+      "hobby": "cycling"
+    },
+    {
+      "position": 5,
+      "nationality": "german",
+      "color": "white",
+      "drink": "milk",
+      "pet": "cat",
+      "hobby": "chess"
+    }
+  ]
+}

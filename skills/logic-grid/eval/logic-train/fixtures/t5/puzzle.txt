@@ -1,0 +1,38 @@
+Logic grid puzzle t5: 5 houses in a row, numbered 1 (leftmost) to 5 (rightmost).
+Each house has exactly one value from each category, and each value belongs to exactly one house.
+
+Categories and values:
+- nationality: brit, dane, german, norwegian, swede
+- color: blue, green, red, white, yellow
+- drink: coffee, juice, milk, tea, water
+- pet: bird, cat, dog, fish, horse
+- hobby: chess, cycling, gardening, painting, reading
+
+Clues:
+1. The house with drink tea is next to the house with pet fish.
+2. The house with color red is next to the house with drink tea.
+3. The house with drink coffee is next to the house with pet fish.
+4. The house with pet cat is next to the house with hobby cycling.
+5. The house with color blue is next to the house with hobby gardening.
+6. The house with nationality norwegian is not the same house as the house with color white.
+7. The house with nationality norwegian is not the same house as the house with color red.
+8. The house with drink water is somewhere to the left of the house with hobby painting.
+9. The house with nationality swede is next to the house with hobby reading.
+10. The house with nationality dane is next to the house with drink juice.
+11. The house with color green is next to the house with pet bird.
+12. The house with drink juice is next to the house with hobby painting.
+13. The house with drink coffee is not the same house as the house with pet horse.
+14. The house with nationality norwegian is next to the house with pet horse.
+15. The house with nationality brit is next to the house with pet horse.
+16. The house with color white is next to the house with hobby cycling.
+17. The house with pet horse is next to the house with hobby gardening.
+18. The house with color blue is next to the house with drink milk.
+19. The house with pet cat is not the same house as the house with hobby reading.
+20. The house with nationality brit is next to the house with drink coffee.
+
+Clue semantics:
+- "immediately to the left of" means the position is exactly one less.
+- "somewhere to the left of" means any smaller position.
+- "next to" means the positions differ by exactly 1.
+- "strictly between" means the position is greater than one and less than the other, in either order.
+Exactly one assignment satisfies all clues.

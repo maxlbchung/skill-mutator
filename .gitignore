@@ -4,6 +4,12 @@
 
 AGENTS.md
 
+# Raw benchmark downloads (rebuildable via skill-building/build-suites.py)
+skills/*/skill-building/data/
+
+# Generated eval fixtures (rebuildable via skill-building/build-suites.py)
+skills/livecodebench/eval/
+
 # Dependencies
 node_modules/
 
@@ -14,6 +20,10 @@ npm-debug.log*
 # SQLite transient files (anywhere)
 *.db-shm
 *.db-wal
+
+# Python bytecode cache
+__pycache__/
+*.pyc
 
 # OS / editor cruft
 .DS_Store

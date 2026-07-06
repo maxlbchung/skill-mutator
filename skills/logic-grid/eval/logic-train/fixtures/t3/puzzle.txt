@@ -1,0 +1,34 @@
+Logic grid puzzle t3: 5 houses in a row, numbered 1 (leftmost) to 5 (rightmost).
+Each house has exactly one value from each category, and each value belongs to exactly one house.
+
+Categories and values:
+- nationality: brit, dane, german, norwegian, swede
+- color: blue, green, red, white, yellow
+- drink: coffee, juice, milk, tea, water
+- pet: bird, cat, dog, fish, horse
+
+Clues:
+1. The house with nationality norwegian is next to the house with drink water.
+2. The house with nationality norwegian is next to the house with pet fish.
+3. The house with nationality german is next to the house with pet fish.
+4. The house with nationality german is next to the house with drink water.
+5. The house with nationality swede is next to the house with drink milk.
+6. The house with color red is next to the house with drink juice.
+7. The house with nationality norwegian is next to the house with color yellow.
+8. The house with nationality dane is next to the house with pet bird.
+9. The house with color white is next to the house with drink tea.
+10. The house with color yellow is next to the house with pet dog.
+11. The house with nationality brit is next to the house with drink milk.
+12. The house with nationality swede is next to the house with drink coffee.
+13. The house with color white is not the same house as the house with pet bird.
+14. The house with nationality german is next to the house with drink tea.
+15. The house with color blue is somewhere to the left of the house with drink milk.
+16. The house with drink milk is next to the house with pet cat.
+17. The house with color green is not the same house as the house with drink juice.
+
+Clue semantics:
+- "immediately to the left of" means the position is exactly one less.
+- "somewhere to the left of" means any smaller position.
+- "next to" means the positions differ by exactly 1.
+- "strictly between" means the position is greater than one and less than the other, in either order.
+Exactly one assignment satisfies all clues.

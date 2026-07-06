@@ -7,7 +7,7 @@
     <link rel="stylesheet" href="app.css" />
   </head>
   <body class="no-nav">
-    <div id="stale-banner" class="stale-banner" hidden>⚠ The dashboard server is running old code — its files changed on disk after it started. Restart it (stop <code>run.mjs --serve</code> and start it again) to load your latest changes.</div>
+    <div id="stale-banner" class="stale-banner" hidden>⚠ The dashboard server is running old code — its files changed on disk after it started. <button type="button" id="stale-restart">Restart server</button><span id="stale-msg"></span></div>
     <nav>
       <div class="nav-left">
         <button type="button" class="nav-title" id="nav-home" title="Home — skills &amp; runs">skill&#8209;mutator</button>

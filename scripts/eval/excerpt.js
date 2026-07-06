@@ -1,0 +1,180 @@
+// Failure evidence (pipeline §1: full-trajectory evidence, not score aggregates). A cell's artifacts
+// hold everything about how a rollout went — the task it was given, the deliverable it wrote, the
+// grader's verdict, and the transcript — but they are PRUNED once the evaluation settles. The
+// briefing wants the worst rollout per failing task diagnosable after the fact, so at eval-end we
+// assemble a compact evidence blob per worst cell and persist it (db.saveExcerpt) before the prune:
+//
+//   excerptStream(file)          — reduce one stream.jsonl to a compact "[assistant]/[tool]/…" tail
+//   buildEvidence({cellDir,…})   — task + deliverable + grader verdict + trajectory tail, one blob
+//   captureExcerpts(db, evalId…) — at eval-end, pick the worst-scoring skill cell per non-perfect
+//                                  task and persist its evidence — that blob is what survives pruning.
+
+import fs from "node:fs";
+import path from "node:path";
+import { cellDirName, replicateWidth } from "./cells.js";
+
+// Trajectory-tail budget within the evidence blob. The briefing shows at most a few blobs, so these
+// caps bound both DB growth and briefing size.
+export const EXCERPT_MAX_CHARS = 1800;
+// Guardrail on one assembled evidence blob (per-section caps keep normal blobs under this).
+export const EVIDENCE_MAX_CHARS = 12000;
+
+// Cell files that are harness plumbing, not evidence (the transcript is summarized separately).
+const HARNESS_FILES = new Set(["stream.jsonl", "supervisor.log", "stderr.log", "eval.log", "result.json"]);
+
+const clip = (s, n) => {
+  const t = String(s).replace(/\s+/g, " ").trim();
+  return t.length > n ? t.slice(0, n) + "…" : t;
+};
+
+// One stream.jsonl → a compact trajectory: assistant text, tool calls (name + clipped input), tool
+// ERRORS (successful tool output is bulky and low-signal), and the final result. Keeps the TAIL —
+// failures materialize at the end of a trajectory, and the tail is where the grader's inputs settle.
+export function excerptStream(streamFile, { maxChars = EXCERPT_MAX_CHARS } = {}) {
+  let raw;
+  try { raw = fs.readFileSync(streamFile, "utf-8"); } catch { return null; }
+  const lines = [];
+  for (const line of raw.split(/\r?\n/)) {
+    const text = line.trim().replace(/^﻿/, "");
+    if (!text) continue;
+    let obj;
+    try { obj = JSON.parse(text); } catch { continue; }
+    if (obj.type === "assistant" && Array.isArray(obj.message?.content)) {
+      for (const b of obj.message.content) {
+        if (b.type === "text" && b.text?.trim()) lines.push(`[assistant] ${clip(b.text, 400)}`);
+        else if (b.type === "tool_use") lines.push(`[tool] ${b.name ?? "?"} ${clip(JSON.stringify(b.input ?? {}), 200)}`);
+      }
+    } else if (obj.type === "user" && Array.isArray(obj.message?.content)) {
+      for (const b of obj.message.content) {
+        if (b.type !== "tool_result" || !b.is_error) continue;
+        const t = typeof b.content === "string"
+          ? b.content
+          : Array.isArray(b.content) ? b.content.filter((x) => x?.type === "text").map((x) => x.text).join(" ") : "";
+        if (t.trim()) lines.push(`[tool error] ${clip(t, 300)}`);
+      }
+    } else if (obj.type === "result" && typeof obj.result === "string" && obj.result.trim()) {
+      lines.push(`[result] ${clip(obj.result, 400)}`);
+    }
+  }
+  if (!lines.length) return null;
+  let out = lines.join("\n");
+  if (out.length > maxChars) out = "…" + out.slice(-maxChars);
+  return out;
+}
+
+// Read a file as text, or null if missing, oversized, or binary (NUL byte) — every evidence source
+// is optional, so readers never throw.
+function textOrNull(file, maxBytes = 256 * 1024) {
+  try {
+    const st = fs.statSync(file);
+    if (!st.isFile() || st.size > maxBytes) return null;
+    const raw = fs.readFileSync(file);
+    if (raw.includes(0)) return null;
+    return raw.toString("utf-8");
+  } catch { return null; }
+}
+
+// Middle-elide to n chars. Unlike the transcript (tail-biased), task statements and programs carry
+// signal at BOTH ends — constraints sit at the bottom of a statement, main() at the bottom of a
+// program — so keep head + tail.
+function clipMiddle(text, n) {
+  const t = String(text).replace(/\r\n?/g, "\n").trim();
+  if (t.length <= n) return t;
+  const head = Math.ceil(n * 0.6);
+  return `${t.slice(0, head)}\n…[${t.length - n} chars elided]…\n${t.slice(t.length - (n - head))}`;
+}
+
+// The task block of a cell's prompt file. Prompts are `<skill body>…# Task\n\n<task block>`
+// (prompts.js); the mutator already has the skill body, so evidence keeps only the task block.
+function taskBlock(promptFile, cap) {
+  const raw = textOrNull(promptFile);
+  if (!raw) return null;
+  const i = raw.lastIndexOf("\n# Task\n");
+  return clipMiddle(i >= 0 ? raw.slice(i + 1) : raw, cap);
+}
+
+// Concatenate a directory's text files as "── <rel> ──" sections until the budget runs out.
+// topLevelOnly skips subdirectories (the cell cwd contains output/ and skill/, shown elsewhere).
+function filesSection(dir, { cap, perFile, topLevelOnly = false, skip = () => false } = {}) {
+  let names;
+  try { names = fs.readdirSync(dir, { withFileTypes: true }); } catch { return null; }
+  const parts = [];
+  let used = 0;
+  const walk = (entries, rel) => {
+    for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (used >= cap) return;
+      const relName = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) {
+        if (topLevelOnly) continue;
+        try { walk(fs.readdirSync(path.join(dir, relName), { withFileTypes: true }), relName); } catch {}
+        continue;
+      }
+      if (skip(relName)) continue;
+      const body = textOrNull(path.join(dir, relName));
+      if (body == null || !body.trim()) continue;
+      const clipped = clipMiddle(body, Math.min(perFile, cap - used));
+      used += clipped.length;
+      parts.push(`── ${relName} ──\n${clipped}`);
+    }
+  };
+  walk(names, "");
+  return parts.length ? parts.join("\n") : null;
+}
+
+// The grader's verdict lines from result.json: every test's score plus its detail string (the
+// "first failure: test 2/2: timeout (12s)" that tells wrong-answer from too-slow). Deduped —
+// graders often repeat one summary across tests.
+function graderVerdict(cellDir) {
+  const raw = textOrNull(path.join(cellDir, "result.json"));
+  if (!raw) return null;
+  try {
+    const tests = JSON.parse(raw)?.tests;
+    if (!Array.isArray(tests) || !tests.length) return null;
+    const seen = new Set();
+    return tests.map((t) => {
+      const d = typeof t.detail === "string" && t.detail.trim() && !seen.has(t.detail) ? (seen.add(t.detail), ` — ${clip(t.detail, 400)}`) : "";
+      return `${t.name}: ${t.score}${d}`;
+    }).join("\n");
+  } catch { return null; }
+}
+
+// Assemble ONE cell's evidence blob: what the agent was asked, the task files it saw, what it
+// delivered, how the grader judged it, and how the rollout went. Every section is best-effort —
+// a cell with only a transcript still yields the old tail-only evidence.
+export function buildEvidence({ cellDir, promptFile }) {
+  const S = [];
+  const push = (title, body) => { if (body && String(body).trim()) S.push(`═══ ${title} ═══\n${String(body).trim()}`); };
+  push("task given to the agent", taskBlock(promptFile, 1200));
+  push("task files in the cell workspace", filesSection(cellDir, {
+    cap: 3600, perFile: 2000, topLevelOnly: true, skip: (n) => HARNESS_FILES.has(n),
+  }));
+  push("agent's deliverable (output/)", filesSection(path.join(cellDir, "output"), { cap: 3000, perFile: 2400 }));
+  push("grader result", graderVerdict(cellDir));
+  push("trajectory tail (how the rollout ended)", excerptStream(path.join(cellDir, "stream.jsonl")));
+  if (!S.length) return null;
+  const out = S.join("\n\n");
+  return out.length > EVIDENCE_MAX_CHARS ? out.slice(0, EVIDENCE_MAX_CHARS) + "…" : out;
+}
+
+// At eval-end (cells settled, artifacts not yet pruned): for every task that did NOT score full
+// marks, persist the worst-scoring replicate's evidence blob into the DB. Perfect tasks store
+// nothing — the briefing's failure evidence is the only consumer. Failures here must never fail
+// the round, so each cell's evidence is best-effort.
+export function captureExcerpts(db, evalId, { workDir, model, replicates }) {
+  const width = replicateWidth(replicates);
+  const byTask = new Map();
+  for (const c of db.cellsFor(evalId)) {
+    if (c.condition !== "skill") continue;
+    (byTask.get(c.task) ?? byTask.set(c.task, []).get(c.task)).push(c);
+  }
+  const cellScore = (c) => (c.status === "complete" && c.total ? c.score_sum / c.total : 0);
+  for (const [task, cells] of byTask) {
+    if (cells.every((c) => cellScore(c) >= 0.999)) continue;
+    const worst = [...cells].sort((a, b) => cellScore(a) - cellScore(b) || a.replicate - b.replicate)[0];
+    const dir = path.join(workDir, "cells", cellDirName({ model, condition: "skill", task, replicate: worst.replicate }, width));
+    try {
+      const ex = buildEvidence({ cellDir: dir, promptFile: path.join(workDir, "prompts", task, "skill.md") });
+      if (ex) db.saveExcerpt(evalId, { condition: "skill", task, replicate: worst.replicate }, ex);
+    } catch { /* best-effort — missing/corrupt artifacts just mean thinner evidence */ }
+  }
+}

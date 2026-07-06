@@ -1,0 +1,96 @@
+---
+name: db-and-artifacts
+description: Query mutator.db (runs, attempts, evaluations, cells, tests, genomes, excerpts) and navigate on-disk artifacts (genomes/, evals/, mutator-work/, .briefing.md). Use when inspecting run results, debugging rounds, tracing lineage, or answering "what happened in round N".
+---
+
+# mutator.db + on-disk artifacts
+
+## Querying — always read-only
+
+```sh
+node .claude/skills/db-and-artifacts/scripts/query.mjs "SELECT id, status, suite FROM runs" [--db runs/exp1/mutator.db]
+```
+
+JSON per row; defaults to `data/mutator.db`, else the newest `mutator.db` under the project.
+It refuses non-SELECT statements on purpose: **the loop is the single writer**. Never write to the
+DB from ad-hoc scripts — if state must change, it happens through the loop or the server's
+`/api/control` (round caps).
+
+## Mental model
+
+The DB **indexes** the bytes; it doesn't contain them. Transcripts, prompts, result.json, and
+file trees live on disk; rows resolve artifacts via `evaluations.artifacts_dir`. Evaluations are
+**content-addressed by (genome_hash, suite, split, model, replicates)** and shared ACROSS runs —
+that's the resume/dedup cache. `attempts` is per-run history; `genomes` is global lineage.
+
+## Tables (what each row means)
+
+| table | one row = | key semantics |
+|---|---|---|
+| `runs` | one mutation run | `status`: `'running'` is only settled to `'complete'` by a clean loop exit — a crashed loop leaves it `'running'` forever (cross-check with run-status). `launch_json` = exact replay spec; `rounds_target` = live round cap; `meta_md` = distilled lessons. |
+| `attempts` | one candidate in one round (`sequence` > 0 = branching/population siblings) | `accepted` 1/0/NULL; `note` carries the reject reason (`mutate timed out`, critic text, `within noise`); `ref_hashes` = extra merge parents (JSON array); round 0 = the seed. |
+| `evaluations` | one (genome, suite, split, model, replicates) evaluation | `status='complete'` ⇒ reusable cache hit; `'running'` ⇒ resumable (unfinished cells re-run). |
+| `cells` | one (condition, task, replicate) build | statuses: `pending → building → grading → complete` / `failed`; raw token counts + steps live here. |
+| `tests` | one grader test score within a cell | drill-down for "which test lost the points". |
+| `genomes` | one immutable skill snapshot | `parent_hash` chain = lineage (`lineageOf` uses a recursive CTE). |
+| `excerpts` | worst-rollout transcript tail per cell | the ONLY transcript piece surviving artifact pruning. |
+| `test_runs` | one dashboard "run test" click | report-only; scores live in the evaluations it created. |
+
+## Canned queries
+
+```sql
+-- Recent runs and their state
+SELECT id, suite, models, status, created_at, ended_at FROM runs ORDER BY created_at DESC LIMIT 10;
+
+-- A run's story: every attempt, verdict, and why
+SELECT round, sequence, accepted, note, d_composite, summary
+  FROM attempts WHERE run_id = '<id>' ORDER BY round, sequence;
+
+-- The champion (last kept) of a run
+SELECT round, candidate_hash, composite FROM attempts
+  WHERE run_id = '<id>' AND accepted = 1 ORDER BY round DESC LIMIT 1;
+
+-- Why did round N fail? Cells first, then tests
+SELECT c.status, c.task, c.replicate, c.output_tokens, c.steps
+  FROM cells c JOIN evaluations e ON e.id = c.eval_id
+ WHERE e.genome_hash = '<candidate_hash>' ORDER BY c.status;
+
+SELECT task, name, AVG(score) mean FROM tests WHERE eval_id = '<eid>' AND condition='skill'
+ GROUP BY task, name HAVING mean < 1 ORDER BY mean;
+
+-- How a bad build actually went wrong (survives pruning)
+SELECT task, replicate, excerpt FROM excerpts WHERE eval_id = '<eid>';
+
+-- Rejected-round autopsy: mutate/critic failures have no scores
+SELECT round, note FROM attempts WHERE run_id = '<id>' AND eval IS NULL AND round > 0;
+```
+
+## On-disk layout (per `--data-dir`, default `./data`)
+
+```
+mutator.db                       the index (WAL — -wal/-shm siblings are normal, leave them)
+genomes/<64-hex-hash>/           immutable skill snapshots — NEVER edit (hashTree(dir)==hash;
+                                 dedup/resume/diff/lineage all depend on it)
+evals/<hash16>__<suite>[__model]/  per-evaluation cell artifacts:
+    <condition>/<task>/rep<i>/     stream.jsonl, result.json, eval.log, the built workspace
+                                 completed cells are PRUNED unless the run used --keep;
+                                 DB rows + excerpts survive
+mutator-work/round-N/            the mutate candidate scratch (committed to genomes/ on success)
+mutator-work/round-N.mutate.log  the mutator's live transcript (survives timeouts — first stop
+                                 when a round died)
+.briefing.md                     the exact briefing the mutator agent last received
+```
+
+## Gotchas
+
+1. **Don't average `cells.score_sum` naively** — divide by `total` per cell; conditions other
+   than `'skill'` (the opt-in `control` floor) must be filtered out of skill metrics.
+2. **`evaluations` are shared across runs.** Deleting a run (`deleteRun`) intentionally keeps
+   them; joining attempts→evaluations goes through `candidate_hash = genome_hash`, and the newest
+   matching evaluation wins (there can be several).
+3. **Cost is derived, not stored**: weighted tokens (`pricing.weights`) × the per-model rate,
+   normalized to the seed. Use `scripts/eval/cost.js` / `scripts/score.js` rather than re-deriving.
+4. **Artifacts you're reading may be pruned** — if `evals/.../rep0/` is missing for a complete
+   cell, that's normal; check `excerpts` for the transcript tail instead.
+5. **Opening the DB while a loop runs is safe** (WAL, read-only), but don't copy the bare .db file
+   without its -wal or you snapshot torn state; stop the loop or use the query script live.

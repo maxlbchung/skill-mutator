@@ -10,6 +10,22 @@ export const SHAPES = ["circle", "square", "triangle", "diamond", "plus", "down-
 export const colorAt = (i) => PALETTE[((i % PALETTE.length) + PALETTE.length) % PALETTE.length];
 export const shapeAt = (i) => SHAPES[((i % SHAPES.length) + SHAPES.length) % SHAPES.length];
 
+// Fixed per-model identity: each known Claude family keeps ONE colour+shape everywhere (History
+// series, Comparison series filter, legend swatches), so the same model reads the same across pages
+// and adding a new model to config never reshuffles the others' colours. Models outside the known
+// families fall back to the caller's index into PALETTE/SHAPES.
+const MODEL_STYLES = [
+  { match: "fable",  color: "#eab308", shape: "diamond" },
+  { match: "opus",   color: "#a855f7", shape: "square" },
+  { match: "sonnet", color: "#3b82f6", shape: "circle" },
+  { match: "haiku",  color: "#14b8a6", shape: "triangle" },
+];
+export function modelStyle(model, i = 0) {
+  const s = String(model || "").toLowerCase();
+  const m = MODEL_STYLES.find((x) => s.includes(x.match));
+  return m ? { color: m.color, shape: m.shape } : { color: colorAt(i), shape: shapeAt(i) };
+}
+
 // A filled marker of the given shape, centred at (cx,cy) with ~r radius. `attrs` carries fill/stroke.
 export function markerShape(shape, cx, cy, r, attrs = "") {
   const f = (v) => v.toFixed(1);
@@ -86,7 +102,8 @@ export function closeAllDropdowns() {
 }
 
 // A dropdown (single- or multi-select). Multi keeps its panel open while toggling; single closes on pick.
-// groupsDefs: [{ cat?, items:[{key,label}] }]. onChange() fires after every pick.
+// groupsDefs: [{ cat?, items:[{key,label,html?}] }] — an item's html (trusted markup, e.g. a marker
+// swatch + text) replaces the escaped label in the option row. onChange() fires after every pick.
 export function dropdown({ label, multi, groupsDefs, isOn, pick, summarize, onChange }) {
   const wrap = document.createElement("div");
   wrap.className = "dd";
@@ -102,7 +119,7 @@ export function dropdown({ label, multi, groupsDefs, isOn, pick, summarize, onCh
     panel.innerHTML = groupsDefs
       .map((g) =>
         (g.cat ? `<div class="dd-cat">${esc(g.cat)}</div>` : "") +
-        g.items.map((o) => `<label class="dd-opt"><input type="${multi ? "checkbox" : "radio"}" ${isOn(o.key) ? "checked" : ""} data-k="${esc(o.key)}"><span>${esc(o.label)}</span></label>`).join("")
+        g.items.map((o) => `<label class="dd-opt"><input type="${multi ? "checkbox" : "radio"}" ${isOn(o.key) ? "checked" : ""} data-k="${esc(o.key)}"><span>${o.html ?? esc(o.label)}</span></label>`).join("")
       ).join("");
     for (const inp of panel.querySelectorAll("input")) {
       inp.onchange = () => {

@@ -26,6 +26,19 @@ import { cells as enumerateCells, cellDirName, replicateWidth } from "./cells.js
 import { buildCell, runPool } from "./scheduler.js";
 import { gradeCell } from "./runner.js";
 
+// Clear a cell dir for a (re-)run. On Windows, rmSync fails with EPERM when ANY process's current
+// working directory sits inside the tree (a user shell inspecting the cell, an orphaned agent) — the
+// dir NODE can't be unlinked, but its contents still can. Fall back to emptying the dir entry by entry
+// (retrying the stubborn dir husks with force) so the cell restarts clean instead of crashing the loop.
+function resetDir(dir) {
+  try { fs.rmSync(dir, { recursive: true, force: true }); return; } catch {}
+  let entries;
+  try { entries = fs.readdirSync(dir); } catch { return; } // vanished between the two calls — fine
+  for (const name of entries) {
+    try { fs.rmSync(path.join(dir, name), { recursive: true, force: true }); } catch {}
+  }
+}
+
 // Resolve a task's declared input files: scoped fixtures/<task>/<rel>, else the legacy eval root <rel>.
 function resolveInputs(suiteDir, task) {
   const list = [];
@@ -115,7 +128,7 @@ export async function evaluate(skillDir, suiteDir, opts = {}) {
   for (const c of allCells) {
     if (skipKey.has(`${c.condition}\0${c.task}\0${c.replicate}`)) continue;
     const cellDir = path.join(cellsDir, c.dir);
-    fs.rmSync(cellDir, { recursive: true, force: true });
+    resetDir(cellDir);
     fs.mkdirSync(cellDir, { recursive: true });
     if (c.condition === "skill") copyTree(skillDir, path.join(cellDir, "skill"), skillExclude);
     for (const { rel, src } of inputsByTask.get(c.task)) {

@@ -1,0 +1,122 @@
+---
+name: run-lifecycle
+description: Launch, monitor, stop, resume, or extend a mutation run; check whether a run is happening right now; interpret run status and cost. Use BEFORE killing processes, restarting the dashboard, launching runs, or touching data stores.
+---
+
+# Run lifecycle — launching, watching, stopping, resuming
+
+## Step 0, always: is a run happening?
+
+```sh
+node .claude/hooks/run-status.mjs
+```
+
+Three verdicts, and what each one changes about how you work:
+
+- **ACTIVE** — a loop process is alive. It may be spending real tokens. Do NOT kill node
+  processes, restart the dashboard, or delete anything under a data dir. Edits to `scripts/*.js`
+  will NOT affect it (code was loaded at startup). The DB has a single writer — the loop; read
+  freely, never write.
+- **STALE** — `runs.status = 'running'` rows exist but no loop process does. `finishRun` only
+  settles the row when the loop ends cleanly, so a crashed/killed loop leaves `'running'` rows
+  forever. This is NOT an active run. Re-running the same launch command resumes it (see Resume).
+- **IDLE** — nothing running; proceed freely.
+
+Why you can't trust any single signal: the DB row is a claim, not a heartbeat; the dashboard can
+be up with no loop; a loop can run with no dashboard. The script cross-checks all three (DB rows
+across every discovered store, `/api/health` + `/api/launches` on the dashboard port, and actual
+`node.exe` command lines).
+
+## Launching
+
+Default is a **zero-spend dry run** (fakes); `--real` spends tokens:
+
+```sh
+# Dry end-to-end smoke of the demo (no tokens, ~seconds):
+node run.mjs --suite clean-train --holdout clean-test --rounds 6 --replicates 4
+
+# Real run (SPENDS TOKENS — gauge first, see Cost below):
+node run.mjs --real --skill-dir <seed> --suite <suite> --holdout <holdout> \
+  --model claude-haiku-4-5-20251001 --mutator-model claude-opus-4-8 \
+  --replicates 5 --rounds 8 --data-dir ./runs/exp1
+```
+
+- A loop launch **auto-starts the dashboard** (or reuses one already on the port) — no separate
+  `--serve` needed. `--no-serve` suppresses it.
+- `--data-dir` isolates an experiment (own `mutator.db`, `genomes/`, `evals/`). Without it,
+  everything accumulates in `./data`. The dashboard's store picker finds any `mutator.db` under
+  the project root / `runs/*`.
+- Suites resolve by `config.json` `suites` name **or** by path to a suite dir.
+- The eval model must have a rate in `config.json` `pricing.inputPerMTok` or the loop exits
+  immediately (`assertModelPriced`).
+
+**Cost of a real run** = per candidate: `#tasks × replicates × #models` build cells, every round,
+plus one mutator-model call per round (`branching`/`population` multiply per-round cost by
+width/children). Gauge a new suite with `--rounds 2 --replicates 3`, read per-cell tokens off the
+dashboard, then scale.
+
+## Run identity, resume, and the fork trap
+
+The run id is a **deterministic hash** of {suite, holdout, sorted model set, replicates, weights,
+seed hash, (nonce, non-default strategy/formula)} — see `deriveRunId` in `scripts/loop.js`.
+Consequences:
+
+- **Re-running the same command in the same data-dir RESUMES** that run: completed evaluations
+  are content-addressed cache hits; a half-finished evaluation re-runs only its unfinished cells.
+- **Any identity change forks a new run** — including editing the seed skill (changes `seedHash`),
+  adding a model, or changing replicates. If you "resume" and see round 0 re-evaluating the seed,
+  you forked; diff your command/seed against the old run's `launch_json` (`runs` table).
+- Want a fresh run with identical settings? `--run-nonce <anything-unique>` — don't perturb
+  settings to force it.
+
+## Stopping and extending — never kill mid-round if you can avoid it
+
+The loop re-reads the run's round cap (`runs.rounds_target`) at every round boundary, so the
+clean controls are DB-side, via the dashboard server:
+
+```sh
+# Stop after the current round finishes (no process killed, nothing corrupted):
+curl -X POST http://localhost:5210/api/control -H "content-type: application/json" \
+  -d '{"action":"stop","runId":"<id>"}'
+# Extend (also RESUMES a finished run — spawns a child loop if none is running):
+  -d '{"action":"add","runId":"<id>","rounds":4}'
+# Lower the cap by N (floored at the current round):
+  -d '{"action":"remove","runId":"<id>","rounds":2}'
+```
+
+Killing the loop process instead is *recoverable* (resume re-runs unfinished cells) but wastes
+the in-flight round and leaves a STALE `'running'` row. If you must kill: find the specific PID
+(`node .claude/hooks/run-status.mjs` prints it) — **never** `taskkill /IM node.exe` (kills Claude
+Code itself too).
+
+## Watching a run
+
+- Dashboard: `http://localhost:5210` — Home page shows the live round timeline; the store picker
+  auto-jumps to a store with a running run.
+- `/api/launches` — dashboard-spawned child runs with live output tails.
+- Mutator transcript (live-streamed, survives timeouts): `<data-dir>/mutator-work/round-N.mutate.log`.
+- The exact briefing the mutator saw: `<data-dir>/.briefing.md`.
+- DB queries: use the `db-and-artifacts` skill.
+
+## Common mistakes (made repeatedly — check yourself)
+
+1. **Assuming `status='running'` means running.** It survives crashes. Always cross-check with
+   the process list (run-status does this).
+2. **Killing all node processes** to "clean up". Kills Claude Code and any real run. PID-only.
+3. **Restarting the dashboard while a loop is live.** `POST /api/restart` refuses for this
+   reason; don't work around it by killing the port PID while a run is ACTIVE — a dashboard-spawned
+   run dies with its parent's handle.
+4. **Launching `--real` reflexively.** Dry mode exists precisely so mechanics can be verified for
+   free. Real runs only when the user asked for one, after gauging cost.
+5. **Editing the seed skill between sessions and expecting resume.** Seed hash is identity; the
+   old run stays orphaned at 'complete'/'running' and a new id starts from round 0.
+6. **`mutate timed out` REJECT notes** in the attempts table: the mutator went silent past the
+   heartbeat (`mutateHeartbeatMs`, default 180s idle after an initial 600s grace). If rounds are
+   dying this way on a legitimately slow suite, raise `--mutate-heartbeat-ms`, don't shrink the
+   skill to compensate.
+7. **A second writer.** Exactly one loop per store. The dashboard already enforces one launch at
+   a time; don't start a CLI loop against a store a dashboard-spawned run is using. (Same suite in
+   a DIFFERENT `--data-dir` is fine.)
+8. **Holdout confusion.** `--holdout` is report-only (train-vs-holdout gap at the end). It never
+   gates the search — don't "fix" that; it's deliberate (an optimized-against holdout is just a
+   second training set).

@@ -48,6 +48,10 @@ const DEFAULTS = {
   // or SKILL_EVAL_MUTATE_TIMEOUT_MS / SKILL_EVAL_MUTATE_HEARTBEAT_MS.
   mutateTimeoutMs: 600000,
   mutateHeartbeatMs: 180000,
+  // How many times a broken-reference candidate is handed back to the mutator to fix in-context before
+  // the round is abandoned (loop.js critic-retry loop). Overridable per run with --critic-retries or
+  // SKILL_EVAL_CRITIC_RETRIES.
+  criticRetries: 2,
   port: 5210,
   sandbox: "none",
   // The no-skill floor (design v3 §4): opt-in, off by default (honoring "control is not a default"). When
@@ -55,7 +59,24 @@ const DEFAULTS = {
   // a genome-independent reference the dashboard draws as a flat line. Report-only — the optimized eval is
   // unchanged (score.js still reads only the skill cells). Overridable per-run with --floor.
   floor: false,
-  score: { wCost: 0.1, wSteps: 0.02, minImprovement: 0.0 },
+  // v4: score.wCost/wSteps stay as a LEGACY hint feeding defaultCompositeFrom() when no formula is
+  // set — an untouched config.json reproduces today's composite byte-for-byte. `formula` is the
+  // authoritative shape (a linear tree of {metric,coefficient,normalize} terms); when non-null it
+  // overrides the derived default. `strategy` picks the search topology (greedy / branching /
+  // crossover / population); strategyOpts carries per-strategy tuning (e.g. { "width": 3 }).
+  strategy: "greedy",
+  strategyOpts: {},
+  formula: null,
+  // Meta-skill distillation cadence (pipeline §3): every N rounds an agent re-reads the FULL attempt
+  // log and re-writes the run's distilled lessons (runs.meta_md), prepended to the mutator briefing.
+  // 0 = off (the default — one extra agent call per N rounds is real spend, so it's opt-in like the
+  // floor). Overridable per run with --distill-every.
+  distillEvery: 0,
+  // score.gateZ (pipeline §2): the KEEP gate's noise calibration. A candidate's mean PAIRED per-task
+  // composite delta must clear max(minImprovement, gateZ · SE(paired deltas)) — so the threshold is
+  // derived from the replicate noise actually observed this round instead of hand-set. gateZ = 0
+  // restores the raw minImprovement gate (pre-§2 behavior).
+  score: { wCost: 0.1, wSteps: 0.02, minImprovement: 0.0, gateZ: 1.0 },
   suites: {},
   // Extra folders the dashboard scans for seed skills (beyond demo/). Each entry is a dir that either
   // IS a skill (has a SKILL.md) or holds skills as direct children. Relative paths resolve from the
@@ -88,6 +109,9 @@ export function loadConfig(configPath = CONFIG_PATH) {
     ...DEFAULTS,
     ...raw,
     score: { ...DEFAULTS.score, ...(raw.score ?? {}) },
+    strategy: raw.strategy ?? DEFAULTS.strategy,
+    strategyOpts: { ...DEFAULTS.strategyOpts, ...(raw.strategyOpts ?? {}) },
+    formula: raw.formula ?? null,
     pricing: raw.pricing ?? DEFAULT_PRICING,
     sandbox: raw.sandbox ?? DEFAULTS.sandbox,
     floor: raw.floor === true,

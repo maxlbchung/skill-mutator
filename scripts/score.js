@@ -1,18 +1,21 @@
-// The composite score (design §5, unchanged math). Read the SKILL cells of an EVALUATION (the genome's
-// own behavior — control is ignored; eval is the raw skill score) and reduce them to one scalar that
-// ranks genomes:
+// The composite score. Read the SKILL cells of an EVALUATION (the genome's own behavior — control is
+// ignored; eval is the raw skill score) and reduce them to one scalar that ranks genomes.
+//
+// v4: the reducer is a linear FORMULA (formulas.js) — a tree of {metric, coefficient, normalize}
+// terms the user assembles in the launch drawer. The default formula (defaultCompositeFrom(cfg.score))
+// reproduces today's math exactly:
 //
 //   composite = eval  −  wCost·(cost / seedCost)  −  wSteps·(steps / seedSteps)
 //
-// Eval (mean per-cell score) dominates; COST is the 2nd pressure; STEP COUNT the least. cost/steps are
-// normalized to the SEED genome's values, so they are dimensionless (~1 at the seed) and the weights
-// (wCost >> wSteps, both small) keep eval in charge. Higher composite = better.
+// Higher composite = better. `raw` is per-genome means; `ref` is the SEED genome's means (only the
+// "seed"-normalized terms consult it). A missing/undefined metric drops out of the sum.
 //
-// v2: rows come from db.cellsFor(evalId) (joined to the evaluation's model) instead of skill-eval's
-// cellMetrics; cellCost/cellMeanScore come from ./eval/cost.js. No per-cell model filter is needed —
-// an evaluation is single-model and resume keys on the model, so every cell already shares it.
+// v2 provenance: rows come from db.cellsFor(evalId) (joined to the evaluation's model) instead of
+// skill-eval's cellMetrics; cellCost/cellMeanScore come from ./eval/cost.js. No per-cell model filter
+// is needed — an evaluation is single-model and resume keys on the model, so every cell already shares it.
 
 import { cellMeanScore, cellCost } from "./eval/cost.js";
+import { evalFormula } from "./formulas.js";
 
 function mean(a) {
   const f = a.filter((x) => x != null && Number.isFinite(x));
@@ -44,16 +47,38 @@ export function controlScores(db, cfg, evalId) {
   };
 }
 
-// Combine raw means into the composite, normalizing cost/steps to the seed reference.
-export function composite(raw, ref, weights) {
+// Reduce raw means into the composite scalar via the configured formula. The formula owns the term
+// list, the coefficients, and whether each term is seed-normalized — so setting a coefficient to 0
+// or dropping a term from the formula drops it from the composite entirely (matching what the
+// mutator briefing tells the agent).
+export function composite(raw, ref, formula) {
   if (raw.eval == null) return null;
-  const c = ref.cost ? (raw.cost ?? 0) / ref.cost : 0;
-  const s = ref.steps ? (raw.steps ?? 0) / ref.steps : 0;
-  return raw.eval - weights.wCost * c - weights.wSteps * s;
+  return evalFormula(formula, raw, ref);
 }
 
 // The full score record for a genome evaluation: raw means + the composite.
-export function scoreEvaluation(db, cfg, evalId, ref, weights) {
+export function scoreEvaluation(db, cfg, evalId, ref, formula) {
   const raw = rawScores(db, cfg, evalId);
-  return { eval: raw.eval, cost: raw.cost, steps: raw.steps, composite: composite(raw, ref, weights), n: raw.n };
+  return { eval: raw.eval, cost: raw.cost, steps: raw.steps, composite: composite(raw, ref, formula), n: raw.n };
+}
+
+// PER-TASK means + composite over the evaluation's completed SKILL cells (pipeline §2). Two
+// evaluations of the same suite yield task-aligned rows, so the gate can compare PAIRED per-task
+// deltas — the task-difficulty component cancels within each pair, and the spread of the deltas is
+// an honest estimate of the replicate/rollout noise the gate must clear. Same `ref` semantics as
+// scoreEvaluation (the seed's means; only seed-normalized formula terms consult it).
+export function perTaskScores(db, cfg, evalId, ref, formula) {
+  const rows = db.cellsFor(evalId).filter((r) => r.condition === "skill" && r.status === "complete");
+  const byTask = new Map();
+  for (const r of rows) (byTask.get(r.task) ?? byTask.set(r.task, []).get(r.task)).push(r);
+  const out = [];
+  for (const [task, cells] of byTask) {
+    const raw = {
+      eval: mean(cells.map(cellMeanScore)),
+      cost: mean(cells.map((r) => cellCost(r, cfg))),
+      steps: mean(cells.map((r) => r.steps)),
+    };
+    out.push({ task, ...raw, composite: raw.eval == null ? null : evalFormula(formula, raw, ref), n: cells.length });
+  }
+  return out.sort((a, b) => a.task.localeCompare(b.task));
 }

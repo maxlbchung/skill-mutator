@@ -1,0 +1,152 @@
+// excerpt.js (pipeline §1): stream.jsonl → compact trajectory tail, and captureExcerpts persisting
+// the worst-scoring replicate's excerpt per non-perfect task BEFORE the cell artifacts are pruned.
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { openDb } from "../scripts/db.js";
+import { excerptStream, buildEvidence, captureExcerpts } from "../scripts/eval/excerpt.js";
+import { cellDirName } from "../scripts/eval/cells.js";
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "excerpt-test-"));
+
+const STREAM_LINES = [
+  { type: "system", subtype: "init" },
+  {
+    type: "assistant",
+    message: {
+      id: "m1",
+      content: [
+        { type: "text", text: "I will normalize the input file now." },
+        { type: "tool_use", id: "tu1", name: "Bash", input: { command: "python normalize.py" } },
+      ],
+    },
+  },
+  {
+    type: "user",
+    message: { content: [{ type: "tool_result", tool_use_id: "tu1", is_error: true, content: [{ type: "text", text: "Traceback: KeyError 'dedupe'" }] }] },
+  },
+  { type: "result", result: "wrote output.txt", usage: {} },
+];
+
+function writeStream(file, lines = STREAM_LINES) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+}
+
+test("excerptStream keeps assistant text, tool calls, tool errors, and the result", () => {
+  const dir = tmp();
+  const file = path.join(dir, "stream.jsonl");
+  writeStream(file);
+  const ex = excerptStream(file);
+  assert.match(ex, /\[assistant\] I will normalize/);
+  assert.match(ex, /\[tool\] Bash .*normalize\.py/);
+  assert.match(ex, /\[tool error\] Traceback: KeyError/);
+  assert.match(ex, /\[result\] wrote output\.txt/);
+});
+
+test("excerptStream keeps the TAIL under maxChars; missing file → null", () => {
+  const dir = tmp();
+  const file = path.join(dir, "stream.jsonl");
+  const many = Array.from({ length: 50 }, (_, i) => ({
+    type: "assistant",
+    message: { id: `m${i}`, content: [{ type: "text", text: `step ${i} ${"x".repeat(80)}` }] },
+  }));
+  writeStream(file, [...many, { type: "result", result: "THE-END" }]);
+  const ex = excerptStream(file, { maxChars: 500 });
+  assert.ok(ex.length <= 501); // "…" + 500
+  assert.ok(ex.startsWith("…"));
+  assert.match(ex, /THE-END/); // the tail survives, the head is dropped
+  assert.equal(excerptStream(path.join(dir, "nope.jsonl")), null);
+});
+
+test("buildEvidence assembles task block, workspace files, deliverable, grader verdict, and trajectory", () => {
+  const dir = tmp();
+  const workDir = path.join(dir, "eval");
+  const cellDir = path.join(workDir, "cells", "c1");
+  fs.mkdirSync(path.join(cellDir, "output"), { recursive: true });
+  fs.mkdirSync(path.join(workDir, "prompts", "t9"), { recursive: true });
+  const promptFile = path.join(workDir, "prompts", "t9", "skill.md");
+  // prompt = skill body + task block; evidence must keep the task block and DROP the skill body
+  fs.writeFileSync(promptFile, "SKILL-BODY-NOT-EVIDENCE\n\n# Task\n\nSolve the problem described in question.txt");
+  fs.writeFileSync(path.join(cellDir, "question.txt"), "Given N integers, sort them.");
+  fs.writeFileSync(path.join(cellDir, "stderr.log"), "HARNESS-NOISE");
+  fs.writeFileSync(path.join(cellDir, "output", "solution.py"), "print(sorted(input()))");
+  fs.writeFileSync(path.join(cellDir, "result.json"), JSON.stringify({
+    schemaVersion: 1,
+    tests: [
+      { name: "pass_rate", score: 0.5, detail: "1/2 tests passed — first failure: test 2/2: timeout (12s)" },
+      { name: "solved", score: 0, detail: "1/2 tests passed — first failure: test 2/2: timeout (12s)" },
+    ],
+  }));
+  writeStream(path.join(cellDir, "stream.jsonl"));
+
+  const ev = buildEvidence({ cellDir, promptFile });
+  assert.match(ev, /# Task/);
+  assert.ok(!ev.includes("SKILL-BODY-NOT-EVIDENCE")); // mutator already has the skill body
+  assert.match(ev, /question\.txt/);
+  assert.match(ev, /Given N integers/);
+  assert.match(ev, /solution\.py/);
+  assert.match(ev, /print\(sorted/);
+  assert.match(ev, /pass_rate: 0\.5/);
+  assert.match(ev, /timeout \(12s\)/);
+  assert.equal(ev.indexOf("timeout (12s)"), ev.lastIndexOf("timeout (12s)")); // repeated detail deduped
+  assert.match(ev, /\[assistant\]/); // trajectory tail still present
+  assert.ok(!ev.includes("HARNESS-NOISE")); // logs/plumbing excluded
+
+  // artifacts partially missing → still yields what exists (trajectory-only cell)
+  const bare = path.join(workDir, "cells", "c2");
+  writeStream(path.join(bare, "stream.jsonl"));
+  const onlyTail = buildEvidence({ cellDir: bare, promptFile: path.join(workDir, "nope.md") });
+  assert.match(onlyTail, /\[assistant\]/);
+  assert.equal(buildEvidence({ cellDir: path.join(workDir, "cells", "empty"), promptFile: path.join(workDir, "nope.md") }), null);
+});
+
+test("captureExcerpts stores the worst replicate of failing tasks only; run meta roundtrips", () => {
+  const dir = tmp();
+  const db = openDb(path.join(dir, "mutator.db"));
+  const workDir = path.join(dir, "eval");
+  const evalId = db.insertEvaluation({
+    genomeHash: "g1", suiteId: "s", split: "train", model: "m1", replicates: 2,
+    conditions: ["skill"], tasks: ["t1", "t2"], artifactsDir: workDir,
+  });
+  const tokens = { input_tokens: 10, cache_creation_tokens: 0, cache_read_tokens: 0, output_tokens: 0, steps: 1 };
+  const settle = (task, rep, scoreSum) => {
+    db.writeCellBuild(evalId, { condition: "skill", task, replicate: rep }, tokens, "grading");
+    db.ingestCellTests(evalId, { condition: "skill", task, replicate: rep }, { scoreSum, total: 2, tests: [{ name: "a", score: scoreSum / 2 }, { name: "b", score: scoreSum / 2 }] });
+  };
+  settle("t1", 0, 2); settle("t1", 1, 2);      // perfect — no excerpt expected
+  settle("t2", 0, 1); settle("t2", 1, 0);      // failing — worst is replicate 1
+  db.finishEvaluation(evalId);
+  // transcripts for both t2 replicates; only the worst one should be excerpted
+  for (const rep of [0, 1]) {
+    writeStream(path.join(workDir, "cells", cellDirName({ model: "m1", condition: "skill", task: "t2", replicate: rep }, 2), "stream.jsonl"));
+  }
+  captureExcerpts(db, evalId, { workDir, model: "m1", replicates: 2 });
+  const rows = db.excerptsFor(evalId);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].task, "t2");
+  assert.equal(rows[0].replicate, 1);
+  assert.match(rows[0].excerpt, /\[assistant\]/);
+
+  // runs.meta_md / meta_round (pipeline §3) roundtrip
+  db.startRun({ id: "r1", status: "running" });
+  db.setRunMeta("r1", "- lesson one\n- lesson two", 5);
+  const run = db.runById("r1");
+  assert.equal(run.meta_md, "- lesson one\n- lesson two");
+  assert.equal(run.meta_round, 5);
+
+  // test_runs: appended seqs, per-test replicates, status settling, ordered read-back
+  const s1 = db.insertTestRun({ runId: "r1", suiteId: "clean-test", genomeHash: "g1", round: 3, replicates: 2 });
+  const s2 = db.insertTestRun({ runId: "r1", suiteId: "clean-test", genomeHash: "g1", round: 3, replicates: 10 });
+  assert.equal(s1, 1);
+  assert.equal(s2, 2); // appended, never replaced
+  db.finishTestRun("r1", s1, "complete");
+  db.finishTestRun("r1", s2, "failed");
+  const trs = db.testRunsFor("r1");
+  assert.deepEqual(trs.map((t) => [t.seq, t.status, t.replicates]), [[1, "complete", 2], [2, "failed", 10]]);
+  assert.equal(trs[0].round, 3);
+  assert.equal(trs[0].suite_id, "clean-test");
+  db.close();
+});

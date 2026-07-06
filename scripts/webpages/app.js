@@ -8,14 +8,15 @@ import { dropdown, closeAllDropdowns } from "./lib/charts.js";
 import * as home from "./pages/home.js";
 import * as dashboard from "./pages/dashboard.js";
 import * as run from "./pages/run.js";
+import * as comparison from "./pages/comparison.js";
 import * as lineage from "./pages/lineage.js";
 import * as history from "./pages/history.js";
 
-const PAGES = { home, dashboard, run, lineage, history };
-const PAGE_LABEL = { home: "Home", dashboard: "Dashboard", run: "Round Analysis", lineage: "Lineage", history: "History" };
+const PAGES = { home, dashboard, run, comparison, lineage, history };
+const PAGE_LABEL = { home: "Home", dashboard: "Dashboard", run: "Round Analysis", comparison: "Comparison", lineage: "Lineage", history: "History" };
 // Home is a separate, header-less landing page reached via the top-left title button — so it's NOT a nav
 // link. The nav (and its pickers/links) is hidden entirely while on Home (see `no-nav` body class).
-const NAV_ORDER = ["dashboard", "run", "lineage", "history"];
+const NAV_ORDER = ["dashboard", "run", "comparison", "lineage", "history"];
 
 const store = {
   cfg: null,
@@ -67,6 +68,42 @@ async function checkHealth() {
   if (!banner) return;
   try { const h = await api("/api/health"); banner.hidden = !h?.stale; }
   catch { /* leave the banner as-is on a transient error */ }
+}
+
+// The banner's "Restart server" button: POST /api/restart (the server respawns itself detached on the
+// same port and exits), then poll health until a NEW process answers (startedAt changed) and reload.
+// A refusal (a run is in progress) or a server that never comes back surfaces inline in the banner.
+function wireStaleRestart() {
+  const btn = $("#stale-restart");
+  if (!btn) return;
+  const msg = $("#stale-msg");
+  const reset = (text) => { if (msg) msg.textContent = text || ""; btn.disabled = false; btn.textContent = "Restart server"; };
+  btn.addEventListener("click", async () => {
+    btn.disabled = true; btn.textContent = "Restarting…"; if (msg) msg.textContent = "";
+    let before = null;
+    try { before = (await api("/api/health"))?.startedAt || null; } catch {}
+    let res;
+    try { res = await apiPost("/api/restart", {}); }
+    catch (e) {
+      // A 404 means the RUNNING server predates /api/restart (this SPA is served fresh from disk, the
+      // server is not) — the one case the button can't fix itself: it needs one final manual restart.
+      const s = String(e?.message || e);
+      return reset(/HTTP 404/.test(s)
+        ? "this server predates the restart button — restart it manually once (stop run.mjs --serve, start it again); the button works from then on"
+        : s);
+    }
+    if (!res?.ok) return reset(res?.error || "restart refused");
+    const t0 = Date.now();
+    const pollBack = async () => {
+      try {
+        const h = await api("/api/health");
+        if (h?.startedAt && h.startedAt !== before) { location.reload(); return; }
+      } catch { /* still down — keep waiting */ }
+      if (Date.now() - t0 < 15000) setTimeout(pollBack, 500);
+      else reset("server didn't come back — restart it manually");
+    };
+    setTimeout(pollBack, 800);
+  });
 }
 // On boot: if the served store has no running run but another store does, jump to it — so a run started
 // in a different --data-dir shows up automatically.
@@ -186,7 +223,7 @@ function runLabel(r) {
 // Params to carry when clicking a top nav link (keep run context where the page uses it).
 function navParams(page) {
   if (page === "run") return { run: store.runId, round: store.params.round, split: store.params.split };
-  if (page === "lineage" || page === "dashboard") return { run: store.runId };
+  if (page === "lineage" || page === "dashboard" || page === "comparison") return { run: store.runId };
   return {};
 }
 
@@ -267,7 +304,7 @@ async function route() {
   await ensureCfg();
   await refreshRuns();
   applySelection();
-  if (store.runId && ["dashboard", "run", "lineage"].includes(store.page)) await loadRun(store.runId);
+  if (store.runId && ["dashboard", "run", "comparison", "lineage"].includes(store.page)) await loadRun(store.runId);
   paintNav();
   updateNavH(); // the nav's visibility just changed (Home hides it) — refresh --nav-h for chart-layout
   await paintPage();
@@ -334,6 +371,7 @@ function boot() {
   // discover stores + jump to one with a running run before the first render
   refreshStores().then(autoSwitchToRunning).then(route);
   checkHealth(); // flag a stale (edited-but-not-restarted) server as soon as we load
+  wireStaleRestart();
   setInterval(poll, 1500);
   setInterval(() => { const c = $("#nav-clock"); if (c) c.textContent = new Date().toLocaleTimeString(); }, 1000);
 }

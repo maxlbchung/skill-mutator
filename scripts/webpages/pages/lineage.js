@@ -5,7 +5,7 @@
 // open it in Round Analysis). Built entirely from the run's attempts (candidate_hash / parent_hash).
 
 import { $, el, svg, dispRound } from "../lib/util.js";
-import { verdict, openNodeDrawer, baselineCard } from "../lib/components.js";
+import { verdict, openNodeDrawer, openBaselineDrawer } from "../lib/components.js";
 
 export const live = false;
 
@@ -25,15 +25,12 @@ export async function render(root, ctx) {
   if (curRunId !== store.runId) { curRunId = store.runId; collapsed.clear(); viewT = { tx: 30, ty: 20, k: 1 }; focusHash = null; }
   if (params.focus) focusHash = params.focus;
 
-  const model = buildModel(detail.attempts);
+  const model = buildModel(detail.attempts, detail.baseline);
   nodesById = model.byId;
 
   const layout = el("div", { class: "lin-layout" });
-  // The no-skill baseline is a STANDALONE card (no genome → not in the tree): it sits at the top of the
-  // lineage column, before the seed (round 1). Only shown when the run measured it (--floor / baseline on).
   const left = el("div", { class: "lin-ascii-col" },
     el("div", { class: "section-head", style: "margin-top:0;padding-top:0;border:none" }, "Lineage"),
-    detail.baseline ? el("div", { class: "lin-baseline" }, baselineCard(detail.baseline)) : null,
     buildAscii(model, ctx));
   const right = el("div", { class: "lin-graph-col" },
     el("div", { class: "lin-graph-toolbar" },
@@ -48,7 +45,7 @@ export async function render(root, ctx) {
 }
 
 // ── model: genomes + failed candidates as a parent/child tree ─────────────────
-function buildModel(attempts) {
+function buildModel(attempts, baseline = null) {
   const byHash = new Map();   // hash -> node
   const failNodes = [];
   const attemptByHash = new Map();
@@ -72,6 +69,12 @@ function buildModel(attempts) {
   for (const n of byHash.values()) byId.set(n.id, n);
   for (const n of failNodes) byId.set(n.id, n);
 
+  // The no-skill baseline is a standalone block, NOT an ancestor of the seed: a synthetic root node
+  // with no genome, no parent and no children, drawn above the tree. Only when the run measured it (--floor).
+  if (baseline) {
+    byId.set("__baseline__", { id: "__baseline__", hash: null, parent: null, round: -1, attempt: null, fail: false, baseline: true });
+  }
+
   // children
   const children = new Map();
   const add = (pid, cid) => { if (!children.has(pid)) children.set(pid, []); children.get(pid).push(cid); };
@@ -80,6 +83,9 @@ function buildModel(attempts) {
     if (n.parent && byId.has(n.parent)) add(n.parent, n.id);
     else roots.push(n.id);
   }
+  // baseline block first, so it lays out above the seed's tree
+  const bi = roots.indexOf("__baseline__");
+  if (bi > 0) roots.unshift(...roots.splice(bi, 1));
   // sort children by round for stable layout
   for (const arr of children.values()) arr.sort((a, b) => (byId.get(a).round - byId.get(b).round));
   // champion = last accepted hash-bearing attempt
@@ -114,11 +120,22 @@ function layoutTree(model) {
   return { pos, depthOf, width: maxX + DX, height: maxY + DY };
 }
 
-// ── ASCII lineage — every round in order, one compact line each (incl. failed rounds) ─────────
+// ── ASCII lineage — every round in order, one compact line each (incl. failed rounds). When the run
+// measured the no-skill baseline it sits ABOVE the chain as its own separated block (it is not the
+// seed's parent), clicking through to the baseline drawer (and the baseline node in the graph). ─────────
 function buildAscii(model, ctx) {
   const box = el("div", { class: "lineage" });
   const attempts = ctx.store.run?.attempts || [];
   if (!attempts.length) { box.append(el("div", { class: "dim" }, "no rounds yet")); return box; }
+  if (model.byId.has("__baseline__")) {
+    box.append(el("div", {
+      class: "lin-row lin-baseline",
+      onclick: () => { focusHash = null; centerOn("__baseline__"); openBaselineDrawer(ctx); },
+    },
+      el("span", { class: "lin-conn" }, "●"),
+      el("span", { class: "lin-rd" }, "baseline"),
+      el("span", { class: "lin-x", title: "bare agent — no skill" }, "∅")));
+  }
   attempts.forEach((a, i) => {
     const hash = a.candidate_hash;
     const isChamp = hash && hash === model.champion;
@@ -168,11 +185,12 @@ function drawGraph(model, ctx) {
   for (const [id, p] of pos) {
     const n = model.byId.get(id);
     const a = n.attempt;
-    const v = n.fail ? { vcls: "v-fail", label: "fail", cls: "reject" } : verdict(a);
+    const v = n.baseline ? { vcls: "v-baseline", label: "bare agent — no skill", cls: "baseline" }
+      : n.fail ? { vcls: "v-fail", label: "fail", cls: "reject" } : verdict(a);
     const isChamp = n.hash && n.hash === model.champion;
     const g = svg("g", { class: `lin-node ${v.cls}${focusHash === n.hash ? " focus" : ""}${isChamp ? " champ" : ""}`, transform: `translate(${p.x},${p.y})` });
     g.append(svg("rect", { class: "lin-box", x: 0, y: 0, rx: 7, width: 150, height: 36 }));
-    const title = svg("text", { class: "lin-t1", x: 9, y: 15 }); title.textContent = `round ${dispRound(n.round)}${isChamp ? "  ★" : ""}`;
+    const title = svg("text", { class: "lin-t1", x: 9, y: 15 }); title.textContent = n.baseline ? "baseline" : `round ${dispRound(n.round)}${isChamp ? "  ★" : ""}`;
     const sub = svg("text", { class: "lin-t2", x: 9, y: 28 }); sub.textContent = n.fail ? "✗ " + (a.note || "failed").slice(0, 16) : v.label;
     g.append(title, sub);
     g.append(svg("circle", { class: `lin-dot ${v.vcls}`, cx: 140, cy: 10, r: 4 }));
@@ -223,6 +241,9 @@ function childrenFromNodes() {
 function rootsFromNodes() {
   const roots = [];
   for (const n of nodesById.values()) if (!n.parent || !nodesById.has(n.parent)) roots.push(n.id);
+  // same baseline-first ordering as buildModel, so centerOn matches the drawn layout
+  const bi = roots.indexOf("__baseline__");
+  if (bi > 0) roots.unshift(...roots.splice(bi, 1));
   return roots;
 }
 
@@ -250,11 +271,12 @@ function wirePanZoom(host) {
   });
 }
 
-// The lineage node popup is the SAME content as the Home popup (components.openNodeDrawer); we just add
-// the graph focus highlight first.
+// The lineage node popup is the SAME content as the Home popup (components.openNodeDrawer — or the
+// baseline drawer for the synthetic baseline node); we just add the graph focus highlight first.
 function openNodePopup(n, ctx, e) {
   focusHash = n.hash;
   for (const g of document.querySelectorAll(".lin-node")) g.classList.remove("focus");
   e.currentTarget.classList.add("focus");
-  openNodeDrawer(ctx, n.round);
+  if (n.baseline) openBaselineDrawer(ctx);
+  else openNodeDrawer(ctx, n.round);
 }

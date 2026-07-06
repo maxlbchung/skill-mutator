@@ -3,7 +3,7 @@
 // timeline / curve regions repaint on the 1.5s poll. The "New run" launcher lives in lib/launcher.js.
 
 import { $, el, api, f4, apiPost, fmtWhen, shortModel, dispRound, switchToggle } from "../lib/util.js";
-import { nodeCard, baselineCard, curve, openNodeDrawer } from "../lib/components.js";
+import { nodeCard, baselineCard, testCard, testStages, progressBar, curve, openNodeDrawer, openBaselineDrawer, openTestDrawer } from "../lib/components.js";
 import { openLaunchDrawer } from "../lib/launcher.js";
 
 let selectedRound = null;
@@ -13,8 +13,10 @@ export async function render(root, ctx) {
   if (!root.querySelector(".home-page")) buildSkeleton(root, ctx);
   updateBanner(ctx);
   updateRoundBar(ctx);
+  updateTestControls(ctx);
   updateLaunches(ctx);
   updateTimeline(ctx);
+  updateTestTimeline(ctx);
 }
 
 // Live tick (poll): refresh the dynamic regions IN PLACE without a full re-render, preserving the page
@@ -24,8 +26,10 @@ export function tick(ctx) {
   const y = window.scrollY, x = window.scrollX;
   updateBanner(ctx);
   updateRoundBar(ctx);
+  updateTestControls(ctx);
   updateLaunches(ctx);
   updateTimeline(ctx);
+  updateTestTimeline(ctx);
   window.scrollTo(x, y);
 }
 
@@ -38,8 +42,13 @@ function buildSkeleton(root, ctx) {
       el("div", { class: "curve-col" },
         el("div", { id: "home-curve", class: "curve-host" }))),
     el("div", { id: "home-launches" }),
-    el("div", { class: "section-head" }, "Run timeline"),
-    el("div", { id: "home-timeline" })));
+    el("div", { class: "section-head" }, "Mutation timeline"),
+    el("div", { id: "home-timeline" }),
+    // The TEST timeline: on-demand "Run test" measurements of the then-champion, appended per click —
+    // its own strip so test spend never reads as part of the mutation trajectory. The Run-test
+    // CONTROLS (suite picker + button + live bar) live in the title card (updateTestControls).
+    el("div", { class: "section-head" }, "Test timeline"),
+    el("div", { id: "test-timeline" })));
 }
 
 // The run/title card (left of the top row): a header with the skill name, a status pill and the two launch
@@ -55,7 +64,84 @@ function titleCard(ctx) {
         el("button", { class: "btn-primary", onclick: () => openLaunchDrawer(ctx) }, "▶ New run"))),
     el("div", { id: "tc-meta", class: "tc-meta" }),
     // The round controller (live bar + ± / stop·resume) — repainted in place by updateRoundBar.
-    el("div", { id: "tc-rounds" }));
+    el("div", { id: "tc-rounds" }),
+    // The test controller (suite picker + ▶ Run test, or the live test bar) — updateTestControls.
+    el("div", { id: "tc-test" }));
+}
+
+// ── test controller (in the title card, under the round bar) ──────────────────
+// Idle: a suite picker (ONLY this skill's suites — the server restricts the options) + "▶ Run test",
+// which evaluates the CURRENT champion on the picked suite and appends to the test timeline below.
+// While a test is measuring: its OWN progress bar (the same fill style as the round cards), fed by the
+// running test run's per-model cell rollups. Repainted in place, signature-gated like the round bar;
+// the user's suite pick survives rebuilds. Testing never runs in parallel with mutating — the button
+// disables (mirroring the server-side guard) whenever the run is mutating or any launch is live.
+function updateTestControls(ctx) {
+  const host = $("#tc-test");
+  if (!host) return;
+  const detail = ctx.store.run;
+  const run = detail?.run;
+  if (!run) { host.innerHTML = ""; host.dataset.sig = ""; return; }
+  const tests = detail?.testRuns ?? [];
+  const options = detail?.testSuites?.options ?? [];
+  const launchBusy = (ctx.store.launches || []).some((l) => l.status === "running");
+  // The live test (if any): a 'running' row that plausibly still IS running — a server launch is alive,
+  // or the row is fresh (covers CLI-run tests, which the server's launch list can't see). A row orphaned
+  // by a killed process stops blocking the controls after the freshness window.
+  const FRESH_MS = 30 * 60 * 1000;
+  const active = tests.find((t) => t.status === "running" && (launchBusy || Date.now() - Date.parse(t.created_at) < FRESH_MS));
+  const modelCount = run.models ? run.models.split(",").length : 1;
+  const st = active ? testStages(active, modelCount) : null;
+
+  const mutating = run.status === "running";
+  const noChampion = !run.champion;
+  const disabled = !!active || mutating || launchBusy || noChampion || !options.length;
+  const why = active ? "a test is already measuring"
+    : mutating ? "the run is still mutating — testing and mutating never run in parallel"
+    : launchBusy ? "another run is in progress"
+    : noChampion ? "no champion yet — nothing to test"
+    : !options.length ? "this skill ships no eval suites to test on"
+    : "evaluate the current champion on the selected suite (spends tokens)";
+
+  const sig = [run.id, disabled, why, JSON.stringify(options), active ? `${active.seq}|${st.done}/${st.total}|${st.active}` : ""].join("|");
+  if (host.dataset.sig === sig) return;
+  const prev = host.querySelector("select")?.value;
+  const prevReps = host.querySelector("input[type=number]")?.value;
+  host.dataset.sig = sig;
+  host.innerHTML = "";
+
+  if (active && st) {
+    const bar = progressBar(st, `test ${active.seq} · ${active.suite} · ${active.replicates ?? "?"} rep${active.replicates === 1 ? "" : "s"} —`);
+    bar.classList.add("tc-test-bar");
+    host.append(el("div", { class: "tc-test-row" }, el("span", { class: "tc-test-k" }, "test"), bar));
+    return;
+  }
+  const preferred = prev && options.some((o) => o.value === prev) ? prev : detail?.testSuites?.preferred;
+  const sel = el("select", { class: "test-suite-sel", ...(options.length ? {} : { disabled: "" }) },
+    ...(options.length
+      ? options.map((o) => el("option", { value: o.value, ...(o.value === preferred ? { selected: "" } : {}) }, o.label))
+      : [el("option", { value: "" }, "(no suites)")]));
+  // Per-test replicate count — defaults to what the last test used (else the run's own count), so a
+  // deliberate "cheap sanity test at 2, final at 10" choice sticks across clicks.
+  const defaultReps = prevReps ?? String(tests[tests.length - 1]?.replicates ?? run.replicates ?? 5);
+  const reps = el("input", { type: "number", min: "1", max: "20", value: defaultReps, class: "test-reps", title: "replicates per task for this test (the mutation run used " + (run.replicates ?? "?") + ")" });
+  const status = el("span", { class: "test-status" });
+  const btn = el("button", { class: "btn-primary sm", ...(disabled ? { disabled: "" } : {}), title: why, onclick: async () => {
+    const n = Math.floor(Number(reps.value));
+    if (!(n >= 1)) { status.textContent = "✗ replicates must be ≥ 1"; return; }
+    status.textContent = "starting…";
+    try {
+      const res = await apiPost("/api/launch", { testRun: run.id, suite: sel.value, replicates: n });
+      if (!res.ok) { status.textContent = "✗ " + res.error; return; }
+      status.textContent = "";
+      ctx.reload();
+    } catch (e) { status.textContent = "✗ " + (e?.message || e); }
+  } }, "▶ Run test");
+  host.append(el("div", { class: "tc-test-row" },
+    el("span", { class: "tc-test-k" }, "test"),
+    sel,
+    el("label", { class: "tc-test-reps" }, el("span", { class: "tc-test-k" }, "reps"), reps),
+    btn, status));
 }
 
 // ── round controller (live bar + inline ± / stop·resume on the OPEN run) ──────────
@@ -171,7 +257,7 @@ function updateBanner(ctx) {
   const pairs = [
     pair("run", el("span", { class: "mono" }, run.id.slice(0, 12))),
     pair("suite", run.suite || "—"),
-    run.holdout ? pair("holdout", run.holdout) : null,
+    run.holdout ? pair("test suite", run.holdout) : null,
     pair(ms.length > 1 ? "models" : "model", ms.map(shortModel).join(", ") || "—"),
     pair("replicates", String(run.replicates ?? "—")),
     champ ? pair("champion", el("b", {}, `round ${dispRound(champ.round)}`), `  ·  comp ${f4(champ.composite)}`) : null,
@@ -187,10 +273,12 @@ function updateLaunches(ctx) {
   const all = ctx.store.launches || [];
   // Live progress belongs to the OPEN run only: surface the running stream just while the run you're
   // viewing is actually running. Single writer → at most one run runs at a time, so the live launch IS
-  // this run; switch to a finished run and a background run's stream no longer follows you.
-  const running = ctx.store.run?.run?.status === "running"
-    ? all.filter((l) => l.real && l.status === "running")
-    : [];
+  // this run; switch to a finished run and a background run's stream no longer follows you. A TEST
+  // launch never marks the run 'running' (the loop isn't driving it), so it's matched by its runId.
+  const openRun = ctx.store.run?.run;
+  const running = all.filter((l) =>
+    l.real && l.status === "running" &&
+    (openRun?.status === "running" || (l.kind === "test" && l.runId === openRun?.id)));
   // ALWAYS surface the most recent FAILED launch (bad sandbox, broken seed, a child that died on startup),
   // so a run that did nothing is never silent — the exact reason rides along in its tail.
   const failed = all.filter((l) => l.real && l.status === "failed").slice(0, 1);
@@ -220,16 +308,45 @@ function updateTimeline(ctx) {
   // behind "live update screws with scrolling") — and a live poll rebuilds only the card that changed.
   let tree = tl.querySelector(".tree");
   if (!tree) { tl.innerHTML = ""; tree = el("div", { class: "tree" }); wireDragScroll(tree); tl.append(tree); }
-  if (!dragging) reconcileCards(tree, detail.attempts, ctx, detail.baseline); // mid-drag: leave cards as-is
+  // How many eval models this run covers — sizes each card's progress bar to span ALL models' cells.
+  const modelCount = detail.run?.models ? detail.run.models.split(",").length : 1;
+  if (!dragging) reconcileCards(tree, detail.attempts, ctx, detail.baseline, modelCount); // mid-drag: leave cards as-is
   cv.innerHTML = "";
-  cv.append(curve(detail.attempts, (round) => openNode(ctx, round), { suite: detail.run?.suite, holdout: detail.run?.holdout }));
+  cv.append(curve(detail.attempts, (round) => openNode(ctx, round), { suite: detail.run?.suite, tests: detail.testRuns, baseline: detail.baseline }));
+}
+
+// ── the test timeline strip (under the mutation timeline) ──────────────────────
+// One card per test_runs entry, appended in click order (seq). The controls live in the title card
+// (updateTestControls). Signature-rebuilt like the round strip so an idle poll leaves the DOM (and any
+// scroll) alone.
+function updateTestTimeline(ctx) {
+  const host = $("#test-timeline");
+  if (!host) return;
+  const detail = ctx.store.run;
+  const run = detail?.run;
+  const tests = detail?.testRuns ?? [];
+  const stripSig = `${run?.id ?? ""}|${JSON.stringify(tests)}`;
+  if (host.dataset.sig === stripSig) return;
+  host.dataset.sig = stripSig;
+  host.innerHTML = "";
+  if (!tests.length) {
+    host.append(el("div", { class: "empty" }, run
+      ? "no test runs yet — once you're done mutating, pick a test suite and click ▶ Run test (top card). Re-test after adding rounds and the new measurement is appended here."
+      : "no run selected"));
+    return;
+  }
+  const modelCount = run?.models ? run.models.split(",").length : 1;
+  const strip = el("div", { class: "tree test-tree" });
+  for (const t of tests) strip.append(testCard(t, { onClick: () => openTestDrawer(ctx, t.seq), modelCount }));
+  host.append(strip);
 }
 
 // Diff the existing cards against the attempts by round: keep unchanged cards in place (so scrolling is
 // never interrupted), rebuild only those whose data changed, append new rounds, drop vanished ones. The
 // signature is the full attempt JSON plus the selected flag, so anything a card renders forces a rebuild.
 // The no-skill baseline (when present) is a fixed leading card BEFORE round 1, keyed "__baseline__".
-function reconcileCards(tree, attempts, ctx, baseline) {
+// Test measurements are NOT folded in here — they live on the separate test timeline.
+function reconcileCards(tree, attempts, ctx, baseline, modelCount = 1) {
   // Leading baseline card (standalone — not a round). Reconciled by its own signature so the live poll
   // leaves it untouched when unchanged; offsets the round cards by one slot when present.
   let offset = 0;
@@ -238,7 +355,7 @@ function reconcileCards(tree, attempts, ctx, baseline) {
     const sig = "base|" + JSON.stringify(baseline);
     let card = existingBase;
     if (!card || card.dataset.sig !== sig) {
-      const fresh = baselineCard(baseline);
+      const fresh = baselineCard(baseline, { onClick: () => openBaselineDrawer(ctx) });
       fresh.dataset.round = "__baseline__"; fresh.dataset.sig = sig;
       if (card) tree.replaceChild(fresh, card); else tree.insertBefore(fresh, tree.firstChild);
       card = fresh;
@@ -254,7 +371,7 @@ function reconcileCards(tree, attempts, ctx, baseline) {
     const sig = JSON.stringify(a) + "|" + (selectedRound === a.round);
     let card = existing.get(key);
     if (!card || card.dataset.sig !== sig) {
-      const fresh = nodeCard(a, { selected: selectedRound === a.round, onClick: () => openNode(ctx, a.round) });
+      const fresh = nodeCard(a, { selected: selectedRound === a.round, onClick: () => openNode(ctx, a.round), modelCount });
       fresh.dataset.round = key; fresh.dataset.sig = sig;
       if (card) tree.replaceChild(fresh, card); // swap in place
       card = fresh; existing.set(key, fresh);
@@ -263,7 +380,9 @@ function reconcileCards(tree, attempts, ctx, baseline) {
     if (at !== card) tree.insertBefore(card, at || null); // place/move into round order (after the baseline)
   });
   const wanted = new Set(attempts.map((a) => String(a.round)));
-  for (const child of Array.from(tree.children)) if (child.dataset.round !== "__baseline__" && !wanted.has(child.dataset.round)) child.remove();
+  for (const child of Array.from(tree.children)) {
+    if (child.dataset.round !== "__baseline__" && !wanted.has(child.dataset.round)) child.remove();
+  }
 }
 
 // Click-and-drag horizontal panning for the timeline strip — a friendlier alternative to the thin

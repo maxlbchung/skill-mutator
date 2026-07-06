@@ -8,6 +8,10 @@
 //       heading).
 // Absolute paths and `..` escapes are always broken. Runtime files the agent reads/writes at eval
 // time (original.csv, output/cleaned.csv) are NOT skill-prefixed, so they are never flagged.
+// Fenced code blocks (``` / ~~~) are SKIPPED: fences hold illustrative transcripts/templates, not
+// live pointers, and a false positive burns a critic retry (and can abandon the round). Inline
+// `code` spans are still checked — real skill references conventionally live there
+// (e.g. `./skill/rules.json`).
 
 import fs from "node:fs";
 import path from "node:path";
@@ -20,6 +24,23 @@ function walkMd(dir, base = dir, acc = []) {
     else if (e.isFile() && /\.md$/i.test(e.name)) acc.push(path.relative(base, full).split(path.sep).join("/"));
   }
   return acc;
+}
+
+// Drop fenced code blocks (``` or ~~~, any info string) so their contents are never scanned. An
+// unclosed fence swallows the rest of the file — same as markdown renders it.
+function stripFences(text) {
+  const out = [];
+  let fence = null; // the char (` or ~) of the open fence
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (m) {
+      const ch = m[1][0];
+      if (!fence) { fence = ch; continue; }
+      if (ch === fence) { fence = null; continue; }
+    }
+    if (!fence) out.push(line);
+  }
+  return out.join("\n");
 }
 
 const slug = (t) => t.trim().toLowerCase().replace(/[^\w\s-]/g, "").replace(/\s+/g, "-");
@@ -44,7 +65,7 @@ function insideGenome(genomeDir, p) {
 export function checkReferences(genomeDir) {
   const broken = [];
   for (const rel of walkMd(genomeDir)) {
-    const text = fs.readFileSync(path.join(genomeDir, rel), "utf-8");
+    const text = stripFences(fs.readFileSync(path.join(genomeDir, rel), "utf-8"));
     const mdDir = path.dirname(path.join(genomeDir, rel));
 
     for (const m of text.matchAll(/(?:\.\/)?skill\/([A-Za-z0-9._\-\/]+)/g)) {
@@ -57,8 +78,12 @@ export function checkReferences(genomeDir) {
       if (!target || !fs.existsSync(target)) broken.push({ file: rel, ref: m[0], kind: "missing-skill-file" });
     }
 
-    for (const m of text.matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
-      let tgt = m[1].trim();
+    // Link targets: balanced one-level parens (file(1).md), an optional <...> wrapper, and an
+    // optional trailing markdown "title" are all handled — the old /[^)]+/ capture broke on them.
+    for (const m of text.matchAll(/\[[^\]]*\]\(((?:[^()]|\([^()]*\))*)\)/g)) {
+      let tgt = m[1].trim().replace(/\s+"[^"]*"$/, "");
+      const angle = /^<(.*)>$/.exec(tgt);
+      if (angle) tgt = angle[1].trim();
       if (/^(https?:|mailto:|#)/i.test(tgt)) continue;
       let anchor = null;
       const hashAt = tgt.indexOf("#");
@@ -78,7 +103,8 @@ export function checkReferences(genomeDir) {
         continue;
       }
       if (anchor) {
-        const slugs = headingSlugs(fs.readFileSync(within, "utf-8"));
+        // Fences stripped here too, so a `# comment` inside a code block never passes as a heading.
+        const slugs = headingSlugs(stripFences(fs.readFileSync(within, "utf-8")));
         if (!slugs.has(slug(anchor))) broken.push({ file: rel, ref: m[1], kind: "missing-anchor" });
       }
     }
