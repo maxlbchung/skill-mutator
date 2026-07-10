@@ -5,9 +5,12 @@
 // --real to spend tokens (real `claude` builds the cells, agents/claude-mutator.mjs drives the edits).
 //
 //   node run.mjs [--real] [--data-dir <dir>] [--serve] [--no-serve] [--sandbox none|omnigent] \
-//                [--skill-dir <seed>] --suite <suite> [--holdout <suite>] \
+//                [--skill-dir <seed>] --suite <suite> --val <suite> [--holdout <suite>] \
 //                [--model <id>] [--mutator-model <id>] [--replicates N] [--rounds N] [--run-nonce <id>] [--keep]
 //   node run.mjs --test-run <runId> --suite <suite> [--real]     # test the run's champion on demand
+//
+// Three-way split (the only supported layout): --suite (train) is the mutator's evidence, --val
+// (validation, required + distinct) ranks candidates and gates KEEP/REJECT, test is on-demand only.
 //
 // A loop run AUTO-STARTS the dashboard (reusing one already on the configured port) so it's watchable
 // without a separate --serve; pass --no-serve to suppress that (the dashboard does this for runs it spawns).
@@ -15,8 +18,8 @@
 //
 // All loop flags (everything after the launcher flags) pass straight through to scripts/loop.js; see
 // config.json for their defaults. Examples:
-//   node run.mjs --suite clean-train --holdout clean-test          # dry run of the demo
-//   node run.mjs --real --suite clean-train --holdout clean-test --replicates 5 --rounds 6
+//   node run.mjs --suite clean-train --val clean-dev --holdout clean-test          # dry run of the demo
+//   node run.mjs --real --suite clean-train --val clean-dev --holdout clean-test --replicates 5 --rounds 6
 //   node run.mjs --serve                                           # just the dashboard over mutator.db
 //
 // --serve starts the dashboard server over the unified mutator.db (poll-the-DB liveness) and, unless

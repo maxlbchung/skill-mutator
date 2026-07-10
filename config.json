@@ -26,6 +26,7 @@
   },
   "suites": {
     "clean-train": "demo/suites/clean-train",
+    "clean-dev": "demo/suites/clean-dev",
     "clean-test": "demo/suites/clean-test",
     "logic-train": "skills/logic-grid/eval/logic-train",
     "logic-test": "skills/logic-grid/eval/logic-test",
@@ -34,6 +35,21 @@
     "lcb-val-lite": "skills/livecodebench/eval/lcb-val-lite",
     "lcb-val-full": "skills/livecodebench/eval/lcb-val-full",
     "lcb-test-lite": "skills/livecodebench/eval/lcb-test-lite",
-    "lcb-test-full": "skills/livecodebench/eval/lcb-test-full"
+    "lcb-test-full": "skills/livecodebench/eval/lcb-test-full",
+    "csv-train-lite": "skills/clean-csv-lite/eval/csv-train-lite",
+    "csv-train-full": "skills/clean-csv-lite/eval/csv-train-full",
+    "csv-val-lite": "skills/clean-csv-lite/eval/csv-val-lite",
+    "csv-val-full": "skills/clean-csv-lite/eval/csv-val-full",
+    "csv-test-lite": "skills/clean-csv-lite/eval/csv-test-lite",
+    "csv-test-full": "skills/clean-csv-lite/eval/csv-test-full",
+    "cipher-train-lite": "skills/cipherbank/eval/cipher-train-lite",
+    "cipher-val-lite": "skills/cipherbank/eval/cipher-val-lite",
+    "cipher-test-lite": "skills/cipherbank/eval/cipher-test-lite",
+    "bw-train-lite": "skills/blocksworld/eval/bw-train-lite",
+    "bw-train-full": "skills/blocksworld/eval/bw-train-full",
+    "bw-val-lite": "skills/blocksworld/eval/bw-val-lite",
+    "bw-val-full": "skills/blocksworld/eval/bw-val-full",
+    "bw-test-lite": "skills/blocksworld/eval/bw-test-lite",
+    "bw-test-full": "skills/blocksworld/eval/bw-test-full"
   }
 }

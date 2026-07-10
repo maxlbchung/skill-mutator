@@ -33,9 +33,18 @@ test("a nonce forks a fresh id; absent nonce leaves legacy ids unchanged", () =>
   assert.notEqual(deriveRunId({ ...base, nonce: "x1" }), deriveRunId({ ...base, nonce: "x2" }));
 });
 
+test("a val suite forks a fresh id; absent val leaves legacy (no-val) ids unchanged", () => {
+  const legacy = deriveRunId({ ...base });
+  assert.equal(deriveRunId({ ...base, val: undefined }), legacy);
+  assert.equal(deriveRunId({ ...base, val: null }), legacy);
+  assert.notEqual(deriveRunId({ ...base, val: "clean-val" }), legacy);
+  assert.notEqual(deriveRunId({ ...base, val: "clean-val" }), deriveRunId({ ...base, val: "clean-val-2" }));
+});
+
 test("any identity field change forks the id", () => {
   const legacy = deriveRunId({ ...base });
   assert.notEqual(deriveRunId({ ...base, holdout: null }), legacy);
+  assert.notEqual(deriveRunId({ ...base, val: "clean-val" }), legacy);
   assert.notEqual(deriveRunId({ ...base, replicates: 3 }), legacy);
   assert.notEqual(deriveRunId({ ...base, weights: { wCost: 0.2, wSteps: 0.02 } }), legacy);
   assert.notEqual(deriveRunId({ ...base, seedHash: "def456" }), legacy);

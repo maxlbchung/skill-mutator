@@ -132,13 +132,18 @@ full in the DB) rather than incrementally editing the summary.
 2. **Paired-delta gating with a noise-calibrated threshold** (§2) — everything downstream (history
    quality, champion choice) inherits its accuracy from what the gate actually learned. **DONE**:
    `score.js perTaskScores` + `loop.js pairedVsIncumbent` compute paired per-task composite deltas;
-   greedy/branching/crossover gate on `max(minImprovement, gateZ·SE)` via `strategies/gate.js`
-   (`score.gateZ`, default 1.0; `--gate-z 0` restores the raw gate). Incumbent re-rolling is NOT
-   implemented (evals are cached by identity; would need a force-fresh-eval seam).
-3. **Meta skill distillation** (§3) — small, high leverage, and the enabler for parallel strategies.
-   **DONE**: every `distillEvery` rounds (`--distill-every`, default off) the mutator-model agent
-   re-distills the FULL attempt log (from scratch, per the fossilization mitigation) into
-   `runs.meta_md`, prepended to every briefing (`scripts/distill.js`, `distill` subcommand in both
-   mutator bins).
+   greedy/branching gate via `strategies/gate.js` (the standalone crossover strategy was removed
+   July 2026; population's per-child crossover remains) (`score.gateZ`, default 1.0;
+   `--gate-z 0` restores the raw gate). July 2026: the gate was flipped LENIENT — originally keep
+   required clearing `max(minImprovement, gateZ·SE)` (strict ratchet); now keep requires only
+   `> minImprovement − gateZ·SE`, i.e. statistical ties are kept and only decisive losses rejected,
+   trading monotonicity for plateau drift. Incumbent re-rolling is NOT implemented (evals are
+   cached by identity; would need a force-fresh-eval seam).
+3. **Meta skill** (§3) — small, high leverage, and the enabler for parallel strategies.
+   **DONE**: every `metaSkillEvery` rounds (`--meta-skill-every`, default off) the mutator-model agent
+   rebuilds the FULL attempt log (from scratch, per the fossilization mitigation) into
+   `runs.meta_md`, prepended to every briefing (`scripts/meta-skill.js`, `meta` subcommand in both
+   mutator bins). Renamed away from "distill" wording — "distillation" now names the solve-phase
+   method (the mutator solving train tasks and encoding its method into the skill).
 4. The rest of §2 as the loop matures (tie handling and top-k re-validation first; rotation and
    bandit allocation only matter at high round counts). — not started.

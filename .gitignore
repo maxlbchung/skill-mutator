@@ -7,8 +7,9 @@ AGENTS.md
 # Raw benchmark downloads (rebuildable via skill-building/build-suites.py)
 skills/*/skill-building/data/
 
-# Generated eval fixtures (rebuildable via skill-building/build-suites.py)
-skills/livecodebench/eval/
+# Generated eval suites — fixtures are massive; graders/suites rebuildable via skill-building/build-suites.py
+# (logic-grid/eval predates this rule and stays tracked as the one in-repo reference suite)
+skills/*/eval/
 
 # Dependencies
 node_modules/
@@ -17,7 +18,8 @@ node_modules/
 *.log
 npm-debug.log*
 
-# SQLite transient files (anywhere)
+# SQLite databases + transient files (anywhere). The default store lives under /data/ (ignored above).
+*.db
 *.db-shm
 *.db-wal
 
@@ -31,3 +33,7 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
+
+# Scratch / debug output
+chrome.err.txt
+hist-suites.html

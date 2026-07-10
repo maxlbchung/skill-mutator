@@ -27,14 +27,15 @@ that's the resume/dedup cache. `attempts` is per-run history; `genomes` is globa
 
 | table | one row = | key semantics |
 |---|---|---|
-| `runs` | one mutation run | `status`: `'running'` is only settled to `'complete'` by a clean loop exit — a crashed loop leaves it `'running'` forever (cross-check with run-status). `launch_json` = exact replay spec; `rounds_target` = live round cap; `meta_md` = distilled lessons. |
-| `attempts` | one candidate in one round (`sequence` > 0 = branching/population siblings) | `accepted` 1/0/NULL; `note` carries the reject reason (`mutate timed out`, critic text, `within noise`); `ref_hashes` = extra merge parents (JSON array); round 0 = the seed. |
-| `evaluations` | one (genome, suite, split, model, replicates) evaluation | `status='complete'` ⇒ reusable cache hit; `'running'` ⇒ resumable (unfinished cells re-run). |
-| `cells` | one (condition, task, replicate) build | statuses: `pending → building → grading → complete` / `failed`; raw token counts + steps live here. |
+| `runs` | one mutation run | `status`: `'running'` is only settled to `'complete'` by a clean loop exit — a crashed loop leaves it `'running'` forever (cross-check with run-status). `launch_json` = exact replay spec; `rounds_target` = live round cap; `meta_md` = the meta skill (cross-round lessons, `metaSkillEvery`). |
+| `attempts` | one candidate in one round (`sequence` > 0 = branching/population siblings) | `accepted` 1/0/NULL; `note` carries the reject reason (`mutate timed out`, critic text) or, on an accepted row, the lenient gate's tie annotation (`within noise … kept as a statistical tie`); `ref_hashes` = extra merge parents (JSON array); round 0 = the seed. |
+| `evaluations` | one (genome, suite, split, model, replicates) evaluation | `status='complete'` ⇒ reusable cache hit — earned ONLY with every cell complete (since 2026-07-08); `'partial'` ⇒ settled with failed cells (resumable like `'running'`: failed cells re-run on the next request; scores are survivor-means, excluded from aggregate charts, flagged ⚠ in the UI); `'running'` ⇒ in flight / crashed (resumable). Below `minEvalCompleteness` (config, 0.9) the evaluator refuses to score it (EvalIncompleteError) after one auto-retry + orphan sweep (`scripts/reap.js`). |
+| `cells` | one (condition, task, replicate) build | statuses: `pending → building → grading → complete` / `failed`; raw token counts + steps live here. A settled eval can NOT hold `building` cells — finishEvaluation settles all non-terminal cells to `failed`, and openDb repairs legacy stuck rows on open. |
 | `tests` | one grader test score within a cell | drill-down for "which test lost the points". |
 | `genomes` | one immutable skill snapshot | `parent_hash` chain = lineage (`lineageOf` uses a recursive CTE). |
 | `excerpts` | worst-rollout transcript tail per cell | the ONLY transcript piece surviving artifact pruning. |
 | `test_runs` | one dashboard "run test" click | report-only; scores live in the evaluations it created. |
+| `solutions` | one solve-phase attempt of one train task by the MUTATOR model | `best=1` = the attempt each briefing's demonstration comes from; `evidence` = condensed thinking-preserving blob; `transcript_path`/`cell_dir` point at RETAINED artifacts (never pruned); writes NO evaluations/cells rows on purpose. `runs.solve_status`: `'complete'` / `'aborted'` (mutator below `--solve-min-score` → the run was refused). |
 
 ## Canned queries
 
@@ -75,9 +76,15 @@ evals/<hash16>__<suite>[__model]/  per-evaluation cell artifacts:
     <condition>/<task>/rep<i>/     stream.jsonl, result.json, eval.log, the built workspace
                                  completed cells are PRUNED unless the run used --keep;
                                  DB rows + excerpts survive
-mutator-work/round-N/            the mutate candidate scratch (committed to genomes/ on success)
-mutator-work/round-N.mutate.log  the mutator's live transcript (survives timeouts — first stop
-                                 when a round died)
+mutator-work/round-N/            one mutate CONTAINER — the agent's whole visible world:
+    skill/                       the candidate being edited (committed to genomes/ on success)
+    refs/parent-N/, solve/       read-only staged copies (merge parents, solve transcripts)
+    briefing.md, feedback.md     the exact inputs this mutate got
+    mutate.log                   the mutator's live transcript (survives timeouts — first stop
+                                 when a round died; older stores: flat round-N.mutate.log)
+solve/<runId>/attempt-<k>/       the solve phase's cells (mutator model solving train tasks bare):
+    cells/<model>__control__<task>__00/stream.jsonl  full transcript incl. thinking — NEVER pruned
+                                 (each mutate stages read-only copies into its container's solve/)
 .briefing.md                     the exact briefing the mutator agent last received
 ```
 

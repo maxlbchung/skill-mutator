@@ -1,9 +1,13 @@
 // History — the iteration chart, ported from skill-eval and adapted to the mutator. A skill's runs are
-// the comparable regimes (each its own panel + y-axis); within a run the X axis is the round, plotting
-// the TRAIN suite trajectory (the only metric measured every round). Test-suite data comes from the
-// ON-DEMAND test timeline ("Run test" clicks): each test run contributes points at the tested champion's
-// round, drawn as a sparse dashed series alongside the train trajectory. With multiple eval models,
-// each model is its own colour+shape series. Controls: no-skill floor · metric · stats · models. The
+// the comparable regimes (each its own panel + y-axis); within a run the X axis is the round. All three
+// splits plot: the TRAIN suite trajectory, the VALIDATION suite trajectory (the gate suite, auto-run
+// every round — dashed, purple in single-model), and TEST-suite data from the ON-DEMAND test timeline
+// ("Run test" clicks): each test run contributes points at the tested champion's round, a sparse series.
+// The chart compares along ONE dimension at a time — models OR suites (train/validation/test), chosen by
+// the "compare" toggle: each member of that dimension is a distinct COLOUR (the only per-series encoding),
+// while line texture is reserved for the stats. The non-compared dimension is held to a single value (a
+// "suite"/"model" picker appears when both dimensions offer a choice). Controls: no-skill floor · metric ·
+// stats · compare · models|suites · fixed suite/model. The
 // no-skill floor card (design v3 §4) overlays the bare-agent reference line ("floor") or plots the skill's
 // lift over it ("improvement"), per eval model — only when a run was launched with --floor (else the card
 // notes there's no data. /api/history returns the per-(run,model) control cells). Run navigation is by
@@ -24,17 +28,19 @@ let CTX = null, PRICING = null, DATA = null;
 // from the trajectory to show the skill's lift (floor="diff"). Empty when no run measured it (--floor off).
 let CONTROL = [];
 let sidebarCollapsed = false;
-// `models` is the set of eval models to show (multi-model runs); lazily filled from DATA.models.
-// type is pinned to "train"; the test series (on-demand test runs) rides along automatically wherever
-// test rows exist — it's sparse (only tested champions have points), so it's an overlay, not a mode.
+// compareBy: "models" | "suites" — which dimension the colours encode (the "compare" toggle). Its members
+// are the coloured series; the OTHER dimension is pinned to one value. `models` (Set) is the multi-select
+// of models to colour when comparing models; `conds` (Set) the multi-select of suites (train / validation /
+// test — null = "all available") when comparing suites. `fixedSuite` is the single suite drawn when
+// comparing models; `fixedModel` the single model drawn when comparing suites (each defaults sensibly; a
+// picker appears only when that dimension has >1 member).
 // floor: "off" | "show" (overlay the no-skill floor line) | "diff" (plot skill − floor, the lift).
-const chartState = { type: "train", metric: "score", stats: new Set(["mean"]), regimeSel: "all", models: null, floor: "off" };
+const chartState = { metric: "score", stats: new Set(["mean"]), regimeSel: "all", models: null, floor: "off", conds: null, compareBy: "suites", fixedModel: null, fixedSuite: null };
 const floorDiff = () => chartState.floor === "diff";
 
-// Per-model identity (color + marker shape), indexed into the skill's model universe so a model looks
-// the same across redraws. Condition (train/test) is encoded separately via line texture.
+// Per-model identity (colour), indexed into the skill's model universe so a model keeps its colour across
+// redraws. Only the colour is used now — line texture is reserved for the stats, so the shape is dropped.
 const allModels = () => DATA?.models || [];
-const multiModel = () => allModels().length > 1;
 const selectedModels = () => allModels().filter((m) => !chartState.models || chartState.models.has(m));
 function modelStyle(model) {
   const i = Math.max(0, allModels().indexOf(model));
@@ -51,6 +57,9 @@ const STAT_DEFS = [
 ];
 const METRIC_DEFS = [
   { key: "score", cat: "eval", label: "eval score", fn: (r) => (r.total ? (r.score_sum / r.total) * 100 : null) },
+  // Per-cell composite under the run's own value function (server-computed: formula + seed refs —
+  // validation cells normalized to the val suite's seed, everything else to the train seed).
+  { key: "composite", cat: "eval", label: "composite", fn: (r) => r.composite },
   { key: "cost", cat: "effort", label: "cost ($)", fn: (r) => rowCost(r, PRICING) },
   { key: "steps", cat: "effort", label: "steps", fn: (r) => r.steps },
   { key: "total_tokens", cat: "tokens", label: "total", fn: (r) => (r.input_tokens || 0) + (r.cache_creation_tokens || 0) + (r.cache_read_tokens || 0) + (r.output_tokens || 0) },
@@ -69,6 +78,9 @@ export async function render(root, ctx) {
   try { DATA = await api(`/api/history/${encodeURIComponent(ctx.store.skill)}`); }
   catch (e) { root.append(el("div", { class: "empty" }, `could not load history: ${e?.message || e}`)); return; }
   chartState.models = new Set(DATA.models || []); // reset model selection to "all" on each skill load
+  chartState.conds = null; // reset the train/validation/test filter to "all available" on each skill load
+  chartState.compareBy = (DATA.models || []).length > 1 ? "models" : "suites"; // default: colour by whatever varies most naturally
+  chartState.fixedModel = null; chartState.fixedSuite = null; // the fixed-dimension pickers fall back to their defaults
   CONTROL = DATA.control || [];
   if (!CONTROL.length) chartState.floor = "off"; // no baseline data → the card is hidden; don't carry a stale mode in
 
@@ -120,14 +132,58 @@ function buildControls() {
       summarize: () => chartState.stats.size === STAT_DEFS.length ? "all stats" : chartState.stats.size <= 2 ? [...chartState.stats].map((k) => STAT_DEFS.find((d) => d.key === k).label).join(", ") : `${chartState.stats.size} stats`,
       onChange: drawChart,
     }));
-  // Eval-model filter (multi-model runs only): each selected model is a series, coloured + shaped by model.
-  if (multiModel()) host.append(dropdown({
-    label: "models", multi: true, groupsDefs: [{ items: allModels().map((m) => ({ key: m, label: shortModel(m) })) }],
-    isOn: (k) => chartState.models.has(k),
-    pick: (k) => { chartState.models.has(k) ? chartState.models.delete(k) : chartState.models.add(k); if (!chartState.models.size) chartState.models.add(k); },
-    summarize: () => { const n = chartState.models.size, t = allModels().length; return n === t ? "all models" : n === 1 ? shortModel([...chartState.models][0]) : `${n}/${t} models`; },
-    onChange: drawChart,
+  // Compare toggle: colour by models OR by suites. Shown only when BOTH dimensions offer a choice (else
+  // the sole comparable dimension is forced). Switching rebuilds the controls so the matching multi-select
+  // — and the other dimension's single-value picker — swap in.
+  if (canCompareModels() && canCompareSuites()) host.append(segToggle({
+    label: "compare",
+    options: [{ key: "models", label: "models" }, { key: "suites", label: "suites" }],
+    current: () => effectiveCompareBy(),
+    pick: (k) => { chartState.compareBy = k; },
+    onChange: () => { buildControls(); drawChart(); },
   }));
+
+  const cmp = effectiveCompareBy();
+  const avail = availableConds();
+  if (cmp === "models") {
+    // which models to show — each a colour
+    host.append(dropdown({
+      label: "models", multi: true, groupsDefs: [{ items: allModels().map((m) => ({ key: m, label: shortModel(m) })) }],
+      isOn: (k) => chartState.models.has(k),
+      pick: (k) => { chartState.models.has(k) ? chartState.models.delete(k) : chartState.models.add(k); if (!chartState.models.size) chartState.models.add(k); },
+      summarize: () => { const n = chartState.models.size, t = allModels().length; return n === t ? "all models" : n === 1 ? shortModel([...chartState.models][0]) : `${n}/${t} models`; },
+      onChange: drawChart,
+    }));
+    // the single suite these models are compared on (control cells are train-only, so train is the default)
+    if (avail.length > 1) host.append(dropdown({
+      label: "suite", multi: false, groupsDefs: [{ items: avail.map((d) => ({ key: d.key, label: d.label })) }],
+      isOn: (k) => effectiveFixedSuite() === k,
+      pick: (k) => { chartState.fixedSuite = k; },
+      summarize: () => avail.find((d) => d.key === effectiveFixedSuite())?.label || "",
+      onChange: drawChart,
+    }));
+  } else {
+    // which suites to show — each a colour
+    host.append(dropdown({
+      label: "suites", multi: true, groupsDefs: [{ items: avail.map((d) => ({ key: d.key, label: d.label })) }],
+      isOn: (k) => !chartState.conds || chartState.conds.has(k),
+      pick: (k) => {
+        if (!chartState.conds) chartState.conds = new Set(avail.map((d) => d.key)); // materialize "all" before the first toggle
+        chartState.conds.has(k) ? chartState.conds.delete(k) : chartState.conds.add(k);
+        if (!avail.some((d) => chartState.conds.has(d.key))) chartState.conds.add(k); // never draw nothing
+      },
+      summarize: () => { const on = avail.filter((d) => !chartState.conds || chartState.conds.has(d.key)); return on.length === avail.length ? "all suites" : on.map((d) => d.label).join(", "); },
+      onChange: drawChart,
+    }));
+    // the single model these suites are compared on
+    if (allModels().length > 1) host.append(dropdown({
+      label: "model", multi: false, groupsDefs: [{ items: allModels().map((m) => ({ key: m, label: shortModel(m) })) }],
+      isOn: (k) => effectiveFixedModel() === k,
+      pick: (k) => { chartState.fixedModel = k; },
+      summarize: () => shortModel(effectiveFixedModel()),
+      onChange: drawChart,
+    }));
+  }
 }
 
 // regime = run; iteration = round
@@ -149,39 +205,61 @@ function computeRegimes() {
   return regimes;
 }
 
-// Series for the chart. The TRAIN suite is the per-round trajectory; the TEST series (on-demand test
-// runs) is added only when test rows exist for this skill — a sparse dashed series with points at the
-// tested champions' rounds. With ONE model there's a single green train line; with MULTIPLE, each model
-// is its own series — colour + marker shape encode the model (stable identity) and markers are fanned a
-// few px (dodge) so co-located points don't fully overlap; condition stays encoded as line texture.
-const COND_COLOR = { train: "#22c55e", test: "#f59e0b" };
-function condDefsFor() {
-  const defs = [{ key: "train", conds: ["train"], dash: "" }];
-  if (DATA?.rows?.some((r) => r.condition === "test")) defs.push({ key: "test", conds: ["test"], dash: "2,3" });
-  return defs;
+// The three suite splits and their fixed colours (used whenever the chart compares suites). TRAIN and
+// VALIDATION are per-round trajectories (validation is the gate suite, auto-run each round); TEST
+// (on-demand test runs) is sparse — points only at tested champions' rounds. Suites are told apart by
+// COLOUR alone; every suite line is drawn solid so line texture stays free to encode the stat.
+const COND_COLOR = { train: "#22c55e", val: "#a78bfa", test: "#f59e0b" };
+const COND_DEFS = [
+  { key: "train", label: "train", dash: "" },
+  { key: "val", label: "validation", dash: "6,3" },
+  { key: "test", label: "test", dash: "2,3" },
+];
+// The splits that actually have rows for this skill — the universe the "suites" comparison picks from.
+const availableConds = () => COND_DEFS.filter((d) => DATA?.rows?.some((r) => r.condition === d.key));
+const selectedConds = () => availableConds().filter((d) => !chartState.conds || chartState.conds.has(d.key));
+
+// The two comparison dimensions. A dimension is comparable only if it has ≥2 members; when both are, the
+// "compare" toggle chooses which one is coloured and a picker pins the other. effectiveCompareBy forces the
+// sole comparable dimension when only one qualifies.
+const canCompareModels = () => allModels().length >= 2;
+const canCompareSuites = () => availableConds().length >= 2;
+function effectiveCompareBy() {
+  if (canCompareModels() && canCompareSuites()) return chartState.compareBy;
+  return canCompareModels() ? "models" : "suites";
 }
+// The single suite drawn when comparing models (control cells are train-only, so train is the natural
+// default); the single model drawn when comparing suites. Each falls back if the stored pick went stale.
+function effectiveFixedSuite() {
+  const suites = availableConds();
+  if (chartState.fixedSuite && suites.some((s) => s.key === chartState.fixedSuite)) return chartState.fixedSuite;
+  return suites.some((s) => s.key === "train") ? "train" : (suites[0]?.key || "train");
+}
+function effectiveFixedModel() {
+  const ms = allModels();
+  if (ms.length <= 1) return ms[0] || null;
+  if (chartState.fixedModel && ms.includes(chartState.fixedModel)) return chartState.fixedModel;
+  return ms[0];
+}
+
+// One coloured series per member of the compared dimension — COLOUR is the only per-series encoding (line
+// texture is reserved for the stats). The non-compared dimension is pinned to a single value, so each
+// series maps to exactly one (suite, model) cell population. A small horizontal dodge keeps co-located
+// markers of different series from fully overlapping.
 function buildSeries() {
-  const condDefs = condDefsFor();
   const statKeys = STAT_DEFS.filter((s) => chartState.stats.has(s.key)).map((s) => s.key);
-  const sel = selectedModels();
-  const series = [];
-  if (multiModel()) {
-    const k = sel.length, step = 4.5;
-    for (const g of condDefs) for (let mi = 0; mi < sel.length; mi++) {
-      const m = sel[mi], st = modelStyle(m);
-      series.push({
-        key: `${g.key}::${m}`, label: `${condDefs.length > 1 ? g.key + " · " : ""}${shortModel(m)}`,
-        color: st.color, shape: st.shape, dash: g.dash, dodge: k > 1 ? (mi - (k - 1) / 2) * step : 0,
-        conds: g.conds, model: m,
-      });
-    }
+  const cmp = effectiveCompareBy();
+  let series;
+  if (cmp === "models") {
+    const suiteKey = effectiveFixedSuite();
+    series = selectedModels().map((m) => ({ key: `m::${m}`, label: shortModel(m), color: modelStyle(m).color, conds: [suiteKey], model: m }));
   } else {
-    for (const g of condDefs) series.push({
-      key: g.key, label: condDefs.length > 1 ? g.key : "", color: COND_COLOR[g.key] || "#3b82f6",
-      shape: "circle", dash: "", dodge: 0, conds: g.conds, model: null,
-    });
+    const model = effectiveFixedModel();
+    series = selectedConds().map((g) => ({ key: `s::${g.key}`, label: g.label, color: COND_COLOR[g.key] || "#3b82f6", conds: [g.key], model }));
   }
-  return { condDefs, statKeys, series, sel };
+  const k = series.length, step = 4.5;
+  series.forEach((s, i) => { s.shape = "circle"; s.dodge = k > 1 ? (i - (k - 1) / 2) * step : 0; });
+  return { statKeys, series, cmp };
 }
 
 function effectiveSel(regimes) {
@@ -209,7 +287,6 @@ function buildFloorControl() {
     pick: (k) => { chartState.floor = k; },
     onChange: drawChart,
   }));
-  host.append(el("div", { class: "floor-note" }, "the bare agent (no skill) on the suite, measured once per run at the seed — one flat reference per eval model."));
 }
 
 // The per-(run, model) floor value for the active metric: the mean of md.fn over that run+model's control
@@ -240,32 +317,23 @@ function drawChart() {
   if (!regimes.length) return setEmpty("No data for this selection.");
   const sel = effectiveSel(regimes);
 
-  const { condDefs, statKeys } = buildSeries();
+  const { series, statKeys, cmp } = buildSeries();
   const md = metricDef();
   let baseTitle = md.label;
   if (chartState.floor === "show") baseTitle += " + baseline";
   else if (floorDiff()) baseTitle += " — improvement over baseline";
   const titleHtml = baseTitle.charAt(0).toUpperCase() + baseTitle.slice(1);
 
-  // legend
+  // legend — the compared dimension (model / suite) differs by COLOUR only; line texture (dash) is the stat.
   const swLine = (dash, color) => `<svg class="leg-sw" width="30" height="12"><line x1="1" y1="6" x2="29" y2="6" stroke="${color}" stroke-width="2.3" stroke-dasharray="${dash}"/></svg>`;
-  const swMark = (st) => `<svg class="leg-sw" width="30" height="12"><line x1="1" y1="6" x2="29" y2="6" stroke="${st.color}" stroke-width="2.3"/>${markerShape(st.shape, 15, 6, 3.2, `fill="${st.color}"`)}</svg>`;
   const swZig = (color) => `<svg class="leg-sw" width="30" height="12">${zigzagLine(2, 28, 6, color, { amp: 3, per: 8, width: 1.6 })}</svg>`;
-  let lg = "";
-  if (multiModel()) {
-    // model = colour + shape; condition = line texture (kept as two compact legend sections).
-    lg += `<div class="leg-h">model</div>`;
-    for (const m of selectedModels()) lg += `<div class="leg-item">${swMark(modelStyle(m))}<span>${shortModel(m)}</span></div>`;
-    if (condDefs.length > 1) { lg += `<div class="leg-h">condition</div>`; for (const g of condDefs) lg += `<div class="leg-item">${swLine(g.dash, "#e2e8f0")}<span>${g.key}</span></div>`; }
-  } else {
-    lg += `<div class="leg-h">series</div>`;
-    for (const g of condDefs) lg += `<div class="leg-item">${swLine("", COND_COLOR[g.key] || "#3b82f6")}<span>${g.key}</span></div>`;
-  }
+  let lg = `<div class="leg-h">${cmp === "models" ? "model" : "suite"}</div>`;
+  for (const s of series) lg += `<div class="leg-item">${swLine("", s.color)}<span>${s.label}</span></div>`;
   const dashGroups = new Map();
   for (const sk of statKeys) { const d = STAT_DEFS.find((x) => x.key === sk); if (!dashGroups.has(d.dash)) dashGroups.set(d.dash, []); dashGroups.get(d.dash).push(d.label); }
   if (dashGroups.size) { lg += `<div class="leg-h">line style</div>`; for (const [dash, labels] of dashGroups) lg += `<div class="leg-item">${swLine(dash, "#e2e8f0")}<span>${labels.join(" / ")}</span></div>`; }
   // Baseline key: the flat reference (show) or the zero line it becomes under "improvement".
-  if (chartState.floor === "show") { lg += `<div class="leg-h">reference</div><div class="leg-item">${swZig(multiModel() ? "#e2e8f0" : "#f59e0b")}<span>baseline (no skill)${multiModel() ? " · per model" : ""}</span></div>`; }
+  if (chartState.floor === "show") { lg += `<div class="leg-h">reference</div><div class="leg-item">${swZig(cmp === "models" ? "#e2e8f0" : "#f59e0b")}<span>baseline (no skill)${cmp === "models" ? " · per model" : ""}</span></div>`; }
   else if (floorDiff()) { lg += `<div class="leg-h">reference</div><div class="leg-item">${swLine("4,3", "#64748b")}<span>0 = baseline</span></div>`; }
   legendBox.innerHTML = lg;
 
@@ -284,7 +352,7 @@ function drawChart() {
     }
   } else {
     const pinned = regimes.find((r) => r.key === sel) || regimes[regimes.length - 1];
-    caption.innerHTML = `${titleHtml} <span class="cap-detail">· run ${pinned.run.id.slice(0, 8)} · ${pinned.run.suite}${pinned.run.holdout ? " / " + pinned.run.holdout : ""}</span>`;
+    caption.innerHTML = `${titleHtml} <span class="cap-detail">· run ${pinned.run.id.slice(0, 8)} · ${suitesLabel(pinned.run)}</span>`;
     if (backBtn) { backBtn.hidden = false; backBtn.onclick = () => { chartState.regimeSel = "all"; drawChart(); }; }
     if (toolbar) toolbar.style.visibility = "visible";
     area.classList.remove("faceted");
@@ -295,14 +363,20 @@ function drawChart() {
   }
 }
 
+// The run's suite triple, in split order: train / validation / test (absent parts skipped).
+function suitesLabel(run) {
+  return [run.suite, run.val, run.holdout].filter(Boolean).join(" / ");
+}
+
 function regimeLabel(r) {
-  return `<strong>run ${r.run.id.slice(0, 8)}</strong> · ${r.run.suite}${r.run.holdout ? " / " + r.run.holdout : ""} · ${r.iters.length} round${r.iters.length === 1 ? "" : "s"}`;
+  return `<strong>run ${r.run.id.slice(0, 8)}</strong> · ${suitesLabel(r.run)} · ${r.iters.length} round${r.iters.length === 1 ? "" : "s"}`;
 }
 
 function fmtYMag(v) {
   const m = chartState.metric;
   if (m === "cost") return "$" + (Math.abs(v) >= 1 ? v.toFixed(2) : v.toFixed(4));
   if (m === "score") return v.toFixed(0) + "%";
+  if (m === "composite") return v.toFixed(2);
   return Math.abs(v) >= 1000 ? fmtTokens(v) : Number.isInteger(v) ? String(v) : v.toFixed(2);
 }
 function fmtY(v) {
@@ -314,6 +388,7 @@ function fmtStat(v) {
   const m = chartState.metric;
   if (m === "cost") return "$" + (Math.abs(v) >= 1 ? v.toFixed(2) : v.toFixed(4));
   if (m === "score") return v.toFixed(1) + "%";
+  if (m === "composite") return v.toFixed(3);
   return Math.abs(v) >= 1000 ? fmtTokens(v) : Number.isInteger(v) ? String(v) : v.toFixed(2);
 }
 
@@ -331,7 +406,7 @@ function memberBlock(title, members, sk) {
 function renderRegimePanel(host, regime, { interactive }) {
   const area = host.querySelector(".rg-svg");
   const iters = regime.iters;
-  const { series, statKeys } = buildSeries();
+  const { series, statKeys, cmp } = buildSeries();
   const md = metricDef();
 
   const memberize = (rows, conds, model) => rows.filter((r) => conds.includes(r.condition) && (!model || r.model === model)).map((r) => ({ label: `${r.task} · rep ${r.replicate}`, value: md.fn(r) })).filter((m) => m.value != null && Number.isFinite(m.value));
@@ -430,10 +505,11 @@ function renderRegimePanel(host, regime, { interactive }) {
       if (chartState.stats.has("min") && chartState.stats.has("max")) p += bandPath(s.key, "min", "max", s.color, 0.08, s.dodge);
       if (chartState.stats.has("q1") && chartState.stats.has("q3")) p += bandPath(s.key, "q1", "q3", s.color, 0.16, s.dodge);
     }
-    // No-skill floor: a flat reference line per series (model), beneath the trajectory. Zigzag texture so it
-    // reads apart from the skill line; model colour in multi-model, amber otherwise. Shifted horizontally
-    // per model (the same dodge as the markers), which offsets the zigzag's PHASE — so models with
-    // IDENTICAL floors interleave instead of drawing one on top of the other. (Clipped by the plot.)
+    // No-skill floor: a flat reference line per series, beneath the trajectory. Zigzag texture so it reads
+    // apart from the skill line; series colour when comparing models (one floor per model), amber when
+    // comparing suites (all series share the pinned model's single floor). Shifted horizontally per series
+    // (the same dodge as the markers), which offsets the zigzag's PHASE so identical floors interleave
+    // instead of drawing one on top of the other. (Clipped by the plot.)
     if (chartState.floor === "show") {
       for (const s of series) {
         const f = floorBySeries[s.key];
@@ -441,23 +517,21 @@ function renderRegimePanel(host, regime, { interactive }) {
         const y = sy(f);
         if (y < padT - clipPad - 4 || y > padT + plotH + clipPad + 4) continue;
         const dodge = s.dodge || 0;
-        p += zigzagLine(padL + dodge, padL + plotW + dodge, y, multiModel() ? s.color : "#f59e0b", { amp: 2.4, per: 9, width: 1.5, opacity: 0.85 });
+        p += zigzagLine(padL + dodge, padL + plotW + dodge, y, cmp === "models" ? s.color : "#f59e0b", { amp: 2.4, per: 9, width: 1.5, opacity: 0.85 });
       }
     }
-    const isTest = (s) => s.conds.length === 1 && s.conds[0] === "test";
     for (const s of series) {
       const dodge = s.dodge || 0;
-      const hollow = multiModel() && isTest(s); // test markers hollow so condition also reads on the dots
       for (const sk of statKeys) {
         const def = STAT_DEFS.find((d) => d.key === sk);
-        const dash = def.dash || s.dash; // stat texture wins; else condition texture (train solid / test dashed)
+        const dash = def.dash; // line texture encodes the stat only (mean solid, others dashed)
         const pts = [];
         perIter.forEach((st, i) => { const v = st[s.key]?.stats?.[sk]; if (v != null) pts.push({ x: sx(i) + dodge, y: sy(v), i }); });
         if (!pts.length) continue;
         const isMean = sk === "mean", isMedian = sk === "median";
         const sw = isMean ? 2.4 : isMedian ? 2 : 1.4, op = isMean ? 1 : isMedian ? 0.95 : 0.82;
         for (const run of clipPolylineRuns(pts, cullBox)) p += `<polyline points="${run.map((q) => `${q.x.toFixed(1)},${q.y.toFixed(1)}`).join(" ")}" fill="none" stroke="${s.color}" stroke-width="${sw}" stroke-dasharray="${dash}" opacity="${op}"/>`;
-        const fillAttr = hollow ? `fill="#0f172a" stroke="${s.color}" stroke-width="1.6"` : `fill="${s.color}"`;
+        const fillAttr = `fill="${s.color}"`;
         for (const q of pts) {
           if (!inBox(q.x, q.y)) continue;
           p += markerShape(s.shape, q.x, q.y, isMean ? 3.2 : 2.4, fillAttr);
@@ -544,7 +618,9 @@ function renderRegimePanel(host, regime, { interactive }) {
       let top = clamp(cr.top - mr.top + cr.height / 2 - tip.offsetHeight / 2, 4, Math.max(4, mr.height - tip.offsetHeight - 4));
       tip.style.left = Math.max(4, left) + "px"; tip.style.top = top + "px";
       const ob = tip.querySelector(".tip-open");
-      if (ob) ob.onclick = (ev) => { ev.stopPropagation(); tip.hidden = true; CTX.go("run", { run: regime.run.id, round: it.round, split: g.conds[0] }); };
+      // Round Analysis has train/test panes; validation data shows alongside train there, so a
+      // validation point opens the round's train pane.
+      if (ob) ob.onclick = (ev) => { ev.stopPropagation(); tip.hidden = true; CTX.go("run", { run: regime.run.id, round: it.round, split: g.conds[0] === "val" ? "train" : g.conds[0] }); };
     });
   }
 

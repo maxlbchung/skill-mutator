@@ -89,6 +89,67 @@ export function switchToggle({ checked = false, onChange } = {}) {
   return sw;
 }
 
+// A small "?" help badge that TOGGLES a description popup on click (not hover). The popup is ONE shared
+// element on <body> positioned with position:fixed, so a scrolling/overflow ancestor (e.g. the launch
+// drawer, which is overflow-y:auto) can never clip it. Clicking the same badge again, clicking anywhere
+// off the popup, pressing Escape, or scrolling/resizing closes it. Keyboard-reachable (tabindex +
+// Enter/Space). Reused across the whole form via helpIcon(text).
+let _helpTip = null, _helpOwner = null, _helpWired = false;
+function _closeHelp() {
+  if (_helpTip) { _helpTip.classList.remove("show"); _helpTip.style.display = "none"; }
+  if (_helpOwner) _helpOwner.setAttribute("aria-expanded", "false");
+  _helpOwner = null;
+}
+function _ensureHelpTip() {
+  if (!_helpTip || !_helpTip.isConnected) { _helpTip = el("div", { class: "help-tip" }); document.body.appendChild(_helpTip); }
+  if (!_helpWired) {
+    // Close on any interaction OUTSIDE the popup and its owning badge (capture phase so it runs before the
+    // badge's own click), and on Escape / scroll / resize (a fixed popup would otherwise detach from the
+    // moving badge).
+    document.addEventListener("mousedown", (e) => {
+      if (!_helpOwner) return;
+      if (_helpTip.contains(e.target) || _helpOwner.contains(e.target)) return;
+      _closeHelp();
+    }, true);
+    window.addEventListener("keydown", (e) => { if (e.key === "Escape") _closeHelp(); });
+    window.addEventListener("resize", _closeHelp);
+    window.addEventListener("scroll", _closeHelp, true);
+    _helpWired = true;
+  }
+  return _helpTip;
+}
+function _openHelp(ic, text) {
+  const tip = _ensureHelpTip();
+  tip.textContent = text;
+  tip.style.display = "block";
+  tip.style.visibility = "hidden"; // measure before placing
+  const r = ic.getBoundingClientRect();
+  const tw = tip.offsetWidth, th = tip.offsetHeight, m = 8;
+  let left = Math.max(m, Math.min(r.left + r.width / 2 - tw / 2, window.innerWidth - tw - m));
+  let top = r.bottom + 6;
+  if (top + th > window.innerHeight - m) top = r.top - th - 6; // flip above when there's no room below
+  tip.style.left = `${Math.round(left)}px`;
+  tip.style.top = `${Math.round(top)}px`;
+  tip.style.visibility = "visible";
+  tip.classList.add("show");
+  _helpOwner = ic;
+  ic.setAttribute("aria-expanded", "true");
+}
+export function helpIcon(text, { label = "help" } = {}) {
+  const ic = el("span", { class: "help-ic", tabindex: "0", role: "button", "aria-label": label, "aria-expanded": "false" }, "?");
+  const toggle = (e) => {
+    e.preventDefault();
+    e.stopPropagation(); // the badge often sits inside a <label>; don't let the click focus/toggle its control
+    if (_helpOwner === ic) _closeHelp(); else _openHelp(ic, text);
+  };
+  ic.addEventListener("click", toggle);
+  ic.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") toggle(e);
+    else if (e.key === "Escape") _closeHelp();
+  });
+  return ic;
+}
+
 export function fmtWhen(iso) {
   if (!iso) return "—";
   return iso.slice(0, 16).replace("T", " ");

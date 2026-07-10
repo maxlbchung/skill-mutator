@@ -83,7 +83,10 @@ export function apiGet(port, pathname, timeoutMs = 800) {
 }
 
 // node.exe processes whose command line mentions loop.js / run.mjs — the actual "is a loop alive"
-// signal. Windows-only (this is a Windows-only project); best-effort with a hard cap.
+// signal. A bare `run.mjs --serve` is the DASHBOARD, not a loop — counting it made every session
+// with an idle dashboard report "ACTIVE / a run is IN PROGRESS" (observed 2026-07-08); a process
+// that both serves and runs a loop still matches via its --suite arg. Windows-only (this is a
+// Windows-only project); best-effort with a hard cap.
 export function loopProcesses(timeoutMs = 5000) {
   return new Promise((resolve) => {
     const ps = execFile(
@@ -98,9 +101,9 @@ export function loopProcesses(timeoutMs = 5000) {
           const [pid, ...rest] = line.split("\t");
           const cmd = rest.join("\t");
           if (!cmd) continue;
-          if (/loop\.js|run\.mjs/i.test(cmd) && !/\.claude[\\\/]hooks/i.test(cmd)) {
-            rows.push({ pid: pid.trim(), cmd: cmd.trim() });
-          }
+          if (!/loop\.js|run\.mjs/i.test(cmd) || /\.claude[\\\/]hooks/i.test(cmd)) continue;
+          if (/--serve\b/i.test(cmd) && !/--suite\b/i.test(cmd)) continue; // dashboard-only process
+          rows.push({ pid: pid.trim(), cmd: cmd.trim() });
         }
         resolve(rows);
       }

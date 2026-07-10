@@ -4,12 +4,14 @@
 #   python build-suites.py            # expects data/test*.jsonl (see below)
 #
 # Data slices (one file per release, newest problems in the highest number):
-#   https://huggingface.co/datasets/livecodebench/code_generation_lite/resolve/main/test4.jsonl
-#   .../test5.jsonl  .../test6.jsonl
+#   https://huggingface.co/datasets/livecodebench/code_generation_lite/resolve/main/test3.jsonl
+#   .../test4.jsonl  .../test5.jsonl  .../test6.jsonl
 # We read every data/test*.jsonl present, keep only AtCoder stdin/stdout problems (one uniform
 # grader, no LeetCode-style functional harness), dedupe by question_id, sort oldest→newest by
 # (contest_date, question_id), and take the NEWEST `POOL` problems so the whole pool — and
-# especially the test window — is as recent as possible.
+# especially the test window — is as recent as possible. test4/5/6 alone hold only 282 AtCoder
+# problems — test3 is needed to fill the pool to the full 300 (it only extends the pool at the
+# OLD end; the newest problems are unaffected), so the suites hit the preset sizes exactly.
 #
 # Splits (deterministic, no RNG): suitegen.split_chrono at 2:1:7 over the pool gives disjoint
 # train/val/test windows with test newest. FULL suites take a window in its entirety

@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { openDb } from "../scripts/db.js";
-import { excerptStream, buildEvidence, captureExcerpts } from "../scripts/eval/excerpt.js";
+import { excerptStream, buildEvidence, buildSolveEvidence, captureExcerpts } from "../scripts/eval/excerpt.js";
 import { cellDirName } from "../scripts/eval/cells.js";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "excerpt-test-"));
@@ -18,6 +18,7 @@ const STREAM_LINES = [
     message: {
       id: "m1",
       content: [
+        { type: "thinking", thinking: "The plan: trim, then lower, then drop blanks." },
         { type: "text", text: "I will normalize the input file now." },
         { type: "tool_use", id: "tu1", name: "Bash", input: { command: "python normalize.py" } },
       ],
@@ -44,6 +45,34 @@ test("excerptStream keeps assistant text, tool calls, tool errors, and the resul
   assert.match(ex, /\[tool\] Bash .*normalize\.py/);
   assert.match(ex, /\[tool error\] Traceback: KeyError/);
   assert.match(ex, /\[result\] wrote output\.txt/);
+  assert.ok(!ex.includes("[thinking]")); // stripped by default
+});
+
+test("excerptStream keepThinking preserves thinking blocks, clipped per block", () => {
+  const dir = tmp();
+  const file = path.join(dir, "stream.jsonl");
+  writeStream(file);
+  const ex = excerptStream(file, { keepThinking: true });
+  assert.match(ex, /\[thinking\] The plan: trim, then lower/);
+
+  const long = [{ type: "assistant", message: { id: "m1", content: [{ type: "thinking", thinking: "y".repeat(2000) }] } }];
+  writeStream(file, long);
+  const clipped = excerptStream(file, { keepThinking: true, thinkingClip: 100 });
+  assert.match(clipped, /\[thinking\] y{100}…/);
+});
+
+test("excerptStream elide: 'middle' keeps head AND tail", () => {
+  const dir = tmp();
+  const file = path.join(dir, "stream.jsonl");
+  const many = Array.from({ length: 50 }, (_, i) => ({
+    type: "assistant",
+    message: { id: `m${i}`, content: [{ type: "text", text: `step ${i} ${"x".repeat(80)}` }] },
+  }));
+  writeStream(file, [...many, { type: "result", result: "THE-END" }]);
+  const ex = excerptStream(file, { maxChars: 600, elide: "middle" });
+  assert.match(ex, /step 0 /);     // the head (the approach) survives
+  assert.match(ex, /THE-END/);     // the tail (the conclusion) survives
+  assert.match(ex, /chars elided/);
 });
 
 test("excerptStream keeps the TAIL under maxChars; missing file → null", () => {
@@ -101,6 +130,30 @@ test("buildEvidence assembles task block, workspace files, deliverable, grader v
   const onlyTail = buildEvidence({ cellDir: bare, promptFile: path.join(workDir, "nope.md") });
   assert.match(onlyTail, /\[assistant\]/);
   assert.equal(buildEvidence({ cellDir: path.join(workDir, "cells", "empty"), promptFile: path.join(workDir, "nope.md") }), null);
+});
+
+test("buildSolveEvidence: task + deliverable + grader + thinking-preserving demonstration; control prompt = whole task block", () => {
+  const dir = tmp();
+  const workDir = path.join(dir, "solve");
+  const cellDir = path.join(workDir, "cells", "c1");
+  fs.mkdirSync(path.join(cellDir, "output"), { recursive: true });
+  fs.mkdirSync(path.join(workDir, "prompts", "t9"), { recursive: true });
+  // A CONTROL prompt starts at "# Task" (offset 0, no skill body above it) — the whole file IS the task.
+  const promptFile = path.join(workDir, "prompts", "t9", "control.md");
+  fs.writeFileSync(promptFile, "# Task\n\nSort the integers in numbers.txt.");
+  fs.writeFileSync(path.join(cellDir, "output", "sorted.txt"), "1 2 3");
+  fs.writeFileSync(path.join(cellDir, "result.json"), JSON.stringify({ schemaVersion: 1, tests: [{ name: "solved", score: 1 }] }));
+  writeStream(path.join(cellDir, "stream.jsonl"));
+
+  const ev = buildSolveEvidence({ cellDir, promptFile });
+  assert.match(ev, /# Task/);
+  assert.match(ev, /Sort the integers/);
+  assert.match(ev, /sorted\.txt/);
+  assert.match(ev, /solved: 1/);
+  assert.match(ev, /\[thinking\] The plan: trim/); // demonstrations keep the reasoning
+  assert.match(ev, /how it was solved/);
+  assert.ok(!ev.includes("task files in the cell workspace")); // leaner than buildEvidence
+  assert.equal(buildSolveEvidence({ cellDir: path.join(workDir, "cells", "empty"), promptFile: path.join(workDir, "nope.md") }), null);
 });
 
 test("captureExcerpts stores the worst replicate of failing tasks only; run meta roundtrips", () => {

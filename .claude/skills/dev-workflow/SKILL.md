@@ -18,11 +18,21 @@ description: Editing, testing, and debugging the skill-mutator codebase - server
    ```
 3. **Zero-spend end-to-end** — the fakes exercise the REAL loop, DB, genome store, critic, gate,
    strategies, and dashboard with deterministic stand-ins (`fake-claude` scores from rules.json;
-   `fake-mutator` makes scripted improving-then-regressing edits):
+   `fake-mutator` makes scripted improving-then-regressing edits, including a KEPT multi-file
+   guide.md split):
    ```sh
-   node run.mjs --suite clean-train --holdout clean-test --rounds 6 --replicates 4
+   node run.mjs --suite clean-train --val clean-dev --holdout clean-test --rounds 6 --replicates 4
+   # + the solve phase (off by default for fakes; --solve turns it on):
+   node run.mjs --suite clean-train --val clean-dev --holdout clean-test --rounds 6 --replicates 4 --solve
    ```
+   (`--val` is REQUIRED and must differ from `--suite` — the three-way split train/validation/test
+   is the only supported layout; validation ranks + gates, test is on-demand only.)
    Use a throwaway `--data-dir` (e.g. under the scratchpad) when you don't want to pollute `./data`.
+   Fake scenario knobs (env): `SKILL_EVAL_FAKE_STRONG_MODEL` (which --model makes fake-claude solve
+   bare tasks perfectly; default claude-opus-4-8), `SKILL_EVAL_FAKE_SOLVE_FLAKY_TASK` +
+   `SKILL_EVAL_FAKE_SOLVE_PASS_AT` (solve retry path), `SKILL_EVAL_FAKE_SOLVE_FAIL_TASK` (solve
+   abort path), `SKILL_EVAL_FAKE_ORPHAN=1` (fake-mutator creates an unreferenced notes.md →
+   exercises the critic's orphan fix-retry).
 4. **Real spend only when the user asks**, and only after 2–3 works dry.
 
 ## The stale-server trap (the #1 recurring mistake)
@@ -58,8 +68,9 @@ Check `node .claude/hooks/run-status.mjs` before any restart.
 - **The briefing is a one-way projection**: the mutator agent gets a rendered markdown file
   (scoped to its run), never DB access. Contamination boundary — keep it.
 - **Prefer existing seams** over new fields/flags: e.g. multi-parent merge is repeated `--ref`
-  dirs + `attempts.ref_hashes`, not a new schema concept; distillation reuses the mutator-model
-  config. Before adding a knob, check whether an existing one already expresses the idea.
+  dirs + `attempts.ref_hashes`, not a new schema concept; the solve phase and the meta-skill
+  update both reuse the mutator-model config. Before adding a knob, check whether an existing one
+  already expresses the idea.
 
 ## Where to plug in
 
@@ -80,12 +91,21 @@ Check `node .claude/hooks/run-status.mjs` before any restart.
 Work the chain in this order (each step is cheaper than re-running):
 
 1. **The attempt row**: `attempts.note` says why it was rejected — `mutate timed out`, `mutate
-   exited N`, critic complaints, `within noise (n tasks)` from the gate, or a plain negative delta.
-2. **Mutator transcript**: `<data-dir>/mutator-work/round-N.mutate.log` — live-streamed, so it
-   survives timeouts/kills. The briefing it saw: `<data-dir>/.briefing.md`.
+   exited N`, critic complaints, or a decisive negative delta (the lenient gate keeps statistical
+   ties, so a rejection means clearly worse; a KEPT row's note may say `within noise … kept as a
+   statistical tie`).
+2. **Mutator transcript**: `<data-dir>/mutator-work/round-N/mutate.log` — live-streamed, so it
+   survives timeouts/kills (stores predating the container layout: `round-N.mutate.log`). The
+   briefing it saw: `<data-dir>/.briefing.md` (also staged as `round-N/briefing.md`).
 3. **Critic rejects**: run it directly — `node -e` with `checkReferences(dir)` from
-   `scripts/critic.js`. Remember fenced code blocks are skipped but inline `` `skill/x` ``
-   references are checked; a "missing" ref is usually a renamed file with a stale pointer.
+   `scripts/critic.js`. Three kinds of complaint: broken pointers (a "missing" ref is usually a
+   renamed file with a stale pointer), `orphan` (a file not reachable from SKILL.md through any
+   reference chain — chains via other .md files count), and `reserved-name` (top-level `eval`/
+   `skill-building`, `.git`/`node_modules` anywhere — the snapshot silently drops these). Fenced
+   code blocks are skipped but inline `` `skill/x` `` references are checked. (Benchmark-specific
+   content — hardcoded harness file names, formats, eval conditions — is NOT critic-checked by
+   design; it is steered by prompt only: the briefing tail + the authoring guide's generality
+   sections.)
 4. **Cell failures**: `cells.status='failed'` → the cell's artifacts under
    `<data-dir>/evals/<hash>__<suite>[__model]/` (stream.jsonl, result.json, eval.log). Completed
    cells' artifacts are **pruned** unless the run used `--keep`; the DB rows and the worst-rollout

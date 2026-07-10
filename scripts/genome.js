@@ -12,6 +12,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { hashTree, skillExclude } from "./eval/snapshot.js";
+import { splitFrontmatter, frontmatterName } from "./eval/prompts.js";
 import { GENOMES_DIR } from "./config.js";
 
 export { GENOMES_DIR };
@@ -66,5 +67,38 @@ export function commitGenome(srcSkillDir) {
   } catch (err) {
     rmBestEffort(tmp);
     throw err;
+  }
+}
+
+// The --scratch seed: a frontmatter-only SKILL.md (empty body — the eval prompt embeds only the
+// body, so the solver gets the bare task). Deterministic on purpose: content depends on nothing
+// but the skill NAME, so re-committing from the source skill dir OR from the published stub
+// genome itself (the "Add rounds" replay swaps skillDir for genomes/<seed hash>) reproduces the
+// same bytes → the same hash → the same run id.
+export const SCRATCH_DESCRIPTION = "(empty — to be authored by the mutation loop)";
+
+export function scratchSeedContent(name) {
+  return `---\nname: ${name}\ndescription: ${SCRATCH_DESCRIPTION}\n---\n`;
+}
+
+// Commit the scratch stub for a skill dir. The name comes from the dir's SKILL.md frontmatter
+// (falling back to the dir basename) — the dir's body/references are deliberately NOT copied;
+// only its identity rides along. Returns { hash, dir, deduped } like commitGenome.
+export function commitScratchSeed(srcSkillDir) {
+  let name = path.basename(srcSkillDir);
+  try {
+    const text = fs.readFileSync(path.join(srcSkillDir, "SKILL.md"), "utf-8");
+    name = frontmatterName(splitFrontmatter(text).fm, name);
+  } catch {
+    /* a dir without SKILL.md (goal.md only) is fine for scratch — basename names the stub */
+  }
+  fs.mkdirSync(GENOMES_DIR, { recursive: true });
+  const tmp = path.join(GENOMES_DIR, `.tmp-scratch-${crypto.randomBytes(8).toString("hex")}`);
+  try {
+    fs.mkdirSync(tmp, { recursive: true });
+    fs.writeFileSync(path.join(tmp, "SKILL.md"), scratchSeedContent(name));
+    return commitGenome(tmp);
+  } finally {
+    rmBestEffort(tmp);
   }
 }

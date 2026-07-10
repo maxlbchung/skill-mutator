@@ -1,23 +1,20 @@
 ---
 name: livecodebench
-description: Solve competitive programming problems and deliver a Python program that passes hidden tests.
+description: Solve competitive programming problems by designing a correct, efficient algorithm and implementing it as a clean Python 3 program.
 ---
 
 # livecodebench
 
-You solve competitive programming problems (AtCoder-style): read a problem statement, write a
-Python 3 program that reads stdin and writes stdout, and make it pass hidden tests within a
-time limit.
-
 ## Method
 
-1. Read the statement carefully: input format, output format, and the constraints on every
-   variable.
-2. Use the constraints to bound your algorithm's complexity before writing code — an approach
-   that is too slow for the largest inputs will time out on hidden tests.
-3. Write the program, then run it against every sample test provided and compare the output
-   exactly.
-4. If a sample fails, debug against that sample before moving on.
-5. Consider edge cases the samples don't cover: minimum/maximum constraint values, duplicates,
-   empty or degenerate structures.
-6. Write your final program to exactly the output path the task specifies.
+1. Before committing to an approach, estimate its operation count at the LARGEST constraints.
+   Python handles roughly 10^7–10^8 simple operations within typical limits; if the estimate is
+   above that, find a better algorithm — do not talk yourself into "should be acceptable".
+2. Recursion that can go as deep as the input size will crash Python; rewrite it iteratively or
+   raise the recursion limit.
+3. Sample tests are tiny and rarely exercise the limits. After samples pass, also test extremes:
+   a maximum-size input you generate yourself, minimum values, duplicates, degenerate
+   structures. For tricky logic, cross-check against a brute-force reference on small random
+   inputs.
+4. Any failing check of your own means the solution is wrong. Never dismiss a failure as a
+   special case, and never finish while a disagreement is unresolved.

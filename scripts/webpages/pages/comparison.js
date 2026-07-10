@@ -15,6 +15,8 @@ export const live = false;
 
 const METRICS = [
   { key: "score", cat: "eval", label: "eval score (%)", fmt: (v) => v.toFixed(0) + "%" },
+  // Per-cell composite under the run's own value function (server-computed: formula + seed refs).
+  { key: "composite", cat: "eval", label: "composite", fmt: (v) => v.toFixed(3) },
   { key: "cost", cat: "effort", label: "cost ($)", fmt: (v) => "$" + (Math.abs(v) >= 1 ? v.toFixed(2) : v.toFixed(3)) },
   { key: "steps", cat: "effort", label: "steps" },
   { key: "total_tokens", cat: "tokens", label: "total tokens" },
@@ -42,7 +44,9 @@ export async function render(root, ctx) {
   if (!rows.length && !control.length) { root.append(el("div", { class: "empty" }, "no completed evaluations yet for this run.")); return; }
 
   if (curRunId !== store.runId) { curRunId = store.runId; state.sel = null; state.split = null; }
-  const splits = ["train", "test"].filter((sp) => rows.some((r) => r.split === sp) || (sp === "train" && control.length));
+  // Three-way split filter: train / validation (the gate suite, per-round) / test (on-demand test
+  // runs) — only splits with data are offered; the no-skill baseline exists on train only.
+  const splits = ["train", "val", "test"].filter((sp) => rows.some((r) => r.split === sp) || (sp === "train" && control.length));
   if (!splits.includes(state.split)) state.split = splits[0];
 
   root.innerHTML = `
@@ -115,7 +119,7 @@ function buildDataCard(ctx, rows, control, splits) {
     onChange: () => drawAll(ctx, rows, control),
   }));
   if (splits.length > 1) host.append(segToggle({
-    label: "split", options: splits.map((s) => ({ key: s, label: s === "train" ? "train (suite)" : "test" })),
+    label: "split", options: splits.map((s) => ({ key: s, label: s === "train" ? "train (suite)" : s === "val" ? "validation" : "test" })),
     current: () => state.split, pick: (k) => { state.split = k; },
     onChange: () => { buildDataCard(ctx, rows, control, splits); drawAll(ctx, rows, control); }, // available rounds differ per split
   }));
@@ -155,6 +159,7 @@ function cellPoint(c, group, sub, pricing) {
     label: `${c.task} · rep ${c.replicate} · ${shortModel(c.model)}`, sub,
     vals: {
       score: c.total ? (c.score_sum / c.total) * 100 : null,
+      composite: c.composite ?? null,
       cost: rowCost(c, pricing), steps: c.steps,
       total_tokens: (c.input_tokens || 0) + (c.cache_creation_tokens || 0) + (c.cache_read_tokens || 0) + (c.output_tokens || 0),
       output: c.output_tokens, input: c.input_tokens, cache_read: c.cache_read_tokens,

@@ -13,7 +13,7 @@ watch it work live, or run it bare to browse an existing run:
 
 ```sh
 # Dashboard + a zero-spend dry run of the demo (no tokens):
-node run.mjs --serve --suite clean-train --holdout clean-test
+node run.mjs --serve --suite clean-train --val clean-dev --holdout clean-test
 
 # Just the dashboard over whatever runs already exist:
 node run.mjs --serve
@@ -74,9 +74,10 @@ and what is kept**.
 
 ### `greedy` — hill-climb (default)
 
-One candidate per round, always rooted at the incumbent; keep iff the composite improves by more
-than `minImprovement`. Strictly monotonic and cheapest (1 mutate + 1 evaluate per round), but can
-get stuck on local maxima.
+One candidate per round, always rooted at the incumbent; keep unless the composite falls below the
+lenient noise gate (`minImprovement − gateZ·SE` — statistical ties are kept, only decisive losses
+rejected). Cheapest strategy (1 mutate + 1 evaluate per round); the lenient gate lets it drift
+across score plateaus instead of getting stuck, at the cost of strict monotonicity.
 
 ```
 round:      1          2          3
@@ -89,50 +90,29 @@ seed ────►│ C1 │────►│ C2 │  ┌─►│ C3 │─�
              (C2 rejected → round 3 mutates C1 again)
 ```
 
-### `branching` — K-fanout keep-best
+### `branching` — one objective, K attempts, keep best
 
-Each round fans out `width` candidates (default 3) off the same incumbent, evaluates them all, and
-keeps the single best iff it clears `minImprovement`; the rest are logged as rejected siblings.
-Later siblings see the summaries of earlier ones in their briefing and are told to try something
-DIFFERENT — diversity without temperature. K× the cost of greedy for K directions per round.
+Each round pursues ONE improvement with `width` attempts (default 3), all off the same incumbent.
+The first attempt decides the **round objective** — which failure or part of the skill to fix — and
+states it in its summary; every later attempt sees that objective plus the implementations so far
+and produces a DIFFERENT IMPLEMENTATION of the SAME objective. All attempts are evaluated; the
+single best is kept unless it fails the lenient noise gate; the rest are logged as rejected
+siblings. K× the cost of greedy for K shots at the round's target. (Divergent "try something
+different" exploration is the `population` strategy's job.)
 
 ```
                     ┌──────┐
               ┌────►│ C1a  │ 0.61
               │     └──────┘
  ┌─────────┐  │     ┌──────┐   best = C1b (0.72)
- │incumbent│──┼────►│ C1b  │ 0.72 ──► Δ > minImprovement? KEEP C1b
+ │incumbent│──┼────►│ C1b  │ 0.72 ──► Δ > minImp − z·SE? KEEP C1b
  └─────────┘  │     └──────┘          C1a, C1c logged as REJECTED siblings
               │     ┌──────┐
-              └────►│ C1c  │ 0.58   (C1b saw C1a's summary; C1c saw both)
+              └────►│ C1c  │ 0.58   (C1a set the round objective; C1b, C1c re-implemented it)
                     └──────┘
 ```
 
 Options: `{"width": 3}`.
-
-### `crossover` — merge two parents
-
-One candidate per round, but the mutator also receives a **second parent** genome as a read-only
-reference directory (the `--ref` seam in `mutate.js`) and is asked to combine both parents'
-strengths in one change. The second parent comes from the run's history, per
-`strategyOpts.parent2`: `top-2` (default — the second-best kept genome), `random-kept`, or
-`last-rejected` (salvage a rejected idea). With no eligible second parent yet (first round), it
-degrades to a plain greedy round.
-
-```
- history:   K1 ── K2 ── K3 (incumbent)      R1  R2 (rejected)
-                  │          │
-       parent 2 ──┘          └── parent 1 (the working dir the agent edits)
-       (read-only ref)             │
-                  │                │
-                  └───────┬────────┘
-                          ▼
-                     ┌─────────┐
-                     │  child  │   Δ > minImprovement ? KEEP : REJECT
-                     └─────────┘
-```
-
-Options: `{"parent2": "top-2" | "random-kept" | "last-rejected"}`.
 
 ### `population` — lightweight generational GA
 
@@ -162,12 +142,11 @@ Options: `{"pool": 4, "children": 2, "crossoverRate": 0.5}`.
 
 | strategy | mutates/round | evaluates/round | keeps |
 |---|---|---|---|
-| `greedy` | 1 | 1 | candidate iff Δ composite > `minImprovement` |
-| `branching` | K (`width`) | K | best sibling iff it clears the gate |
-| `crossover` | 1 | 1 | merged child iff it clears the gate |
+| `greedy` | 1 | 1 | candidate unless Δ composite ≤ `minImprovement − gateZ·SE` |
+| `branching` | K (`width`) | K | best sibling unless it fails the gate |
 | `population` | M (`children`) | M | children surviving pool truncation; incumbent = pool leader |
 
-Strategies that merge (crossover, population's cross-children) hand the mutator extra parents via
+Strategies that merge (population's cross-children) hand the mutator extra parents via
 repeated `--ref <dir>` flags — an array seam, so a future strategy can merge from any number of
 parents. Genome lineage stays single-parent (`genomes.parent_hash`); the extra merge parents are
 recorded per attempt in `attempts.ref_hashes` (JSON array).
@@ -201,7 +180,7 @@ scripts/
   mutate.js             the single-agent mutate call (routed through the sandbox launcher)
   critic.js             deterministic reference-integrity guard (pre-eval, no LLM)
   loop.js               the round driver (entry point): plan -> mutate -> evaluate -> score -> integrate
-  strategies/           the search topologies: greedy.js · branching.js · crossover.js · population.js
+  strategies/           the search topologies: greedy.js · branching.js · population.js
   server.js             the dashboard server (zero-dep HTTP + JSON API over mutator.db)
   eval/                 the stateless evaluation core (a fork of skill-eval's mechanics — see RESYNC.md)
     evaluate.js         stateless orchestrator: run ONE skill against ONE suite -> RETURN cells[]
@@ -233,16 +212,16 @@ to spend tokens.
 
 ```sh
 # Dry run of the demo (no tokens):
-node run.mjs --suite clean-train --holdout clean-test --rounds 6 --replicates 4
+node run.mjs --suite clean-train --val clean-dev --holdout clean-test --rounds 6 --replicates 4
 
 # Same, with the live dashboard up while it runs (and after):
-node run.mjs --serve --suite clean-train --holdout clean-test
+node run.mjs --serve --suite clean-train --val clean-dev --holdout clean-test
 
 # Just the dashboard over an existing run (no loop):
 node run.mjs --serve
 
 # A real run on your own skill (spends tokens):
-node run.mjs --real --skill-dir <your-skill> --suite <suite> --holdout <holdout-suite> \
+node run.mjs --real --skill-dir <your-skill> --suite <train-suite> --val <val-suite> --holdout <test-suite> \
   --model claude-haiku-4-5-20251001 --mutator-model claude-opus-4-8 \
   --replicates 5 --rounds 8 --data-dir ./runs/exp1
 ```
@@ -295,13 +274,22 @@ From `config.json`, overridable per run with the matching flag.
 | build model | `--model` | the model the **skill is tested against** | optimize for the model you care about; weaker models (haiku) show bigger skill effects and cost least → best for development |
 | mutator model | `--mutator-model` | the agent that **edits** the skill and reads the history | use the most capable (`claude-opus-4-8`) |
 | `replicates` | `--replicates` | repeats per cell (averages model noise) | the cost↔confidence dial; more → steadier scores, fewer wrong keep/reject calls, linearly more spend. Start 3–5. |
-| `rounds` | `--rounds` | how many change attempts | each round is one agent change + one evaluation; the loop just rejects non-improvements, so extra rounds explore more |
+| `rounds` | `--rounds` | how many change attempts | each round is one agent change + one evaluation; the loop rejects only decisive regressions, so extra rounds explore more |
 | `sandbox` | `--sandbox` | isolation around every agent spawn | `none` (default) for skills/suites you authored and trust; `omnigent` (Omnibox, needs WSL2 on Windows) for untrusted code or a provable "never touched the test data" guarantee |
 | `score.wCost` | — | weight on cost (relative to the seed's cost) | bigger = more pressure to make the skill cheaper. 0.1 ≈ "a 50% cost cut is worth +0.05 eval" |
 | `score.wSteps` | — | weight on step count | keep ≪ wCost; a minor tie-breaker |
-| `score.minImprovement` | `--min-improvement` | how much the composite must rise to KEEP a change | a hand-set floor under the gate; usually leave at 0 and let `gateZ` calibrate the threshold from observed noise |
-| `score.gateZ` | `--gate-z` | noise calibration of the KEEP gate: a change must beat `max(minImprovement, gateZ·SE)` where SE comes from the **paired per-task deltas** vs the incumbent | 1.0 (default) blocks improvements within ~1 standard error of the replicate noise; 0 restores the raw `minImprovement` gate |
-| `distillEvery` | `--distill-every` | every N rounds, re-distill the full attempt log into cross-round **lessons** prepended to the mutator briefing | 0 (default) = off; 4–6 is a good cadence — one cheap mutator-model call per N rounds, most valuable for branching/population runs where siblings share no other memory |
+| `score.minImprovement` | `--min-improvement` | the center of the KEEP gate's noise band | a hand-set floor; usually leave at 0 and let `gateZ` set the band width from observed noise |
+| `score.gateZ` | `--gate-z` | noise calibration of the lenient KEEP gate: a change is kept unless it falls below `minImprovement − gateZ·SE` where SE comes from the **paired per-task deltas** vs the incumbent | 1.0 (default) keeps anything within ~1 standard error of the incumbent (statistical ties drift forward); 0 restores the raw `minImprovement` gate |
+| `metaSkillEvery` | `--meta-skill-every` | every N rounds, rebuild the run's **meta skill** — cross-round lessons from the full attempt log, prepended to the mutator briefing (unrelated to the solve-phase distillation) | 0 (default) = off; 4–6 is a good cadence — one cheap mutator-model call per N rounds, most valuable for branching/population runs where siblings share no other memory |
+| `solve` | `--solve` / `--no-solve` | the one-time **solve phase**: before round 0 the MUTATOR model solves every train task itself, bare (no skill), graded by the same graders; the retained thinking-preserving transcripts ride every briefing as **expert demonstrations** the mutator distills into the skill | auto (default): ON for `--real` runs, off for fakes. Costs `#tasks × attempts-used` mutator-model cells, once per run; not part of the run id, so it can be turned on over an existing run |
+| `solveAttempts` | `--solve-attempts` | total solve passes per task (imperfect tasks retry; solved tasks are skipped) | 3 (default); raise for flaky/hard suites |
+| `solveMinScore` | `--solve-min-score` | the abort floor: if any task's BEST solve score is still below this after the attempts, the run ABORTS ("mutator model is not capable enough") before any seed-eval spend | set per suite — 0.7 (default) tolerates partial credit; 0.999 demands perfect demonstrations |
+
+`--val` (required, distinct from `--suite`) names the **validation suite — ranking + the KEEP/REJECT
+gate, evaluated every round** alongside train. Train drives the mutator's evidence; validation decides
+which candidate wins (branching/population) and whether each change is kept, so a change that raises
+the training composite but doesn't carry over to validation is rejected as overfitting. The mutator
+sees only validation's *scalar* Δcomposite per change, never its per-task detail.
 
 `--holdout` (optional) names the run's default **test suite — the loop never evaluates it**. Testing
 is on-demand: once you're done mutating, pick a suite on the dashboard and click **▶ Run test** (or
@@ -313,9 +301,10 @@ against just becomes a second training set — and testing never runs in paralle
 train-vs-test gap is your signal that the suite is too narrow / the gain didn't transfer.
 
 **Cost.** v2 runs **skill cells only** by default (`#tasks × replicates` per candidate, no control),
-plus one mutator-agent call per round. A test run costs one evaluation of the champion per eval model,
-only when you click it. To gauge spend, do a first real run at `--rounds 2 --replicates 3`, read the
-per-cell token counts off the dashboard, then scale up.
+plus one mutator-agent call per round. Every candidate is evaluated on BOTH train and validation each
+round, so budget `(#train + #val) × replicates` per candidate. A test run costs
+one evaluation of the champion per eval model, only when you click it. To gauge spend, do a first real
+run at `--rounds 2 --replicates 3`, read the per-cell token counts off the dashboard, then scale up.
 
 ## Evals — how they work and how to make them
 
@@ -327,13 +316,15 @@ copy of the skill, the build agent runs the task prompt, and the grader scores t
 The composite score averages over all completed cells (`scripts/eval/`, stateless; results cached by
 genome hash — the same skill+suite is never paid for twice).
 
-Suites play three roles, and the contamination rules differ per role:
+Suites play exactly three roles — the **three-way split** is the only supported layout (train and
+validation are both required and must be different suites; the loop refuses to start otherwise) — and
+the contamination rules differ per role:
 
 | role | which suite | who sees what |
 |---|---|---|
-| **train** | `--suite` | the loop's gate (KEEP/REJECT) + the mutator's full-detail evidence (per-task failures, transcripts) |
-| **validation** | `--holdout`, tested on demand | you, during development — champion score via **▶ Run test**; never gates, never in the briefing |
-| **test** | a frozen suite you don't touch | the final reported number — run once, on the frozen system (see sizing below) |
+| **train** | `--suite`, auto-run every round | the mutator's full-detail evidence (per-task failures, transcripts) + the dashboard headline curve — **never the gate** |
+| **validation** | `--val`, auto-run every round | **ranking + the KEEP/REJECT gate** — picks the winner among siblings (branching/population) and decides keep/reject; the mutator sees only the validation Δcomposite *scalar* per change (how much, never where), so a change that overfits train but doesn't transfer is rejected |
+| **test** | `--holdout` (or any suite), on demand | you, during development — champion score via **▶ Run test**; the final reported number, run once on the frozen system; never gates, never in the briefing |
 
 ### Anatomy of a suite
 
@@ -375,9 +366,9 @@ almost nothing.
 
 | suite | tasks | replicates | why |
 |---|---|---|---|
-| train | 30–50 | 3–5 | evaluated EVERY round → this is your per-round bill; needs replicate spread for `gateZ`'s noise estimate; rich evidence per task beats breadth here |
-| validation | 20–40 | 2–3 | on-demand only; enough to make the dev-time champion check meaningful |
-| test | 100–150 (300+ for small effects) | 2–3 | paid ~once; task count is what tightens the final claim |
+| train | 30–50 | 3–5 | evaluated EVERY round for the mutator's evidence → part of your per-round bill; rich evidence per task beats breadth here |
+| validation | 20–40 | 3–5 | evaluated EVERY round as the gate → the rest of your per-round bill; needs replicate spread for `gateZ`'s noise estimate on the paired deltas |
+| test | 100–150 (300+ for small effects) | 2–3 | on-demand, paid ~once; task count is what tightens the final claim |
 
 The sizing anchor for test: the headline is a paired delta with SE ≈ σ/√N (σ ≈ 0.3–0.45 for
 pass/fail-ish scoring), so ~75 tasks resolves only ~10-point effects, **~150 resolves the typical
@@ -402,7 +393,7 @@ the objective and weights, the incumbent's current eval/cost/steps/composite, **
 (which tasks the incumbent loses points on, and on which grader tests — worst first, with a
 **worst-rollout transcript excerpt** for the worst failing tasks so the agent sees *how* a build went
 wrong, not just that it did), **success evidence** (which tasks pass, via which tests — so load-bearing
-skill text isn't "cleaned up"), the run's **distilled lessons** (when `distillEvery` is on), and **every
+skill text isn't "cleaned up"), the run's **meta skill** — cross-round lessons (when `metaSkillEvery` is on), and **every
 prior attempt** — what changed, the reasoning, the per-metric deltas, KEPT/REJECTED, and (for the most
 recent attempts) the **actual file diff vs its parent** from the genome store, so a rejected change
 can't be silently re-tried under a different description. It never sees the database itself (a one-way,

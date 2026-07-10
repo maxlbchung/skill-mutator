@@ -3,7 +3,7 @@
 // created run row and opens it on the Dashboard (the child derives the run id, so it isn't known
 // synchronously). Extracted from the old home.js so both pages can open it without importing each other.
 
-import { el, api, apiPost, switchToggle } from "./util.js";
+import { el, api, apiPost, switchToggle, helpIcon } from "./util.js";
 import { formulaBuilder, strategyOptions } from "./components.js";
 
 // After a fresh launch the run id isn't known synchronously (the child derives it), so poll the runs list
@@ -74,24 +74,44 @@ export function openLaunchDrawer(ctx) {
   });
   seedPath.addEventListener("input", () => { clearTimeout(seedTimer); seedTimer = setTimeout(validateSeed, 250); });
 
-  const field = (label, control) => el("label", { class: "lf-field" }, el("span", { class: "lf-label" }, label), control);
+  // A labelled control. `help` (optional) appends a "?" badge after the label text whose description
+  // pops up on hover — the form carries no inline description text, only these tooltips.
+  const lbl = (text, help) => el("span", { class: "lf-label" }, text, help ? helpIcon(help) : null);
+  const field = (label, control, help) => el("label", { class: "lf-field" }, lbl(label, help), control);
 
-  // ── train & report — suites are DRAWN FROM THE SELECTED SKILL's eval/ folder (its grader defines the
-  // eval fields). validateSeed() repopulates these as the seed resolves; config.suites is the fallback for
-  // a skill that ships no eval/ suites (e.g. the demo, whose suites live in demo/suites/). Option VALUE is
-  // the suite DIR (a path the loop resolves directly) for skill suites, or the config NAME for fallbacks. ──
+  // ── training + validation suites — both AUTO-RUN every round; both REQUIRED and must differ
+  // (three-way split: train = the mutator's evidence + the headline curve; validation = ranking + the
+  // KEEP/REJECT gate; test = on-demand only, so test-split suites are excluded from BOTH pickers here —
+  // they live in the dashboard's "Run test" picker). Suites are DRAWN FROM THE SELECTED SKILL's eval/
+  // folder (its grader defines the eval fields). validateSeed() repopulates these as the seed resolves;
+  // config.suites is the fallback for a skill that ships no eval/ suites (e.g. the demo, whose suites live
+  // in demo/suites/). Option VALUE is the suite DIR (a path the loop resolves directly) for skill suites,
+  // or the config NAME for fallbacks. ──
   const suiteSel = el("select", {});
-  const holdoutSel = el("select", {});
+  const valSel = el("select", {});
   const configSuiteList = () => suites.map((s) => ({ value: s, label: s, split: null }));
-  function setSuiteOptions(list) {
-    suiteSel.innerHTML = ""; holdoutSel.innerHTML = "";
-    if (!list.length) { suiteSel.append(opt("", "(skill ships no eval/ suites)", true)); holdoutSel.append(opt("", "(none)", true)); return; }
-    const train = list.find((s) => s.split === "train") || list[0];
-    const test = list.find((s) => s.split === "test");
-    for (const s of list) suiteSel.append(opt(s.value, s.label, s.value === train.value));
-    holdoutSel.append(opt("", "(none)", !test));
-    for (const s of list) holdoutSel.append(opt(s.value, s.label, !!test && s.value === test.value));
+  let pickable = []; // current non-test suite list; valSel re-filters against the train pick
+  function rebuildValOptions() {
+    const prev = valSel.value;
+    valSel.innerHTML = "";
+    const avail = pickable.filter((s) => s.value !== suiteSel.value);
+    if (!avail.length) {
+      valSel.append(opt("", pickable.length ? "(needs a second suite — add eval/<name>/ with split: dev)" : "(none available)", true));
+      return;
+    }
+    // Keep the user's pick across train changes when still valid; else default to the dev split.
+    const pick = avail.find((s) => s.value === prev) || avail.find((s) => s.split === "dev") || avail[0];
+    for (const s of avail) valSel.append(opt(s.value, s.label, s.value === pick.value));
   }
+  function setSuiteOptions(list) {
+    pickable = list.filter((s) => s.split !== "test");
+    suiteSel.innerHTML = "";
+    if (!pickable.length) { suiteSel.append(opt("", "(skill ships no eval/ suites)", true)); rebuildValOptions(); return; }
+    const train = pickable.find((s) => s.split === "train") || pickable[0];
+    for (const s of pickable) suiteSel.append(opt(s.value, s.label, s.value === train.value));
+    rebuildValOptions();
+  }
+  suiteSel.addEventListener("change", rebuildValOptions);
   setSuiteOptions(configSuiteList());
   validateSeed(); // suite selects + helpers now exist — resolve the seed and pull ITS eval suites
 
@@ -124,7 +144,23 @@ export function openLaunchDrawer(ctx) {
   const sandboxState = el("span", { class: "tg-state" }, (cfg.sandbox || "none") === "omnigent" ? "omnigent" : "none");
   const sandboxSw = switchToggle({ checked: (cfg.sandbox || "none") === "omnigent", onChange: (on) => { sandboxState.textContent = on ? "omnigent" : "none"; } });
   const baselineSw = switchToggle({ checked: cfg.floor === true });
+  // Distillation solve phase (scripts/solve.js): the mutator model solves the train tasks itself before
+  // round 0 and its graded transcripts feed every briefing as expert demonstrations. Dashboard launches
+  // are always --real, so config `solve: null` (auto) means ON — default the switch accordingly.
+  const solveSw = switchToggle({ checked: cfg.solve !== false, onChange: () => syncSolve() });
+  // Meta-skill update (pipeline §3, scripts/meta-skill.js): every N rounds an agent rebuilds the run's
+  // cross-round lessons from the full attempt log and prepends them to the mutator briefing. Modeled as
+  // a feature toggle (on ↔ off) with the cadence as a revealed knob — turning it on from a 0/blank
+  // cadence seeds a sensible default so "on" always means a real (>0) cadence reaches the loop.
+  const metaSw = switchToggle({ checked: (cfg.metaSkillEvery ?? 0) > 0, onChange: (on) => {
+    if (on && !(Number(metaSkillEvery.value) >= 1)) metaSkillEvery.value = "3";
+    syncMeta();
+  } });
   const keepSw = switchToggle({ checked: false });
+  // Scratch mode (loop.js --scratch): seed from a deterministic EMPTY stub instead of the seed
+  // skill's content. The loop forces the floor off (the empty seed's round 0 IS the baseline);
+  // syncScratch grays the baseline row so the form shows what the loop will actually do.
+  const scratchSw = switchToggle({ checked: false, onChange: () => syncScratch() });
   const status = el("div", { class: "lf-status" });
 
   // ── advanced (score formula + execution) — knobs that otherwise only come from config.json. v4:
@@ -141,14 +177,38 @@ export function openLaunchDrawer(ctx) {
   };
   const fb = formulaBuilder({ initial: defaultFormula });
   const minImp = el("input", { type: "number", step: "0.001", value: String(score.minImprovement ?? 0) });
-  // Noise-calibrated KEEP gate (pipeline §2): the mean PAIRED per-task composite delta must clear
-  // max(minImprovement, z · SE of the paired deltas). 0 disables (raw minImprovement gate).
+  // Noise-calibrated lenient KEEP gate (pipeline §2): the mean PAIRED per-task composite delta must
+  // clear minImprovement − z · SE of the paired deltas — ties kept, only decisive losses rejected.
+  // 0 disables (raw minImprovement gate).
   const gateZ = el("input", { type: "number", min: "0", step: "0.1", value: String(score.gateZ ?? 1) });
   const maxTurns = el("input", { type: "number", min: "1", max: "200", value: String(cfg.maxTurns ?? 50) });
   const concurrency = el("input", { type: "number", min: "1", max: "32", value: String(cfg.concurrency ?? 6) });
-  // Meta-skill distillation cadence (pipeline §3): every N rounds re-distill the run's lessons from the
-  // full attempt log into the mutator briefing. 0 = off (each distillation is one extra agent call).
-  const distillEvery = el("input", { type: "number", min: "0", max: "50", step: "1", value: String(cfg.distillEvery ?? 0) });
+  // Meta-skill update cadence (pipeline §3): every N rounds rebuild the run's lessons from the full
+  // attempt log into the mutator briefing. 0 = off (each update is one extra agent call). Unrelated
+  // to the solve-phase distillation toggle below.
+  const metaSkillEvery = el("input", { type: "number", min: "0", max: "50", step: "1", value: String(cfg.metaSkillEvery ?? 0) });
+  // Cadence knob for the meta-skill toggle — occupies the meta-skill row's revealed-field column in the
+  // options card; display:none (not visibility) so the column collapses when the toggle is off and opens
+  // up when it is on.
+  const metaEveryField = field("every N", metaSkillEvery, "Rebuild the meta skill (cross-round lessons from the attempt log) every N rounds.");
+  const syncMeta = () => { metaEveryField.style.display = metaSw.isOn() ? "" : "none"; };
+  // Solve-phase knobs — they sit ON THE SAME ROW as the distillation toggle and are SHOWN only while
+  // it is on (hidden, not reset — values persist across toggles): per-task retry budget, and the abort
+  // floor — any task whose best solve score stays below it fails the run before any eval spend
+  // ("mutator model is not capable enough"). Each field explains itself via its hover title.
+  const solveAttempts = el("input", { type: "number", min: "1", max: "10", step: "1", value: String(cfg.solveAttempts ?? 3) });
+  const solveMinScore = el("input", { type: "number", min: "0", max: "1", step: "0.05", value: String(cfg.solveMinScore ?? 0.7) });
+  const solveAttemptsField = field("attempts", solveAttempts, "Retry each imperfect train task up to N solve attempts.");
+  const solveMinScoreField = field("min score", solveMinScore, "Abort floor — if any train task's best solve score stays below this, the run ABORTS before any eval spend.");
+  // display:none (not visibility) so the distillation row's two revealed-field columns collapse when the
+  // toggle is off and open up when it is on.
+  const syncSolve = () => {
+    const d = solveSw.isOn() ? "" : "none";
+    solveAttemptsField.style.display = d;
+    solveMinScoreField.style.display = d;
+  };
+  syncSolve();
+  syncMeta();
   const numv = (input) => { const t = input.value.trim(); return t === "" ? undefined : Number(t); };
 
   const start = el("button", { class: "btn-primary", onclick: async () => {
@@ -156,18 +216,29 @@ export function openLaunchDrawer(ctx) {
     const chosen = selectedModels();
     if (!chosen.length) { status.textContent = "✗ select at least one eval model"; status.className = "lf-status err"; return; }
     if (!suiteSel.value) { status.textContent = "✗ no suite — this skill ships none in eval/; add eval/<name>/suite.md"; status.className = "lf-status err"; return; }
+    if (!valSel.value) { status.textContent = "✗ pick a validation suite — ranking/gating needs its own suite, distinct from train (add a second eval/ suite, e.g. split: dev)"; status.className = "lf-status err"; return; }
     if (!fb.isValid()) { status.textContent = "✗ formula must have at least one non-zero term"; status.className = "lf-status err"; return; }
     const body = {
-      real: true, fresh: true, skillDir: seedPath.value.trim() || null, suite: suiteSel.value, holdout: holdoutSel.value || null,
+      real: true, fresh: true, skillDir: seedPath.value.trim() || null, suite: suiteSel.value, val: valSel.value,
       models: chosen, mutatorModel: mutSel.value, replicates: Number(reps.value) || undefined,
       rounds: Number(rounds.value) || undefined, sandbox: sandboxSw.isOn() ? "omnigent" : "none", keep: keepSw.isOn(),
-      floor: baselineSw.isOn(),
+      // scratch forces the floor off (loop.js does too — this keeps launch_json honest for replays)
+      scratch: scratchSw.isOn(),
+      floor: scratchSw.isOn() ? false : baselineSw.isOn(),
+      // Resolved solve boolean (never absent): launch_json then replays "Add rounds" deterministically
+      // instead of re-deriving the --real auto-default. Knobs ride along only when the phase is on.
+      ...(solveSw.isOn()
+        ? { solve: true, solveAttempts: numv(solveAttempts), solveMinScore: numv(solveMinScore) }
+        : { solve: false }),
       // v4: strategy + formula + strategyOpts replace the wCost/wSteps pair. The server-side
       // startLaunch translates them into --strategy / --strategy-opts / --formula-json for run.mjs.
       strategy: modeSel.value,
       strategyOpts: sOpts.getOpts(),
       formula: fb.getFormula(),
-      minImprovement: numv(minImp), gateZ: numv(gateZ), distillEvery: numv(distillEvery),
+      // population has no incumbent gate — don't record gate knobs in its launch spec
+      ...(modeSel.value === "population" ? {} : { minImprovement: numv(minImp), gateZ: numv(gateZ) }),
+      // toggle governs the cadence: on → the knob value (default 3 if blank/0), off → 0 (never)
+      metaSkillEvery: metaSw.isOn() ? (numv(metaSkillEvery) || 3) : 0,
       maxTurns: numv(maxTurns), concurrency: numv(concurrency),
     };
     const before = new Set((ctx.store.runs || []).map((r) => r.id));
@@ -184,49 +255,84 @@ export function openLaunchDrawer(ctx) {
     } catch (e) { status.textContent = "✗ " + (e?.message || e); status.className = "lf-status err"; }
   } }, "▶ Start run");
 
-  // ── mutation strategy (v4): four topologies, each with its own sub-form. modeSel.value is the
+  // ── mutation strategy (v4): three topologies, each with its own sub-form. modeSel.value is the
   // strategy id passed to the loop as --strategy; sOpts.getOpts() is the per-strategy tuning that
   // rides as --strategy-opts. Greedy is the default — it reproduces today's behavior byte-for-byte.
   const MODES = [
     { key: "greedy", label: "Hill-climb (greedy)", hint: "Single-agent greedy search: one change per round, keep only if the composite improves." },
-    { key: "branching", label: "Branching (K-fanout keep-best)", hint: "Fan out K candidates per round; keep the highest-composite one. K × the mutate + evaluate spend." },
-    { key: "crossover", label: "Crossover (merge two parents)", hint: "Combine the incumbent with a prior kept genome. One evaluate per round like greedy." },
+    { key: "branching", label: "Branching (K attempts, keep best)", hint: "Decide ONE improvement objective per round, then make K independent attempts at it; keep the highest-composite attempt. K × the mutate + evaluate spend." },
     { key: "population", label: "Population (lightweight GA)", hint: "Maintain a pool of N genomes; each generation produces M children via mutate + crossover." },
   ];
   const modeSel = el("select", {}, opt("", "Select a strategy…", true), ...MODES.map((m) => opt(m.key, m.label)));
   const modeHint = el("div", { class: "lf-modehint" });
   const sOpts = strategyOptions();
+  // Gate knobs are greedy/branching-only: population has no incumbent to pair against — its pool
+  // truncation just keeps the N best by composite (gate.js), so min improvement / noise gate would
+  // be dead inputs. Hidden (and omitted from the launch body) when population is selected.
+  // The head text changes with the strategy (KEEP/REJECT gate vs. ranking), so it lives in its own span —
+  // the "?" badge is a sibling that survives the text swap.
+  const formulaHeadText = el("span", {}, "Score formula (KEEP / REJECT)");
+  const formulaHead = el("div", { class: "lf-subhead lf-subhead-h" }, formulaHeadText,
+    helpIcon("The composite objective. Each row is coefficient × metric (optionally normalized to the seed skill's value); a candidate's Δcomposite drives the KEEP/REJECT gate."));
+  const gateBlock = el("div", {},
+    el("div", { class: "lf-row2" },
+      field("min improvement", minImp, "A change is kept only if the mean paired Δcomposite clears this threshold."),
+      field("noise gate (z)", gateZ, "Widen the keep band by z × SE of the paired per-task deltas — statistical ties are kept. z = 0 disables the noise band (raw min-improvement gate).")));
   const advanced = el("details", { class: "lf-advanced" },
     el("summary", {}, "Advanced — score formula & execution"),
     el("div", { class: "lf-reveal", style: "margin-top:.7rem" },
-      el("div", { class: "lf-subhead" }, "Score formula (KEEP / REJECT)"),
+      formulaHead,
       fb.root,
-      el("div", { class: "lf-row2" }, field("min improvement", minImp), field("noise gate (z)", gateZ)),
-      el("div", { class: "lf-hint" }, "a change is KEPT only if the mean paired Δcomposite clears max(min improvement, z · SE of the paired per-task deltas) — z = 0 disables the noise gate"),
+      gateBlock,
       el("div", { class: "lf-subhead" }, "Execution"),
-      el("div", { class: "lf-row2" }, field("max turns / cell", maxTurns), field("concurrency", concurrency)),
       el("div", { class: "lf-row2" },
-        field("distill every N rounds", distillEvery),
-        el("div", { class: "lf-field" }, el("span", { class: "lf-label" }, " "),
-          el("div", { class: "lf-hint" }, "re-distill the run's lessons into the mutator briefing every N rounds (0 = off)")))));
+        field("max turns / cell", maxTurns, "Maximum agent turns per evaluation cell before it is cut off."),
+        field("concurrency", concurrency, "How many evaluation cells run in parallel."))));
 
-  // A capsule-toggle field (label + sliding switch, one small sub-line below). The three sit side by side
-  // on one row; the longer explanation rides along as the card's hover title.
-  const toggleField = (label, sw, sub, title) => el("div", { class: "lf-field lf-switchrow", title },
-    el("div", { class: "lf-switchrow-head" }, el("span", { class: "lf-label" }, label), sw),
-    sub ? el("div", { class: "lf-switch-sub" }, sub) : null);
+  // One row of the options card: [name + "?" tooltip] | [toggle] | [revealed-field columns…]. The card
+  // is a grid and each row is a subgrid, so the toggle and any fields a toggle opens up line up across
+  // rows like a table. `help` is the option's description (a hover tooltip, not inline text); `extras`
+  // are the fields a toggle opens up — they take the trailing columns (col 3, 4) and collapse via
+  // display:none while the toggle is off.
+  const optRow = (name, help, sw, extras = []) =>
+    el("div", { class: "lf-optrow" },
+      el("div", { class: "lf-optmeta" }, el("span", { class: "lf-optname" }, name), helpIcon(help)),
+      el("div", { class: "lf-opttoggle" }, sw),
+      ...extras.map((x, i) => { x.classList.add(i === 0 ? "lf-optx1" : "lf-optx2"); return x; }));
+
+  // Built ahead of the options card so syncScratch can gray the baseline row while scratch is on
+  // (the loop forces the floor off in scratch mode — round 0 of the empty seed IS the baseline).
+  const baselineRow = optRow("baseline", "Measure the bare agent (no skill) once as a report-only reference — shown before round 1 and on History.", baselineSw);
+  const scratchRow = optRow("from scratch", "Start from an EMPTY skill (frontmatter-only stub) instead of the seed skill's content — the mutator authors the skill from round 1, so all lift is attributable to mutation. The empty seed's round 0 doubles as the no-skill baseline, so the baseline toggle is forced off. The seed skill still names the stub and provides skill-building/goal.md.", scratchSw);
+  const syncScratch = () => {
+    const on = scratchSw.isOn();
+    // A real `disabled` (not pointer-events) so keyboard toggling is blocked too; the row's help
+    // "?" stays clickable so the user can read WHY the baseline is off.
+    baselineSw.disabled = on;
+    baselineSw.title = on ? "off in scratch mode — the empty seed's round 0 is the no-skill baseline" : "";
+    baselineRow.style.opacity = on ? ".45" : "";
+  };
+  syncScratch();
 
   const modeSettings = el("div", { class: "lf-reveal" },
     el("div", { class: "lf-row2" },
-      el("label", { class: "lf-field" }, el("span", { class: "lf-label" }, "eval models"), evalModelsBox, evalHint),
-      field("mutator model", mutSel)),
-    el("div", { class: "lf-row2" }, field("replicates", reps), field("rounds", rounds)),
+      el("label", { class: "lf-field" }, lbl("eval models", "Every checked model is evaluated each round; the gate is the AVERAGE composite across them, weighted equally — there is no primary model."), evalModelsBox, evalHint),
+      field("mutator model", mutSel, "The model that writes the skill edits and runs the solve / meta-skill phases. Optimizer-side — not a model the skill is scored on.")),
+    el("div", { class: "lf-row2" },
+      field("replicates", reps, "How many times each (task × model) cell is repeated; the composite averages over them to reduce noise."),
+      field("rounds", rounds, "How many mutation rounds to run.")),
     sOpts.root,
     el("div", { class: "lf-subhead" }, "Options"),
-    el("div", { class: "lf-switches" },
-      toggleField("sandbox", sandboxSw, sandboxState, "isolate cell builds (omnigent needs WSL2 + omnibox)"),
-      toggleField("baseline", baselineSw, "no-skill reference", "measure the bare agent (no skill) as a reference — report-only, shown standalone before round 1 and on History"),
-      toggleField("artifacts", keepSw, "keep cell files", "keep each round's cell files after it finishes (debugging)")),
+    // Every option in ONE card: [name + "?" tooltip] | [toggle] | [fields the toggle opens up]. sandbox
+    // shows its live mode (none/omnigent) in the field column; distillation and meta skill open real
+    // knobs there. The "?" carries each option's description (see optRow); no inline description text.
+    el("div", { class: "lf-optcard" },
+      optRow("sandbox", "Isolate each cell build in a sandbox. omnigent needs WSL2 + omnibox installed; otherwise leave off.", sandboxSw, [sandboxState]),
+      scratchRow,
+      baselineRow,
+      optRow("artifacts", "Keep each round's cell files after it finishes (for debugging). Off by default to save disk.", keepSw),
+      optRow("distillation", "Before round 1 the mutator model solves the train tasks itself (bare, no skill); its graded transcripts feed every round's briefing as expert demonstrations. The run aborts if it can't clear the min score.", solveSw, [solveAttemptsField, solveMinScoreField]),
+      optRow("meta skill", "Every N rounds an agent rebuilds cross-round lessons from the full attempt log (which kinds of edits get kept/rejected) into the mutator briefing — optimizer-side memory, never part of the genome.", metaSw, [metaEveryField])),
     advanced,
     start, status);
   modeSettings.style.display = "none";
@@ -235,15 +341,23 @@ export function openLaunchDrawer(ctx) {
     modeHint.textContent = m ? m.hint : "";
     modeSettings.style.display = m ? "" : "none";
     if (m) sOpts.show(m.key); // swap in the per-strategy sub-form
+    const pop = modeSel.value === "population";
+    gateBlock.style.display = pop ? "none" : "";
+    formulaHeadText.textContent = pop
+      ? "Score formula (ranking — the pool keeps the N best)"
+      : "Score formula (KEEP / REJECT)";
   });
 
   const nodes = [
     el("h3", {}, "New run"),
     el("div", { class: "sub" }, "Configure and start a FRESH mutation run (run.mjs) — a new run id even if the settings match an existing run. This spends tokens."),
     el("div", { class: "lf-drawer" },
-      el("label", { class: "lf-field" }, el("span", { class: "lf-label" }, "seed skill"), seedSel, seedPath, seedInfo),
-      el("div", { class: "lf-row2" }, field("suite (train)", suiteSel), field("test suite (on-demand — never auto-run)", holdoutSel)),
-      el("div", { class: "lf-row2" }, field("mutation mode", modeSel),
+      el("label", { class: "lf-field" }, lbl("seed skill", "Any directory containing a SKILL.md. The typed path is authoritative; the dropdown lists discovered skills and previously-run seeds. The ✓/✗ line below confirms it resolves and pulls that skill's eval/ suites."), seedSel, seedPath, seedInfo),
+      el("div", { class: "lf-row2" },
+        field("training suite", suiteSel, "Auto-run every round — the mutator's evidence and the headline score curve. Drawn from the selected skill's eval/ folder."),
+        field("validation suite", valSel, "Auto-run every round for ranking and the KEEP/REJECT gate. Must be a different suite from training (e.g. an eval/ suite with split: dev).")),
+      el("div", { class: "lf-row2" },
+        field("mutation mode", modeSel, "The search topology. Greedy: one change per round, kept only if the composite improves. Branching: K attempts at one objective, keep the best. Population: a lightweight GA pool."),
         el("div", { class: "lf-field" }, el("span", { class: "lf-label" }, " "), modeHint)),
       modeSettings),
   ];

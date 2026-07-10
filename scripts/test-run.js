@@ -20,8 +20,11 @@ import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 import { loadConfig, assertModelPriced, DB_PATH } from "./config.js";
 import { openDb } from "./db.js";
+import { championAttempt } from "./champion.js";
 import { makeLauncher } from "./sandbox/index.js";
 import { makeEvaluator } from "./evaluator.js";
+import { reapOrphans, startReapWatchdog } from "./reap.js";
+import { jobGuardExe } from "./sandbox/jobguard.js";
 import { genomeDir } from "./genome.js";
 import { rawScores } from "./score.js";
 import { defaultCompositeFrom, proseFor } from "./formulas.js";
@@ -66,6 +69,10 @@ export async function runTest() {
 
   for (const m of models) assertModelPriced(cfg, m);
   const launcher = makeLauncher({ ...cfg, sandbox: sandboxMode });
+  // Leak containment (see loop.js): job-object guards on every spawn are the primary defense;
+  // one start sweep clears pre-existing leaks; the polling watchdog only when guards are unavailable.
+  reapOrphans();
+  if (!jobGuardExe()) startReapWatchdog();
   const suite = resolveSuite(cfg, suiteArg);
   const suiteId = suite.suiteId ?? suiteArg;
 
@@ -78,13 +85,9 @@ export async function runTest() {
     formula = defaultCompositeFrom({ wCost: w.wCost ?? cfg.score.wCost, wSteps: w.wSteps ?? cfg.score.wSteps });
   }
 
-  // The champion = the run's last accepted, hash-bearing attempt.
-  const attempts = db.attemptsFor(runId);
-  let champ = null;
-  for (let i = attempts.length - 1; i >= 0; i--) {
-    const a = attempts[i];
-    if (a.accepted && a.candidate_hash) { champ = a; break; }
-  }
+  // The champion: pool leader on population runs, last accepted otherwise (championAttempt has the
+  // rule) — the test must measure the genome the run actually reports as its winner.
+  const champ = championAttempt(db.attemptsFor(runId));
   if (!champ) { console.error("this run has no champion yet (no accepted round with a genome)"); process.exit(1); }
   if (!fs.existsSync(genomeDir(champ.candidate_hash))) {
     console.error(`champion genome missing from the store: ${genomeDir(champ.candidate_hash)}`);

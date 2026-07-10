@@ -2,7 +2,8 @@
 // optimization curve, the task×replicate cell grid, the cell drill-down drawer, and the score table.
 // Pure view code — data comes from /api/run/:id (attempts, each with an embedded evaluation rollup).
 
-import { el, svg, api, f4, f2, sd, pct, fmtTokens, fmtUsd, rowCost, scoreColor, shortModel, dispRound } from "./util.js";
+import { el, svg, api, f4, f2, sd, pct, fmtTokens, fmtUsd, rowCost, scoreColor, shortModel, dispRound, helpIcon } from "./util.js";
+import { representative } from "./siblings.js";
 
 // ── verdict + stage derivation ──────────────────────────────────────────────
 export function verdict(a) {
@@ -28,14 +29,24 @@ export function stages(a, modelCount = 1) {
   // Count SKILL cells only — the no-skill floor's `control` cells (design v3 §4) are baseline work shown on
   // their own card, so counting them here would inflate the denominator and disagree with the popup matrix
   // (skill-only) and evalSoFar (already skill-only). ev.total includes control, so derive total from cells.
+  // VALIDATION cells (a.val — the auto-run gate eval, runs with --val) are the round's work too, so they
+  // fold into the same bar: total/done/active span train + validation. a.val is null on val-less runs
+  // (and on an old server), so this degrades to the train-only bar byte-for-byte.
   const evs = a.evaluations?.length ? a.evaluations.map((e) => e.rollup).filter(Boolean) : (a.evaluation ? [a.evaluation] : []);
-  const perModel = evs.map((ev) => (ev?.cells ?? []).filter((c) => c.condition !== "control"));
-  const cells = perModel.flat();
+  const valEvs = (a.val?.evaluations ?? []).map((e) => e.rollup).filter(Boolean);
   // Models are evaluated one after another, so a not-yet-started model has no rollup (and no cells) yet.
-  // Size the denominator to the whole run — cells-per-model × the run's model count — so the progress bar
-  // spans ALL models from the start instead of refilling from zero when the next model's eval begins.
-  const grid = Math.max(0, ...perModel.map((cs) => cs.length));
-  const total = Math.max(cells.length, grid * Math.max(modelCount, evs.length));
+  // Size each suite's denominator to the whole run — cells-per-model × the run's model count — so the
+  // progress bar spans ALL models from the start instead of refilling when the next model's eval begins.
+  const suiteSet = (set) => {
+    const perModel = set.map((ev) => (ev?.cells ?? []).filter((c) => c.condition !== "control"));
+    const cs = perModel.flat();
+    const grid = Math.max(0, ...perModel.map((x) => x.length));
+    return { cells: cs, total: Math.max(cs.length, grid * Math.max(modelCount, set.length)) };
+  };
+  const train = suiteSet(evs);
+  const vald = suiteSet(valEvs); // empty set → total 0: no phantom denominator on val-less runs
+  const cells = [...train.cells, ...vald.cells];
+  const total = train.total + vald.total;
   const count = (pred) => cells.filter(pred).length;
   const built = count((c) => c.status !== "pending" && c.status !== "building");
   const graded = count((c) => c.status === "complete");
@@ -47,13 +58,34 @@ export function stages(a, modelCount = 1) {
   const mutateFailed = (a.note || "").startsWith("mutate failed");
   const criticFailed = (a.note || "").startsWith("broken reference");
   const esf = evs.map((ev) => ev?.evalSoFar).filter((v) => v != null && Number.isFinite(v));
+  // "Running" is the EVAL ROW's word, never the cells': a settled ('complete'/'partial') eval with
+  // stray building/pending cell rows is historical damage, not live work — trusting the cells here is
+  // what made crashed rounds read "still running" forever. A round settled without scores (accepted
+  // false + no composite: a mutate/critic/eval-incomplete reject) is done, not waiting on a model.
+  // The last clause: on a val-gated run a SCORED attempt whose validation eval hasn't opened yet is
+  // still mid-round (the seed writes its train scores BEFORE its val eval starts — row-first means the
+  // val rows appear a beat later), so the card must keep its bar instead of flashing scores for a tick.
+  const settledUnscored = a.accepted === false && a.composite == null;
   return {
     total, built, graded, failed, done, active,
     evalSoFar: esf.length ? esf.reduce((x, y) => x + y, 0) / esf.length : undefined,
-    running: evs.some((ev) => ev?.status === "running") || cells.some((c) => c.status === "building" || c.status === "pending")
-      || (a.composite == null && !mutateFailed && !criticFailed && evs.length < modelCount),
+    partial: [...evs, ...valEvs].some((ev) => ev?.status === "partial"),
+    running: [...evs, ...valEvs].some((ev) => ev?.status === "running")
+      || (a.composite == null && !mutateFailed && !criticFailed && !settledUnscored && evs.length < modelCount)
+      || (a.composite != null && !!a.val && !valEvs.length),
     mutateFailed, criticFailed,
   };
+}
+
+// One-line warning for an evaluation that settled with failed cells ('partial', or failures inside a
+// legacy 'complete' row): its means cover only the completed cells, and the failed cells re-run on
+// the next request for that genome+suite. Returns null when there is nothing to warn about.
+export function partialWarn(rollup, { cls = "cell-warn" } = {}) {
+  const failed = rollup?.byStatus?.failed ?? 0;
+  if (rollup?.status !== "partial" && !failed) return null;
+  const complete = rollup?.byStatus?.complete ?? 0;
+  return el("div", { class: cls, title: "the evaluation settled with failures — its failed cells re-run on the next request for this genome+suite" },
+    `⚠ partial evaluation — ${failed} of ${rollup?.total ?? "?"} cell(s) failed; scores cover the ${complete} completed cell(s) only`);
 }
 
 // The single unified build/grade progress bar (build and grade are one instant step, so one bar). Two
@@ -78,60 +110,251 @@ export function progressBar(st, label) {
 // One round node for the mutation timeline. opts: { selected, onClick, modelCount } — modelCount is how
 // many eval models the RUN evaluates, so the progress bar spans all of them (see stages). Test-suite
 // measurements live on their OWN timeline (the test strip under this one), never folded into round cards.
-export function nodeCard(a, { selected = false, onClick, modelCount = 1 } = {}) {
+export function nodeCard(a, { selected = false, onClick, modelCount = 1, label = null, compact = false } = {}) {
   const v = verdict(a);
   const st = stages(a, modelCount);
+  // The mutate-phase placeholder (row-first: the loop opens the card the moment the mutator starts;
+  // the row is REPLACEd with the real attempt when the mutate ends, morphing this into the normal
+  // evaluating card) — so there is always a visible card for whatever the run is doing.
+  const mutating = !a.candidate_hash && a.note === "mutating";
   let headline;
-  if (st.mutateFailed) headline = failNote(a.note, "mutate failed");
+  if (mutating) headline = "the mutator agent is editing the skill…";
+  else if (st.mutateFailed) headline = failNote(a.note, "mutate failed");
   else if (st.criticFailed) headline = failNote(a.note, "broken reference — rejected pre-eval");
   else if (st.running && st.total) headline = `${st.graded < st.total ? `grading ${st.graded}/${st.total}` : "scoring"}${st.evalSoFar != null ? ` · eval ${st.evalSoFar.toFixed(2)} so far` : ""}`;
   else headline = a.summary || (a.round === 0 ? "seed genome" : "(no summary)");
 
-  // verdict text only for the states worth flagging (reject / running) — seed & kept are conveyed by
-  // the card's top-border colour, so their badges are dropped to reduce clutter.
+  // verdict text only for the states worth flagging (reject / running / mutating) — seed & kept are
+  // conveyed by the card's top-border colour, so their badges are dropped to reduce clutter.
   const showBadge = v.cls === "reject" || v.cls === "running";
   // On a failure, the full note (incl. the [see …log] pointer) rides along as the headline's hover title.
   const headlineTitle = (st.mutateFailed || st.criticFailed) && a.note ? a.note : null;
-  const node = el("div", { class: `node ${v.cls}${selected ? " sel" : ""}`, onclick: onClick },
-    el("div", { class: "node-head" }, el("span", { class: "node-round" }, `round ${dispRound(a.round)}`), showBadge ? el("span", { class: `node-verdict ${v.vcls}` }, v.label) : null),
+  const node = el("div", { class: `node ${v.cls}${selected ? " sel" : ""}${compact ? " compact" : ""}`, onclick: onClick },
+    el("div", { class: "node-head" }, el("span", { class: "node-round" }, label ?? `round ${dispRound(a.round)}`), showBadge ? el("span", { class: `node-verdict ${v.vcls}` }, mutating ? "mutating" : v.label) : null),
     el("div", { class: "node-headline", title: headlineTitle }, headline));
 
   // The card body is one of three mutually-exclusive states:
   //   • errored     — a mutate failure / broken reference: an error line, no bar (nothing was evaluated).
-  //   • scored      — the round has a composite: the eval + comp scores REPLACE the progress bar (once the
-  //                   eval is done the bar has served its purpose, so it's dropped, not left sitting full).
+  //   • scored      — the round has a composite AND every eval it opened has settled: the eval + comp
+  //                   scores REPLACE the progress bar (once the eval is done the bar has served its
+  //                   purpose, so it's dropped, not left sitting full). The !running guard matters: a
+  //                   composite can exist while cells are still building (the seed writes its train
+  //                   scores BEFORE its validation eval runs), and scores must never show before the
+  //                   round's cells finish — the bar stays until completion.
+  //                   With a validation suite (a.val carries scores) the scores render as a small labelled
+  //                   train/val TABLE; without one, the classic two-cell layout is unchanged.
   //   • evaluating  — otherwise: the single unified build/grade progress bar.
   if (st.mutateFailed || st.criticFailed) {
     node.append(el("div", { class: "node-error", title: headlineTitle }, "⚠ error — open for details"));
-  } else if (a.composite != null) {
-    const cell = (k, val, delta, dk) => [el("span", { class: "ns-k" }, k), el("span", { class: `ns-v ${dk}` }, val + (delta != null && a.round !== 0 ? ` (${sd(delta)})` : ""))];
-    node.append(el("div", { class: "node-score standalone" },
-      ...cell("eval", f4(a.eval), a.d_eval, a.d_eval > 0 ? "delta-pos" : a.d_eval < 0 ? "delta-neg" : ""),
-      ...cell("comp", f4(a.composite), a.d_composite, a.d_composite > 0 ? "delta-pos" : a.d_composite < 0 ? "delta-neg" : "")));
+  } else if (mutating) {
+    // Indeterminate shimmer — there is no denominator while the agent writes; the card flips to the
+    // real build/grade bar the moment the mutate ends and the row gains its candidate.
+    node.append(el("div", { class: "pbar-wrap" },
+      el("div", { class: "pbar" }, el("div", { class: "pbar-fill mutating" })),
+      el("div", { class: "pbar-cap" }, "mutating — open for the live transcript")));
+  } else if (a.composite != null && !st.running) {
+    const dcls = (d) => (d > 0 ? "delta-pos" : d < 0 ? "delta-neg" : "");
+    if (a.val && a.val.eval != null) {
+      const sv = (val, delta) => el("span", { class: `nst-v ${dcls(delta)}` }, f4(val) + (delta != null && a.round !== 0 ? ` (${sd(delta)})` : ""));
+      node.append(el("div", { class: "node-score-table" },
+        el("span", {}, ""), el("span", { class: "nst-h" }, "eval"), el("span", { class: "nst-h" }, "comp"),
+        el("span", { class: "nst-k" }, "train"), sv(a.eval, a.d_eval), sv(a.composite, a.d_composite),
+        el("span", { class: "nst-k", title: a.val.suiteId ? `validation suite ${a.val.suiteId} — the KEEP/REJECT gate` : "validation suite — the KEEP/REJECT gate" }, "val"),
+        sv(a.val.eval, a.val.d_eval), sv(a.val.composite, a.val.d_composite)));
+    } else {
+      const cell = (k, val, delta, dk) => [el("span", { class: "ns-k" }, k), el("span", { class: `ns-v ${dk}` }, val + (delta != null && a.round !== 0 ? ` (${sd(delta)})` : ""))];
+      node.append(el("div", { class: "node-score standalone" },
+        ...cell("eval", f4(a.eval), a.d_eval, dcls(a.d_eval)),
+        ...cell("comp", f4(a.composite), a.d_composite, dcls(a.d_composite))));
+    }
   } else {
     node.append(progressBar(st));
   }
+  // A settled round whose eval kept failed cells: the scores above are means over the completed
+  // cells only (the eval row is 'partial' and self-heals on the genome's next request) — say so.
+  if (!st.running && !st.mutateFailed && !st.criticFailed && (st.partial || st.failed > 0)) {
+    node.append(el("div", { class: "node-warn", title: "the evaluation settled with failed cells; scores are means over the completed cells only" },
+      `⚠ ${st.failed} cell(s) failed — partial eval`));
+  }
   return node;
+}
+
+// A multi-candidate round (branching K-fanout / population M-children): one cluster showing the round
+// label + a candidate summary, then a sub-card PER sibling (c0, c1, …). Before this, a round rendered a
+// single card and the last-written sibling clobbered the others — so a round that KEPT c0 but had c1 time
+// out displayed as "timed out / rejected", contradicting the detail page (which kept the first sibling).
+// Clustering shows both, so the timeline is honest and clicking any sibling opens exactly that one.
+const ROLE_SHORT = { "mut-child": "mut", "cross-child": "cross", candidate: "cand" };
+export function clusterCard(group, { selectedSeq = null, onPick, modelCount = 1 } = {}) {
+  const { round, siblings } = group;
+  const kept = siblings.filter((s) => s.accepted === true).length;
+  const failed = siblings.filter((s) => (s.note || "").startsWith("mutate failed") || (s.note || "").startsWith("broken reference")).length;
+  const summary = [`${siblings.length} candidates`];
+  if (kept) summary.push(`${kept} kept`);
+  if (failed) summary.push(`${failed} failed`);
+  const cluster = el("div", { class: "node-cluster" },
+    el("div", { class: "cluster-head" },
+      el("span", { class: "node-round" }, `round ${dispRound(round)}`),
+      el("span", { class: "cluster-sum" }, summary.join(" · "))));
+  const list = el("div", { class: "cluster-siblings" });
+  for (const s of siblings) {
+    const seq = s.sequence ?? 0;
+    const role = ROLE_SHORT[s.strategy_role] || null;
+    list.append(nodeCard(s, {
+      selected: selectedSeq === seq,
+      onClick: () => onPick && onPick(round, seq),
+      modelCount,
+      compact: true,
+      label: `c${seq}${role ? ` · ${role}` : ""}`,
+    }));
+  }
+  cluster.append(list);
+  return cluster;
+}
+
+// The standalone solve-phase card: the MUTATOR model demonstrating every train task bare (no skill)
+// BEFORE round 1 — the run's first work, so the timeline must show it live (before this card, a fresh
+// run with solve on sat on "no rounds yet" for the whole phase and looked dead). `solve` is
+// runDetail.solve ({ status: 'running'|'complete'|'aborted', tasks: [{task, best, attempts, cost}],
+// totalCost }) — solution rows land per solve PASS (not per task), so while running the bar is the
+// same indeterminate shimmer as a mutate (no honest denominator); the launch card's console tail
+// carries the live per-task lines. Settled: demonstrations count + mean best + mutator spend.
+// `runRunning` is the RUN row's word — a killed loop leaves solve_status stuck at 'running', so a
+// "running" phase on a not-running run renders as INTERRUPTED (resumable), never as live work.
+export function solveCard(solve, { onClick, runRunning = true } = {}) {
+  const live = solve.status === "running" && runRunning;
+  const interrupted = solve.status === "running" && !runRunning;
+  const aborted = solve.status === "aborted";
+  const n = solve.tasks?.length ?? 0;
+  const bests = (solve.tasks ?? []).map((t) => t.best).filter((b) => b != null && Number.isFinite(b));
+  const meanBest = bests.length ? bests.reduce((x, y) => x + y, 0) / bests.length : null;
+  const card = el("div", { class: `node solve-node${aborted ? " reject" : ""}`, onclick: onClick,
+    title: "solve phase — the mutator model demonstrates every train task bare (no skill) before round 1; every briefing distills from these demonstrations" },
+    el("div", { class: "node-head" }, el("span", { class: "node-round" }, "solve"),
+      el("span", { class: `node-verdict ${aborted ? "v-reject" : live ? "v-running" : interrupted ? "v-baseline" : "v-kept"}` },
+        aborted ? "aborted" : live ? "solving" : interrupted ? "interrupted" : "done")),
+    el("div", { class: "node-headline" }, live
+      ? "the mutator is demonstrating the train tasks bare…"
+      : interrupted ? "phase interrupted — resume the run to continue"
+      : aborted ? "mutator below the solve threshold — run aborted"
+      : `expert demonstrations — ${n} task(s)`));
+  if (live) {
+    card.append(el("div", { class: "pbar-wrap" },
+      el("div", { class: "pbar" }, el("div", { class: "pbar-fill mutating" })),
+      el("div", { class: "pbar-cap" }, n ? `${n} task(s) graded so far · ${fmtUsd(solve.totalCost)}` : "solving — open for details")));
+  } else if (aborted) {
+    card.append(el("div", { class: "node-error" }, "⚠ aborted — open for details"));
+  } else {
+    card.append(el("div", { class: "node-score standalone" },
+      el("span", { class: "ns-k" }, "mean best"), el("span", { class: "ns-v" }, meanBest != null ? f2(meanBest) : "—"),
+      el("span", { class: "ns-k" }, "spend"), el("span", { class: "ns-v" }, fmtUsd(solve.totalCost))));
+  }
+  return card;
+}
+
+// The solve-phase drawer: status + the per-task demonstration table (best score, attempts, mutator
+// spend). Reads ctx.store.run.solve, so the live poll's reopen hook keeps a running phase fresh —
+// all content is synchronous store data, so the rebuild is flash-free by construction.
+export function openSolveDrawer(ctx) {
+  const s = ctx.store.run?.solve;
+  if (!s) return;
+  // Same interrupted rule as solveCard: solve_status stuck 'running' on a not-running run = killed loop.
+  const running = s.status === "running" && ctx.store.run?.run?.status === "running";
+  const interrupted = s.status === "running" && !running;
+  const nodes = [
+    el("div", { class: "dr-top" },
+      el("div", { class: "dr-title" },
+        el("h3", {}, "Solve phase — expert demonstrations"),
+        el("span", { class: `badge ${s.status === "aborted" ? "v-reject" : running ? "v-running" : interrupted ? "v-baseline" : "v-kept"}` },
+          interrupted ? "interrupted" : (s.status ?? "?")))),
+    el("div", { class: "sub" }, "the MUTATOR model solves every train task once, bare (no skill), before round 1 — every briefing distills from these demonstrations. Run-scoped and report-only: measured once, never part of the optimization."),
+  ];
+  if (!s.tasks?.length) {
+    nodes.push(el("div", { class: "empty" }, running
+      ? "no demonstrations graded yet — results land per solve pass, so the table fills when the current pass settles. The launch card's console tail carries the live per-task lines."
+      : interrupted ? "the run was stopped before the first solve pass settled — resume the run to redo it."
+      : "no demonstrations recorded."));
+  } else {
+    const t = el("table", { class: "kvtable" },
+      el("tr", {}, el("th", {}, "task"), el("th", {}, "best"), el("th", {}, "attempts"), el("th", {}, "cost")));
+    for (const x of s.tasks) {
+      t.append(el("tr", {},
+        el("td", {}, x.task),
+        el("td", { class: "mono", style: `color:${scoreColor(x.best)}` }, x.best == null ? "—" : f2(x.best)),
+        el("td", { class: "mono" }, String(x.attempts ?? "—")),
+        el("td", { class: "mono" }, fmtUsd(x.cost))));
+    }
+    nodes.push(el("div", { class: "dr-section" }, el("h4", {}, "Demonstrations (per train task)"), t));
+  }
+  nodes.push(el("div", { class: "sub" }, `total mutator spend: ${fmtUsd(s.totalCost)}`));
+  ctx.openDrawer(nodes, () => openSolveDrawer(ctx));
+}
+
+// Progress of the no-skill baseline's control cells (they ride inside each model's seed train eval —
+// design v3 §4). Sized like stages()/testStages(): a model whose seed eval hasn't opened yet contributes
+// a full grid of not-started cells, so the bar spans ALL models from the start instead of refilling when
+// the next model's eval begins. "Running" keys on the EVAL ROWS (a missing model, or any row still
+// 'running'), never on the cells — stray building/pending cell rows in a settled eval are historical
+// damage, not live work (same rule as stages()).
+function baselineStages(baseline, modelCount = 1) {
+  const rollups = Object.values(baseline?.byModel ?? {}).map((m) => m?.rollup).filter(Boolean);
+  const perModel = rollups.map((r) => (r.cells ?? []).filter((c) => c.condition === "control"));
+  const cells = perModel.flat();
+  const grid = Math.max(0, ...perModel.map((cs) => cs.length));
+  const slots = Math.max(modelCount, 1);
+  const total = Math.max(cells.length, grid * slots);
+  const count = (pred) => cells.filter(pred).length;
+  const done = count((c) => c.status === "complete" || c.status === "failed");
+  const active = count((c) => c.status === "building" || c.status === "grading");
+  const graded = count((c) => c.status === "complete");
+  const failed = count((c) => c.status === "failed");
+  const scored = cells.filter((c) => c.status === "complete" && c.total > 0);
+  const evalSoFar = scored.length ? scored.reduce((s, c) => s + c.score_sum / c.total, 0) / scored.length : undefined;
+  const running = rollups.length < slots || rollups.some((r) => r.status === "running");
+  return { total, done, active, graded, failed, evalSoFar, running };
 }
 
 // The standalone no-skill baseline card (design v3 §4 floor): the bare agent with NO skill copied in, on
 // the suite, per eval model. It is NOT a round — it sits before round 1 on the timeline; in lineage it
 // lives inside the tree as the seed's antecedent. `baseline` is runDetail.baseline
 // ({ byModel: { <model>: { eval, cost, steps, n, composite, rollup } }, eval, composite }) or null.
-export function baselineCard(baseline, { onClick } = {}) {
+// Same two body states as a round card: the build/grade progress bar while its control cells are still
+// measuring, then the eval + comp scores once every model's eval has settled.
+export function baselineCard(baseline, { onClick, modelCount = 1 } = {}) {
   const models = baseline?.byModel ? Object.keys(baseline.byModel) : [];
+  const st = baselineStages(baseline, modelCount);
+  const headline = st.running && st.total
+    ? `grading ${st.graded}/${st.total}${st.evalSoFar != null ? ` · eval ${st.evalSoFar.toFixed(2)} so far` : ""}`
+    : "bare agent — no skill";
   const card = el("div", { class: "node baseline-node", onclick: onClick, title: "no-skill baseline — the bare agent with no skill copied in, measured on the suite" },
     el("div", { class: "node-head" }, el("span", { class: "node-round" }, "baseline"), el("span", { class: "node-verdict v-baseline" }, "no skill")),
-    el("div", { class: "node-headline" }, "bare agent — no skill"));
-  const box = el("div", { class: "baseline-scores" });
-  if (!models.length) box.append(el("div", { class: "dim" }, "—"));
-  else for (const m of models) {
-    const b = baseline.byModel[m];
-    box.append(el("div", { class: "baseline-row" },
-      models.length > 1 ? el("span", { class: "baseline-m" }, shortModel(m)) : null,
-      el("span", { class: "ns-k" }, "eval"), el("span", { class: "ns-v" }, f4(b.eval))));
+    el("div", { class: "node-headline" }, headline));
+  if (st.running) {
+    card.append(progressBar(st));
+  } else if (models.length === 1) {
+    // One model: the exact standalone eval/comp layout the round cards use.
+    const b = baseline.byModel[models[0]];
+    card.append(el("div", { class: "node-score standalone" },
+      el("span", { class: "ns-k" }, "eval"), el("span", { class: "ns-v" }, f4(b.eval)),
+      el("span", { class: "ns-k" }, "comp"), el("span", { class: "ns-v" }, f4(b.composite))));
+  } else if (models.length) {
+    const box = el("div", { class: "baseline-scores" });
+    for (const m of models) {
+      const b = baseline.byModel[m];
+      box.append(el("div", { class: "baseline-row" },
+        el("span", { class: "baseline-m" }, shortModel(m)),
+        el("span", { class: "ns-k" }, "eval"), el("span", { class: "ns-v" }, f4(b.eval)),
+        el("span", { class: "ns-k" }, "comp"), el("span", { class: "ns-v" }, f4(b.composite))));
+    }
+    card.append(box);
+  } else {
+    card.append(el("div", { class: "baseline-scores" }, el("div", { class: "dim" }, "—")));
   }
-  card.append(box);
+  // Settled with failed control cells: the scores above are means over the completed cells only.
+  if (!st.running && st.failed > 0) {
+    card.append(el("div", { class: "node-warn", title: "the baseline evaluation settled with failed control cells; scores are means over the completed cells only" },
+      `⚠ ${st.failed} cell(s) failed — partial eval`));
+  }
   return card;
 }
 
@@ -150,20 +373,25 @@ export function openBaselineDrawer(ctx) {
         el("span", { class: "badge v-baseline" }, "no skill"))),
     el("div", { class: "sub" }, "the bare agent with NO skill copied in, measured once on the train suite — the floor every round should clear (report only)"),
   ];
+  // Same metric set and order as the round/test popups (scoreGrid): eval · cost · steps · comp — so the
+  // baseline reads on the same footing as every other card. (The control-cell count still shows in the
+  // "Cells (task × replicate)" matrix below, so dropping the "cells" column here loses nothing.)
   const grid = el("div", { class: "score-grid bl" },
-    el("span", { class: "h" }, ""), el("span", { class: "h" }, "eval"), el("span", { class: "h" }, "comp"),
-    el("span", { class: "h" }, "steps"), el("span", { class: "h" }, "cells"));
+    el("span", { class: "h" }, ""), el("span", { class: "h" }, "eval"), el("span", { class: "h" }, "cost"),
+    el("span", { class: "h" }, "steps"), el("span", { class: "h" }, "comp"));
   for (const m of models) {
     const v = b.byModel[m];
     grid.append(el("span", {}, shortModel(m)),
-      el("span", { class: "mono" }, f4(v.eval)), el("span", { class: "mono" }, f4(v.composite)),
-      el("span", { class: "mono" }, v.steps != null ? f2(v.steps) : "—"), el("span", { class: "mono" }, String(v.n ?? "—")));
+      el("span", { class: "mono" }, f4(v.eval)), el("span", { class: "mono" }, f4(v.cost)),
+      el("span", { class: "mono" }, v.steps != null ? f2(v.steps) : "—"), el("span", { class: "mono" }, f4(v.composite)));
   }
   nodes.push(el("div", { class: "dr-section" }, el("h4", {}, "Scores (control cells, per model)"), grid));
   const sec = el("div", { class: "dr-section" }, el("h4", {}, "Cells (task × replicate — control)"));
   for (const m of models) {
     const rollup = b.byModel[m]?.rollup;
     if (models.length > 1) sec.append(el("div", { class: "cells-model-h" }, shortModel(m)));
+    const warn = partialWarn(rollup);
+    if (warn) sec.append(warn);
     sec.append(rollup
       ? cellGrid(rollup, (evalId, c) => openCellDrawer(ctx, evalId, c, null, () => openBaselineDrawer(ctx)), { condition: "control" })
       : el("div", { class: "empty" }, "no control cells for this model."));
@@ -193,16 +421,19 @@ export function testStages(g, modelCount = 1) {
 // One card of the test timeline: test #seq — the then-champion (round R) measured on a chosen suite.
 // Mirrors nodeCard's three states: failed → error line; scored → test eval/comp beside the champion's
 // train scores; measuring → live progress bar. Appended left-to-right in click order (seq).
-export function testCard(t, { onClick, modelCount = 1 } = {}) {
+export function testCard(t, { onClick, modelCount = 1, valSuite = null } = {}) {
   const st = testStages(t, modelCount);
   const failed = t.status === "failed";
   const scored = st.complete || (t.status === "complete" && t.test?.composite != null);
+  // An on-demand measurement of the run's own VALIDATION suite (e.g. healing a partial val eval)
+  // must say so — evaluations are shared, so this entry updates the same eval the rounds gate on.
+  const isVal = valSuite != null && t.suite === valSuite;
   const node = el("div", { class: `node test-node ${failed ? "reject" : scored ? "kept" : "running"}`, onclick: onClick },
     el("div", { class: "node-head" },
       el("span", { class: "node-round" }, `test ${t.seq}`),
       el("span", { class: `node-verdict ${failed ? "v-reject" : scored ? "v-kept" : "v-running"}` }, failed ? "failed" : scored ? "done" : "testing")),
-    el("div", { class: "node-headline", title: `champion of round ${dispRound(t.round)} on ${t.suite}${t.replicates != null ? ` at ${t.replicates} replicate${t.replicates === 1 ? "" : "s"} per task` : ""}` },
-      `${t.suite} · champion @ round ${dispRound(t.round)}${t.replicates != null ? ` · ${t.replicates}×` : ""}`));
+    el("div", { class: "node-headline", title: `champion of round ${dispRound(t.round)} on ${t.suite}${isVal ? " — the run's VALIDATION suite; this measurement updates the same evaluation the rounds' val scores read" : ""}${t.replicates != null ? ` at ${t.replicates} replicate${t.replicates === 1 ? "" : "s"} per task` : ""}` },
+      `${t.suite}${isVal ? " (validation suite)" : ""} · champion @ round ${dispRound(t.round)}${t.replicates != null ? ` · ${t.replicates}×` : ""}`));
   if (failed) {
     node.append(el("div", { class: "node-error" }, "⚠ test failed — open for details"));
   } else if (scored) {
@@ -231,7 +462,7 @@ export function openTestDrawer(ctx, seq) {
         el("span", { class: `badge ${t.status === "failed" ? "v-reject" : t.status === "complete" ? "v-kept" : "v-running"}` }, t.status)),
       el("div", { class: "dr-actions-top" },
         t.hash ? el("button", { class: "btn-ghost sm", onclick: () => { ctx.go("run", { run: ctx.store.runId, round: t.round, split: "test" }); ctx.closeDrawer(); } }, "Detailed analysis →") : null)),
-    el("div", { class: "sub" }, `the champion of round ${dispRound(t.round)} (${(t.hash || "").slice(0, 12)}) measured on ${t.suite}${t.replicates != null ? ` at ${t.replicates} replicate${t.replicates === 1 ? "" : "s"} per task` : ""} — on demand, never part of the optimization`),
+    el("div", { class: "sub" }, `the champion of round ${dispRound(t.round)} (${(t.hash || "").slice(0, 12)}) measured on ${t.suite}${t.replicates != null ? ` at ${t.replicates} replicate${t.replicates === 1 ? "" : "s"} per task` : ""} — on demand, never part of the optimization${t.suite === run?.val ? ". This is the run's VALIDATION suite: evaluations are shared, so this measurement updates the same evaluation the rounds' val scores read (e.g. re-running a partial eval's failed cells)." : ""}`),
   ];
   if (t.test?.composite != null || t.train) {
     const grid = el("div", { class: "score-grid" },
@@ -251,6 +482,8 @@ export function openTestDrawer(ctx, seq) {
     for (const model of models) {
       const rollup = byModel.get(model);
       if (models.length > 1) sec.append(el("div", { class: "cells-model-h" }, shortModel(model)));
+      const warn = partialWarn(rollup);
+      if (warn) sec.append(warn);
       sec.append(rollup
         ? cellGrid(rollup, (evalId, c) => openCellDrawer(ctx, evalId, c, null, () => openTestDrawer(ctx, seq)))
         : el("div", { class: "empty" }, "not measured for this model yet."));
@@ -268,9 +501,21 @@ export function openTestDrawer(ctx, seq) {
 // All series are composite, so the legend just names them. opts = { suite, tests, baseline } supplies the
 // train suite name + runDetail.testRuns + runDetail.baseline. onPick(round) fires when a point is clicked;
 // an accepted round is a filled dot, a rejected one a hollow dot.
-export function curve(attempts, onPick, { suite, tests, baseline } = {}) {
-  const W = 600, H = 340, padL = 44, padR = 16, padT = 18, padB = 30, COLOR = "#3b82f6", TEST = "#f59e0b", FLOOR = "#94a3b8";
-  const pts = attempts.filter((a) => a.composite != null);
+export function curve(attempts, onPick, { suite, valSuite, tests, baseline } = {}) {
+  const W = 600, H = 340, padL = 44, padR = 16, padT = 18, padB = 30, COLOR = "#3b82f6", VAL = "#a78bfa", TEST = "#f59e0b", FLOOR = "#94a3b8";
+  // One point per round: a population round has multiple scored siblings that would otherwise plot at the
+  // same x and zigzag the line — collapse each round to its representative (kept, else best-composite) one.
+  const scoredByRound = new Map();
+  for (const a of attempts) {
+    if (a.composite == null) continue;
+    if (!scoredByRound.has(a.round)) scoredByRound.set(a.round, []);
+    scoredByRound.get(a.round).push(a);
+  }
+  const pts = [...scoredByRound.values()].map((sibs) => representative(sibs)).sort((x, y) => x.round - y.round);
+  // The VALIDATION composite series (runs gated on a --val suite): the same representative attempts'
+  // a.val.composite, so train-vs-validation divergence (overfitting to train) is visible at a glance.
+  // Empty on val-less runs / old servers → nothing extra is drawn.
+  const valPts = pts.filter((p) => p.val?.composite != null).map((p) => ({ round: p.round, composite: p.val.composite, accepted: p.accepted }));
   // One diamond per (round, suite, replicates) with a settled composite — two test runs of the same
   // champion+suite+reps share one evaluation, so duplicates collapse; a re-test at a DIFFERENT replicate
   // count is a distinct measurement and keeps its own point.
@@ -283,17 +528,18 @@ export function curve(attempts, onPick, { suite, tests, baseline } = {}) {
   const floor = baseline?.composite != null && Number.isFinite(baseline.composite) ? baseline.composite : null;
   const card = el("div", { class: "curve-card" });
   if (!pts.length) { card.append(el("div", { class: "empty" }, "no scored rounds yet")); return card; }
-  // All series are composite — the legend distinguishes them by name alone. The test / baseline series
-  // are only advertised once there's actually something to show.
+  // All series are composite — the legend distinguishes them by name alone. The validation / test /
+  // baseline series are only advertised once there's actually something to show.
   const testSuites = [...new Set(testPts.map((p) => p.suite))];
   const legend = el("div", { class: "curve-legend" },
     el("span", {}, lineSwatch(COLOR), suite || "train"),
+    valPts.length ? el("span", {}, lineSwatch(VAL), `${valSuite || "validation"} (gate)`) : null,
     testPts.length ? el("span", {}, diamondSwatch(TEST), `test (${testSuites.join(", ")})`) : null,
     floor != null ? el("span", {}, dashSwatch(FLOOR), "no skill") : null);
   const rounds = pts.map((p) => p.round);
   const xs = [...rounds, ...testPts.map((p) => p.round)];
   const xmin = Math.min(...xs), xmax = Math.max(...xs, xmin + 1);
-  const vals = [...pts.map((p) => p.composite), ...testPts.map((p) => p.composite), ...(floor != null ? [floor] : [])].filter((v) => v != null);
+  const vals = [...pts.map((p) => p.composite), ...valPts.map((p) => p.composite), ...testPts.map((p) => p.composite), ...(floor != null ? [floor] : [])].filter((v) => v != null);
   let ymin = Math.min(...vals), ymax = Math.max(...vals);
   const pad = (ymax - ymin) * 0.12 || 0.05; ymin -= pad; ymax += pad;
   const X = (r) => padL + ((r - xmin) / (xmax - xmin || 1)) * (W - padL - padR);
@@ -312,6 +558,17 @@ export function curve(attempts, onPick, { suite, tests, baseline } = {}) {
     const fl = svg("line", { class: "curve-floor", x1: padL, y1: Y(floor), x2: W - padR, y2: Y(floor), stroke: FLOOR, "stroke-width": 1.5, "stroke-dasharray": "2 5", "stroke-linecap": "round", opacity: 0.9 });
     const title = svg("title"); title.textContent = `no-skill baseline — composite ${f4(floor)} (bare agent, averaged across models)`; fl.append(title);
     s.append(fl);
+  }
+  // Validation line first (under the train line), so the headline train curve always reads on top.
+  if (valPts.length) {
+    const vpath = valPts.map((p, i) => `${i ? "L" : "M"}${X(p.round)},${Y(p.composite)}`).join(" ");
+    s.append(svg("path", { d: vpath, fill: "none", stroke: VAL, "stroke-width": 1.8, opacity: 0.85 }));
+    for (const p of valPts) {
+      const c = svg("circle", { class: "pt pt-val", cx: X(p.round), cy: Y(p.composite), r: 3.2, fill: p.accepted ? VAL : "#0f172a", stroke: VAL, "stroke-width": 1.4 });
+      const title = svg("title"); title.textContent = `round ${dispRound(p.round)} — validation composite ${f4(p.composite)} (the KEEP/REJECT gate)`; c.append(title);
+      if (onPick) { c.style.cursor = "pointer"; c.addEventListener("click", () => onPick(p.round)); }
+      s.append(c);
+    }
   }
   const path = pts.map((p, i) => `${i ? "L" : "M"}${X(p.round)},${Y(p.composite)}`).join(" ");
   s.append(svg("path", { d: path, fill: "none", stroke: COLOR, "stroke-width": 2, opacity: 0.9 }));
@@ -366,6 +623,24 @@ export function scoreGrid(a) {
   for (const k of ["eval", "cost", "steps", "composite"]) {
     grid.append(el("span", {}, k), el("span", { class: "mono" }, f4(a[k])),
       el("span", { class: `mono ${a["d_" + k] > 0 ? "delta-pos" : a["d_" + k] < 0 ? "delta-neg" : ""}` }, a.round === 0 ? "—" : sd(a["d_" + k])));
+  }
+  return grid;
+}
+
+// The two-suite score & verdict table: train AND validation values side by side, each with its Δ vs the
+// incumbent this candidate was compared against (train Δ from the attempt row; validation Δ re-derived
+// server-side vs the parent's validation eval — the gate's own comparison). Only rendered when the
+// attempt carries a validation block (a.val, runs launched with --val); callers fall back to scoreGrid.
+export function scoreGridBoth(a) {
+  const grid = el("div", { class: "score-grid both" },
+    el("span", { class: "h" }, ""),
+    el("span", { class: "h" }, "train"), el("span", { class: "h" }, "Δ"),
+    el("span", { class: "h", title: a.val?.suiteId ? `validation suite ${a.val.suiteId} — the KEEP/REJECT gate` : "the KEEP/REJECT gate" }, "validation"), el("span", { class: "h" }, "Δ"));
+  const dcell = (d) => el("span", { class: `mono ${d > 0 ? "delta-pos" : d < 0 ? "delta-neg" : ""}` }, a.round === 0 ? "—" : sd(d));
+  for (const k of ["eval", "cost", "steps", "composite"]) {
+    grid.append(el("span", {}, k),
+      el("span", { class: "mono" }, f4(a[k])), dcell(a["d_" + k]),
+      el("span", { class: "mono" }, f4(a.val?.[k])), dcell(a.val?.["d_" + k]));
   }
   return grid;
 }
@@ -453,27 +728,82 @@ export async function cellDrawerNodes(evalId, c, { onBack, pricing } = {}) {
   return nodes;
 }
 
+// ── live transcript <pre> that survives drawer rebuilds ───────────────────────
+// The live poll rebuilds the whole drawer body every ~1.5s (app.js calls the drawer's reopen hook). A
+// naive `pre` re-created as "loading…" and async-filled makes the transcript vanish and reappear each
+// tick, and — because the body's height collapses while "loading…" is up — the drawer's scroll restore
+// clamps to the top. Fix (the same keep-the-DOM-honest rule as the timeline's reconcileCards): the last
+// fetched text is cached per key, so a rebuilt element starts out with the previous content (no flash,
+// full height for the scroll restore), and the outgoing element's own scroll position is carried onto
+// its replacement — pinned at the tail keeps following the tail (follow: true), anywhere else stays put.
+const _logCache = new Map(); // key -> last fetched text (bounded; only a handful of rounds are ever live)
+function logPre(key, { placeholder, follow = false } = {}) {
+  const prev = document.querySelector(`#drawer-body pre.log[data-logkey="${key}"]`);
+  const atTail = (p) => p.scrollHeight - p.scrollTop - p.clientHeight < 24;
+  const carried = prev ? { top: prev.scrollTop, pinned: atTail(prev) } : { top: 0, pinned: follow };
+  const pre = el("pre", { class: "log", "data-logkey": key }, _logCache.get(key) ?? placeholder);
+  // The new element gets its layout when the drawer body is swapped (later in this same tick) — apply
+  // the carried-over scroll right after that, once it can actually scroll.
+  queueMicrotask(() => { pre.scrollTop = follow && carried.pinned ? pre.scrollHeight : carried.top; });
+  const setText = (text) => {
+    if (_logCache.size > 8 && !_logCache.has(key)) _logCache.delete(_logCache.keys().next().value);
+    _logCache.set(key, text);
+    if (pre.textContent === text) return; // unchanged — leave the DOM (and its scroll) alone
+    const pinned = atTail(pre), top = pre.scrollTop;
+    pre.textContent = text;
+    pre.scrollTop = follow && pinned ? pre.scrollHeight : top;
+  };
+  return { pre, setText, hasCache: _logCache.has(key) };
+}
+
 // ── the round popup, shared by Home and Lineage (identical content) ───────────
 // Action buttons grouped at the top-right; then title + verdict, the mutation, the score & verdict,
 // and the cell matrix (click a cell → its drill-down, with a back button to this popup).
-export function openNodeDrawer(ctx, round) {
-  const a = ctx.store.run?.attempts?.find((x) => x.round === round);
-  if (!a) return;
+export function openNodeDrawer(ctx, round, seq = null) {
+  const sibs = (ctx.store.run?.attempts ?? []).filter((x) => x.round === round);
+  if (!sibs.length) return;
+  // A round may hold several siblings (branching/population). Open the requested sequence, else the round's
+  // representative (kept, else best-composite) — so opening a round lands on its champion, not sibling 0.
+  const a = (seq != null && sibs.find((x) => (x.sequence ?? 0) === seq)) || representative(sibs);
+  const aseq = a.sequence ?? 0;
   const v = verdict(a);
   const actions = el("div", { class: "dr-actions-top" },
-    a.candidate_hash ? el("button", { class: "btn-ghost sm", onclick: () => { ctx.go("run", { run: ctx.store.runId, round: a.round }); ctx.closeDrawer(); } }, "Detailed analysis →") : null,
+    a.candidate_hash ? el("button", { class: "btn-ghost sm", onclick: () => { ctx.go("run", { run: ctx.store.runId, round: a.round, seq: aseq }); ctx.closeDrawer(); } }, "Detailed analysis →") : null,
     a.candidate_hash ? el("button", { class: "btn-ghost sm", onclick: () => { ctx.go("lineage", { run: ctx.store.runId, focus: a.candidate_hash }); ctx.closeDrawer(); } }, "Lineage") : null);
+  // Sibling switcher: one chip per candidate this round, so you can flip c0 ↔ c1 in place. Multi only.
+  const switcher = sibs.length > 1
+    ? el("div", { class: "dr-siblings" }, ...sibs.map((s) => {
+        const sq = s.sequence ?? 0, sv = verdict(s);
+        return el("button", { class: `dr-sib ${sv.vcls}${sq === aseq ? " on" : ""}`, onclick: () => openNodeDrawer(ctx, round, sq) },
+          `c${sq}`, el("span", { class: "dr-sib-label" }, sv.label));
+      }))
+    : null;
   const nodes = [
     el("div", { class: "dr-top" },
       el("div", { class: "dr-title" },
-        el("h3", {}, a.round === 0 ? "Round 1 (seed)" : `Round ${dispRound(a.round)}`),
+        el("h3", {}, a.round === 0 ? "Round 1 (seed)" : `Round ${dispRound(a.round)}${sibs.length > 1 ? ` · c${aseq}` : ""}`),
         el("span", { class: `badge ${v.vcls}` }, v.label),
         a.candidate_hash ? null : el("span", { class: "dr-hash" }, "(no genome)")),
       actions),
   ];
+  if (switcher) nodes.push(switcher);
   const isFail = (a.note || "").startsWith("mutate failed") || (a.note || "").startsWith("broken reference");
+  const isMutating = !a.candidate_hash && a.note === "mutating";
+  // Mid-mutate: the agent is editing the skill right now — show the streaming transcript instead of
+  // a summary (there is none yet). mutate.log is written live and the poll's reopen refreshes this
+  // drawer in place; logPre keeps the refresh flash-free and scroll-stable (see its comment).
+  if (isMutating) {
+    const { pre, setText, hasCache } = logPre(`${ctx.store.runId}|${a.round}|${aseq}`, { placeholder: "loading live transcript…", follow: true });
+    nodes.push(el("div", { class: "dr-section" },
+      el("h4", {}, "Mutation in progress"),
+      el("div", { class: "sub" }, "the mutator agent is editing the skill — the transcript below streams live and follows the tail (scroll up to hold your place)"),
+      pre));
+    api(`/api/mutate-log/${a.round}?seq=${aseq}`)
+      .then((d) => setText(d?.text || "(transcript not started yet)"))
+      .catch(() => { if (!hasCache) setText("(transcript not started yet)"); }); // transient fetch error: keep the last text
+  }
   // A successful (or seed) round: show the change summary/reasoning. A non-failure note (rare) rides along.
-  if (a.summary || a.reasoning || (a.note && !isFail)) {
+  if (a.summary || a.reasoning || (a.note && !isFail && !isMutating)) {
     nodes.push(el("div", { class: "dr-section" }, el("h4", {}, "Mutation"),
       el("div", { class: "reason" },
         a.summary ? el("div", { class: "summary" }, a.summary) : null,
@@ -482,40 +812,52 @@ export function openNodeDrawer(ctx, round) {
   }
   // A failed round: the reason (cleaned of the "mutate failed:" prefix + the on-disk pointer) followed by
   // the actual transcript, loaded straight from disk into the drawer — no "see the log file" dead-end.
+  // Same logPre treatment (same key, so a mutate→fail transition carries the text over seamlessly): a
+  // failed round's drawer is still rebuilt by the live poll while the RUN keeps running.
   if (isFail) {
-    const pre = el("pre", { class: "log" }, "loading transcript…");
+    const { pre, setText, hasCache } = logPre(`${ctx.store.runId}|${a.round}|${aseq}`, { placeholder: "loading transcript…" });
     nodes.push(el("div", { class: "dr-section" },
       el("h4", {}, "Failure"),
       el("div", { class: "reason", style: "color:#fcd34d;margin-bottom:.6rem" }, failNote(a.note, "mutation failed")),
       el("h4", {}, "Transcript"),
       pre));
-    api(`/api/mutate-log/${a.round}`)
-      .then((d) => { pre.textContent = d?.text || "(no transcript on disk for this round)"; })
-      .catch(() => { pre.textContent = "(no transcript on disk for this round)"; });
+    api(`/api/mutate-log/${a.round}?seq=${aseq}`)
+      .then((d) => setText(d?.text || "(no transcript on disk for this round)"))
+      .catch(() => { if (!hasCache) setText("(no transcript on disk for this round)"); });
   }
-  if (a.composite != null) nodes.push(el("div", { class: "dr-section" }, el("h4", {}, "Score & verdict"), scoreGrid(a)));
+  // Score & verdict: train + validation side by side when the run gates on a validation suite (a.val),
+  // else the classic single-suite grid — both compare against the incumbent this candidate was gated on.
+  if (a.composite != null) nodes.push(el("div", { class: "dr-section" }, el("h4", {}, "Score & verdict"),
+    a.val && a.val.eval != null ? scoreGridBoth(a) : scoreGrid(a)));
   // Per-model cell grids: one labelled matrix per model the RUN evaluates — not just the ones with a rollup
   // so far. Multi-model runs evaluate models one after another, so mid-run a model can still be pending; we
   // render every run model (with a placeholder for any not evaluated yet) so the count always matches the run.
+  // With a validation suite the round evaluated TWO suites, so two labelled sections render (train, then
+  // validation). Test-suite measurements still live on the test timeline (testCard/openTestDrawer) only.
   const run = ctx.store.run?.run;
   const runModels = run?.models ? run.models.split(",") : (run?.model ? [run.model] : []);
-  const byModel = new Map((a.evaluations || []).map((e) => [e.model, e.rollup]));
-  if (!byModel.size && a.evaluation) byModel.set(a.evaluation.model, a.evaluation);
-  const models = runModels.length ? runModels : [...byModel.keys()];
-  // Train cells only — test-suite measurements live on the test timeline (testCard/openTestDrawer),
-  // never folded into a round's drawer.
+  const models = runModels.length ? runModels
+    : [...new Set([...(a.evaluations || []).map((e) => e.model), ...(a.evaluation ? [a.evaluation.model] : [])])];
   if (a.candidate_hash && models.length) {
-    const sec = el("div", { class: "dr-section" }, el("h4", {}, "Cells (task × replicate)"));
-    for (const model of models) {
-      const rollup = byModel.get(model);
-      if (models.length > 1) sec.append(el("div", { class: "cells-model-h" }, shortModel(model)));
-      sec.append(rollup
-        ? cellGrid(rollup, (evalId, c) => openCellDrawer(ctx, evalId, c, round))
-        : el("div", { class: "empty" }, "not evaluated for this model yet."));
-    }
-    nodes.push(sec);
+    const cellSection = (title, evalsList) => {
+      const sec = el("div", { class: "dr-section" }, el("h4", {}, title));
+      const byModel = new Map((evalsList || []).map((e) => [e.model, e.rollup]));
+      for (const model of models) {
+        const rollup = byModel.get(model);
+        if (models.length > 1) sec.append(el("div", { class: "cells-model-h" }, shortModel(model)));
+        const warn = partialWarn(rollup);
+        if (warn) sec.append(warn);
+        sec.append(rollup
+          ? cellGrid(rollup, (evalId, c) => openCellDrawer(ctx, evalId, c, round))
+          : el("div", { class: "empty" }, "not evaluated for this model yet."));
+      }
+      return sec;
+    };
+    const trainEvals = a.evaluations?.length ? a.evaluations : (a.evaluation ? [{ model: a.evaluation.model, rollup: a.evaluation }] : []);
+    nodes.push(cellSection(a.val ? `Cells (task × replicate) — train · ${run?.suite ?? "train"}` : "Cells (task × replicate)", trainEvals));
+    if (a.val) nodes.push(cellSection(`Cells (task × replicate) — validation · ${a.val.suiteId ?? "validation"}`, a.val.evaluations));
   }
-  ctx.openDrawer(nodes, () => openNodeDrawer(ctx, round));
+  ctx.openDrawer(nodes, () => openNodeDrawer(ctx, round, seq));
 }
 
 export async function openCellDrawer(ctx, evalId, c, round, onBack) {
@@ -609,7 +951,8 @@ export function formulaBuilder({ initial } = {}) {
   rebuild(); refresh();
 
   const root = el("div", { class: "fb" },
-    el("div", { class: "fb-head" }, el("span", { class: "lf-label" }, "score formula")),
+    el("div", { class: "fb-head" }, el("span", { class: "lf-label" }, "score formula",
+      helpIcon("Each row is coefficient × metric. '/ seed' normalizes the metric to the seed skill's value; 'raw' uses it as-is. The preview shows exactly the prose the mutator agent reads."))),
     list, addRow, preview, status);
 
   return {
@@ -621,9 +964,9 @@ export function formulaBuilder({ initial } = {}) {
 
 // ── v4 strategy sub-form ─────────────────────────────────────────────────────
 // The launcher's per-strategy tuning block. Choosing a strategy in the picker swaps in the
-// matching field set (branching → width, crossover → parent2, population → pool/children/rate);
-// greedy has no options and hides the block. .getOpts() returns the current values as a JSON-ready
-// object; the launcher folds it into --strategy-opts.
+// matching field set (branching → width, population → pool/children/rate); greedy has no options
+// and hides the block. .getOpts() returns the current values as a JSON-ready object; the launcher
+// folds it into --strategy-opts.
 
 export function strategyOptions() {
   const fields = {};
@@ -632,32 +975,21 @@ export function strategyOptions() {
     fields[id] = inp;
     return inp;
   }
+  const hlabel = (text, help) => el("span", { class: "lf-label" }, text, help ? helpIcon(help) : null);
   const branchingRow = el("div", { class: "lf-row2" },
-    el("label", { class: "lf-field" }, el("span", { class: "lf-label" }, "width (K candidates / round)"), num("width", 3, 1, 12)),
-    el("div", { class: "lf-hint" }, "K mutate + K evaluate calls per round"));
-  const crossoverRow = el("div", { class: "lf-row2" },
-    el("label", { class: "lf-field" }, el("span", { class: "lf-label" }, "second parent"),
-      (() => {
-        const sel = el("select", {},
-          el("option", { value: "top-2", selected: "" }, "top-2 (second-best kept)"),
-          el("option", { value: "random-kept" }, "random kept"),
-          el("option", { value: "last-rejected" }, "last rejected"));
-        fields.parent2 = sel;
-        return sel;
-      })()),
-    el("div", { class: "lf-hint" }, "the mutator receives both parents and combines them"));
+    el("label", { class: "lf-field" }, hlabel("width (K attempts / round)", "K independent attempts at one round objective — K mutate + K evaluate calls per round."), num("width", 3, 1, 12)),
+    el("div", {}));
   const popRow = el("div", { class: "lf-row2" },
-    el("label", { class: "lf-field" }, el("span", { class: "lf-label" }, "pool (N)"), num("pool", 4, 1, 20)),
-    el("label", { class: "lf-field" }, el("span", { class: "lf-label" }, "children (M)"), num("children", 2, 1, 8)));
+    el("label", { class: "lf-field" }, hlabel("pool (N)", "How many genomes are kept in the population each generation."), num("pool", 4, 1, 20)),
+    el("label", { class: "lf-field" }, hlabel("children (M)", "Children produced each generation — M mutate + M evaluate calls per generation."), num("children", 2, 1, 8)));
   const popRow2 = el("div", { class: "lf-row2" },
-    el("label", { class: "lf-field" }, el("span", { class: "lf-label" }, "crossover rate (0–1)"),
+    el("label", { class: "lf-field" }, hlabel("crossover rate (0–1)", "Probability a child is produced by crossover (merging two parents) rather than mutation."),
       (() => { const inp = el("input", { type: "number", value: "0.5", min: "0", max: "1", step: "0.05" }); fields.crossoverRate = inp; return inp; })()),
-    el("div", { class: "lf-hint" }, "M mutate + M evaluate per generation"));
+    el("div", {}));
 
   const wraps = {
     greedy: el("div", {}),
     branching: el("div", { class: "lf-reveal" }, branchingRow),
-    crossover: el("div", { class: "lf-reveal" }, crossoverRow),
     population: el("div", { class: "lf-reveal" }, popRow, popRow2),
   };
   const root = el("div", { class: "lf-strategy-opts" });
@@ -675,7 +1007,6 @@ export function strategyOptions() {
     getOpts() {
       const numv = (k) => { const v = Number(fields[k]?.value); return Number.isFinite(v) ? v : undefined; };
       if (current === "branching") return { width: numv("width") ?? 3 };
-      if (current === "crossover") return { parent2: fields.parent2?.value ?? "top-2" };
       if (current === "population") return {
         pool: numv("pool") ?? 4,
         children: numv("children") ?? 2,

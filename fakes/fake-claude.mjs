@@ -10,10 +10,24 @@
 // The skill-eval supervisor spawns us as: -p <prompt> --model <id> --output-format stream-json
 // --verbose --disable-slash-commands --max-turns N --dangerously-skip-permissions  (cwd = the cell
 // dir, our stdout -> stream.jsonl). We emit the minimal stream-json the harness needs: one assistant
-// event (a tool_use -> steps=1) + a terminal result event with token usage.
+// event (a thinking block + tool_use steps) + a terminal result event with token usage.
+//
+// STRONG MODE (the solve phase's "capable mutator model"): when --model matches
+// SKILL_EVAL_FAKE_STRONG_MODEL (default claude-opus-4-8), ALL rules are applied even with no ./skill/
+// present — a bare-task control cell still yields a perfect deliverable, like a strong model solving
+// the task unaided. Scriptable imperfection for the solve retry/abort paths (attempt index parsed
+// from the cwd's /attempt-<k>/ segment, task from the cell dir name):
+//   SKILL_EVAL_FAKE_SOLVE_FLAKY_TASK + SKILL_EVAL_FAKE_SOLVE_PASS_AT=<k> — that task skips `dedupe`
+//     (imperfect) until attempt k, then solves — exercises the per-task retry;
+//   SKILL_EVAL_FAKE_SOLVE_FAIL_TASK — that task ALWAYS skips `dedupe` — exercises the abort.
 
 import fs from "node:fs";
 import path from "node:path";
+
+const argOf = (n) => {
+  const i = process.argv.indexOf(n);
+  return i === -1 ? null : process.argv[i + 1];
+};
 
 const RULES = ["trim", "lower", "dropblank", "dedupe"]; // canonical order; matches grader + fake-mutator
 
@@ -65,10 +79,30 @@ function skillBytes(cwd) {
   }
 }
 
+// The task id from the cell dir name (<model>__<condition>__<task>__<replicate>, cells.js) and the
+// solve attempt index from the /attempt-<k>/ work-dir segment — the scripting knobs key on both.
+function cellIdentity(cwd) {
+  const parts = path.basename(cwd).split("__");
+  const task = parts.length >= 4 ? parts[parts.length - 2] : null;
+  const m = /[\\/]attempt-(\d+)[\\/]/.exec(cwd + path.sep);
+  return { task, attempt: m ? Number(m[1]) : null };
+}
+
+function strongRules(cwd) {
+  const { task, attempt } = cellIdentity(cwd);
+  if (task && task === process.env.SKILL_EVAL_FAKE_SOLVE_FAIL_TASK) return RULES.filter((r) => r !== "dedupe");
+  if (task && task === process.env.SKILL_EVAL_FAKE_SOLVE_FLAKY_TASK) {
+    const passAt = Number(process.env.SKILL_EVAL_FAKE_SOLVE_PASS_AT ?? 1);
+    if (attempt == null || attempt < passAt) return RULES.filter((r) => r !== "dedupe");
+  }
+  return [...RULES];
+}
+
 function main() {
   const cwd = process.cwd();
   const isSkill = fs.existsSync(path.join(cwd, "skill"));
-  const rules = isSkill ? readRules(cwd) : [];
+  const strong = argOf("--model") === (process.env.SKILL_EVAL_FAKE_STRONG_MODEL ?? "claude-opus-4-8");
+  const rules = strong ? strongRules(cwd) : isSkill ? readRules(cwd) : [];
 
   try {
     const inPath = path.join(cwd, "original.csv");
@@ -95,8 +129,11 @@ function main() {
     output_tokens: 200,
   };
   const steps = Array.from({ length: rules.length }, (_, i) => ({ type: "tool_use", id: `call_${i}`, name: "Edit" }));
+  // A thinking block narrating the plan — exercises the thinking-preserving excerpt path
+  // (excerptStream keepThinking) end-to-end, in both normal and strong mode.
+  const thinking = { type: "thinking", thinking: `plan: apply ${rules.length ? rules.join(" → ") : "no rules"} to original.csv, then write output/cleaned.csv` };
 
-  emit({ type: "assistant", message: { id: "m1", usage, content: steps } });
+  emit({ type: "assistant", message: { id: "m1", usage, content: [thinking, ...steps] } });
   emit({ type: "result", subtype: "success", is_error: false, duration_ms: 25, usage });
   process.exit(0);
 }

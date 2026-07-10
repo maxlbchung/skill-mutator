@@ -2,6 +2,9 @@
 // on skill-eval's Report page and able to show MULTIPLE models. The server returns byModel[] (every
 // model that produced a complete eval of the candidate genome on the split); the page renders the
 // metrics bars and per-test grid as one column group per model and a labelled cell matrix per model.
+// Runs gated on a --val suite ALSO return valByModel[] — the validation side renders alongside every
+// section (score grid columns, extra metric bars, a second per-field table, a second cell block), so
+// train and validation are always visible together rather than behind the split toggle.
 // Top to bottom: Score & verdict · Mutation (summary + reasoning + diff) · Metrics (THIS round's cells
 // only — no other rounds) · Per-test · Cells. The no-skill baseline is NEVER shown with a round: it is
 // its own entry in the round picker (round=baseline) rendering its own standalone view (scores · metrics
@@ -9,7 +12,7 @@
 
 import { el, api, f4, f2, fmtUsd, rowCost, shortModel, dispRound } from "../lib/util.js";
 import { dropdown, segToggle, computeStats } from "../lib/charts.js";
-import { verdict, scoreGrid, cellGrid, openCellDrawer, failNote } from "../lib/components.js";
+import { verdict, scoreGrid, scoreGridBoth, cellGrid, openCellDrawer, failNote, partialWarn } from "../lib/components.js";
 
 export const live = false;
 
@@ -37,7 +40,8 @@ export async function render(root, ctx) {
   const round = resolveRound(store, params);
   if (round === "baseline") { buildBaselinePage(root, ctx); return; }
   let view;
-  try { view = await api(`/api/round/${store.runId}/${round}?split=${encodeURIComponent(params.split || "")}`); }
+  const seqQ = params.seq != null && params.seq !== "" ? `&seq=${encodeURIComponent(params.seq)}` : "";
+  try { view = await api(`/api/round/${store.runId}/${round}?split=${encodeURIComponent(params.split || "")}${seqQ}`); }
   catch (e) { root.append(el("div", { class: "empty" }, `could not load round ${round}: ${e?.message || e}`)); return; }
   buildPage(root, ctx, view);
 }
@@ -47,10 +51,18 @@ export async function render(root, ctx) {
 function makeRoundPicker(ctx, rounds, currentKey, split) {
   const items = [];
   if (ctx.store.run?.baseline) items.push({ key: "baseline", label: "baseline · no skill" });
-  items.push(...rounds.map((r) => ({
-    key: String(r.round),
-    label: `round ${dispRound(r.round)}${r.round === 0 ? " (seed)" : ""}${r.candidate_hash ? "" : " · no genome"}${r.accepted === true ? " · kept" : r.accepted === false ? " · reject" : ""}`,
-  })));
+  // One entry per round: a new server already dedupes to the round's representative; an old one still
+  // returns a row per sibling, so collapse to the first seen (which, ordered by sequence, is c0).
+  const seen = new Set();
+  for (const r of rounds) {
+    if (seen.has(r.round)) continue;
+    seen.add(r.round);
+    const multi = r.siblingCount > 1;
+    items.push({
+      key: String(r.round),
+      label: `round ${dispRound(r.round)}${r.round === 0 ? " (seed)" : ""}${r.candidate_hash ? "" : " · no genome"}${r.accepted === true ? " · kept" : r.accepted === false ? " · reject" : ""}${multi ? ` · ${r.siblingCount} cand` : ""}`,
+    });
+  }
   return dropdown({
     label: "round", multi: false, groupsDefs: [{ items }],
     isOn: (k) => k === currentKey,
@@ -67,6 +79,14 @@ function buildPage(root, ctx, view) {
   const byModel = view.byModel || [];
   const multiModel = byModel.length > 1;
   const modelsLabel = byModel.length ? byModel.map((b) => shortModel(b.model)).join(", ") : shortModel(view.run.model);
+  // The VALIDATION side (runs gated on a --val suite): per-model rollups from the round view, plus the
+  // attempt's averaged validation scores/deltas from the run detail already in the store (the same block
+  // the timeline card + popup read — computed once server-side, so all three views agree). Both are
+  // absent on val-less runs / an old (pre-restart) server, hiding every validation section below.
+  const valByModel = view.valByModel || [];
+  const valSuiteId = view.valSuiteId || null;
+  const storeA = (ctx.store.run?.attempts || []).find((x) => x.round === a.round && (x.sequence ?? 0) === (a.sequence ?? 0));
+  const aVal = storeA?.val ?? null;
 
   // Headline eval score for the CURRENT split — surfaced in the banner so flipping train↔test visibly
   // moves a number up top. The verdict, Δ-gate and diff below are train-only and never change with the
@@ -83,6 +103,17 @@ function buildPage(root, ctx, view) {
   const splitPicker = view.splits.length > 1
     ? segToggle({ label: "split", options: view.splits.map((s) => ({ key: s, label: `${s} · ${view.suiteBySplit?.[s] || "?"}` })), current: () => view.split, pick: (k) => ctx.go("run", { run: ctx.store.runId, round: a.round, split: k }), onChange: () => {} })
     : el("div", { class: "dd" }, el("div", { class: "dd-label" }, "split"), el("div", { class: "split-pill" }, `${view.split} · ${view.suiteId || "—"}`));
+  // Candidate switcher for a multi-candidate round (branching/population): flip c0 ↔ c1 in place. Absent
+  // on greedy rounds and on an old (pre-restart) server that doesn't yet send `siblings`.
+  const sibPicker = view.siblings && view.siblings.length > 1
+    ? segToggle({
+        label: "candidate",
+        options: view.siblings.map((s) => ({ key: String(s.sequence), label: `c${s.sequence}${s.accepted === true ? " ✓" : s.accepted === false ? " ✗" : ""}` })),
+        current: () => String(a.sequence ?? 0),
+        pick: (k) => ctx.go("run", { run: ctx.store.runId, round: a.round, split: view.split, seq: k }),
+        onChange: () => {},
+      })
+    : null;
 
   root.append(el("div", { class: "ra-header" },
     el("div", { class: `banner ${v.cls === "reject" ? "failed" : ""}` },
@@ -90,16 +121,36 @@ function buildPage(root, ctx, view) {
         el("div", {}, el("strong", {}, view.run.skill_name), `  ·  round ${dispRound(a.round)}${a.round === 0 ? " (seed)" : ""}  `, el("span", { class: `badge ${v.vcls}` }, v.label),
           el("span", { class: "ra-eval-pill", title: `mean eval score on ${view.suiteId || "this suite"} (the ${view.split} split) — use the “split” toggle to compare` }, `${view.suiteId || view.split} eval ${evalHeadline}`)),
         el("div", { class: "sub mono" }, a.candidate_hash ? a.candidate_hash.slice(0, 28) : "(no genome)", `  ·  ${view.suiteId || "—"} · ${multiModel ? "models" : "model"} ${modelsLabel}`))),
-    el("div", { class: "ra-pickers" }, roundPicker, splitPicker)));
+    el("div", { class: "ra-pickers" }, roundPicker, sibPicker, splitPicker)));
 
-  // ── Score & verdict (top) ──
+  // ── Score & verdict (top) — train + validation side by side when the run gates on a validation suite ──
   root.append(el("div", { class: "section-head" }, "Score & verdict"));
-  if (a.composite != null) root.append(el("div", { class: "ra-card", style: "max-width:560px" }, el("h4", {}, `Δ vs incumbent on ${view.suiteBySplit?.train || "the train suite"} — the KEEP / REJECT gate`), scoreGrid(a)));
-  else root.append(el("div", { class: "empty" }, a.round === 0 ? "seed genome (round 1) — the starting point, no verdict." : "round not scored (mutation/critic failed before evaluation)."));
+  if (a.composite != null) {
+    const hasVal = aVal && aVal.eval != null;
+    root.append(el("div", { class: "ra-card", style: hasVal ? "max-width:720px" : "max-width:560px" },
+      el("h4", {}, hasVal
+        ? `Δ vs incumbent — train (${view.suiteBySplit?.train || "?"}) and validation (${valSuiteId || aVal.suiteId || "?"}); the KEEP / REJECT gate runs on validation`
+        : `Δ vs incumbent on ${view.suiteBySplit?.train || "the train suite"} — the KEEP / REJECT gate`),
+      hasVal ? scoreGridBoth({ ...a, val: aVal }) : scoreGrid(a)));
+  } else root.append(el("div", { class: "empty" }, a.round === 0 ? "seed genome (round 1) — the starting point, no verdict." : "round not scored (mutation/critic failed before evaluation)."));
+
+  // ── Mutator solve phase (run-scoped, measured once before round 0 — shown on the seed view) ──
+  const solve = ctx.store.run?.solve;
+  if (a.round === 0 && solve) {
+    const card = el("div", { class: "ra-card", style: "max-width:560px" },
+      el("h4", {}, `status: ${solve.status ?? "?"} · total mutator spend ${fmtUsd(solve.totalCost)} — every briefing distills from these demonstrations`));
+    for (const t of solve.tasks) {
+      card.append(el("div", { class: "mono", style: "display:flex;justify-content:space-between;gap:1rem;padding:.15rem 0" },
+        el("span", {}, `task ${t.task}`),
+        el("span", {}, `best ${t.best == null ? "–" : f2(t.best)} · ${t.attempts} attempt(s) · ${fmtUsd(t.cost)}`)));
+    }
+    root.append(el("div", { class: "section-head" }, "Mutator solve phase — expert demonstrations (bare task, no skill)"));
+    root.append(card);
+  }
 
   // ── Mutation ──
   root.append(el("div", { class: "section-head" }, "Mutation"));
-  const isFail = (a.note || "").startsWith("mutate failed") || (a.note || "").startsWith("broken reference");
+  const isFail = (a.note || "").startsWith("mutate failed") || (a.note || "").startsWith("broken reference") || (a.note || "").startsWith("structural check failed");
   const mut = el("div", { class: "reason" });
   if (a.summary) mut.append(el("div", { class: "summary" }, a.summary));
   if (a.reasoning) mut.append(el("div", {}, a.reasoning));
@@ -119,34 +170,50 @@ function buildPage(root, ctx, view) {
 
   // ── Metrics — THIS round's cells only (per model, whiskers + sd). No other rounds here, and no
   // no-skill data: the baseline has its own picker entry; cross-round comparison lives on the
-  // Comparison page.
-  const statsByModel = byModel.map((bm) => ({ model: bm.model, cand: metricStats(bm.eval, pricing) }));
+  // Comparison page. With a validation suite, each model gets a second (validation) bar so both
+  // suites read side by side in every chart.
   const suiteLabel = view.suiteId ? `${view.suiteId} (${view.split})` : view.split;
-  root.append(el("div", { class: "section-head" }, `Metrics — ${suiteLabel}`));
-  if (!statsByModel.some((s) => s.cand)) root.append(el("div", { class: "empty" }, byModel.some((bm) => evalState(bm.eval) === "failed") ? `evaluation failed on ${suiteLabel} — no cells scored.` : `no completed cells for this round on ${suiteLabel}.`));
+  const valLabel = valSuiteId ? `${valSuiteId} (validation)` : "validation";
+  const metricRows = [];
+  for (const bm of byModel) metricRows.push({ label: multiModel || valByModel.length ? `${shortModel(bm.model)} · ${view.split}` : view.split, stats: metricStats(bm.eval, pricing), cls: "bar-skill" });
+  for (const bm of valByModel) metricRows.push({ label: `${shortModel(bm.model)} · val`, stats: metricStats(bm.eval, pricing), cls: "bar-val" });
+  root.append(el("div", { class: "section-head" }, valByModel.length ? `Metrics — ${suiteLabel} vs ${valLabel}` : `Metrics — ${suiteLabel}`));
+  if (!metricRows.some((r) => r.stats)) root.append(el("div", { class: "empty" }, byModel.some((bm) => evalState(bm.eval) === "failed") ? `evaluation failed on ${suiteLabel} — no cells scored.` : `no completed cells for this round on ${suiteLabel}.`));
   else {
     root.append(el("div", { class: "ra-legend" },
       el("span", { class: "dim" }, "whisker = min–max · ± = sd, across cells")));
-    root.append(el("div", { class: "charts" }, ...COMPARE_METRICS.map((m) => metricsChart(m, statsByModel, "cand", "bar-skill", multiModel, view.suiteId || view.split))));
+    root.append(el("div", { class: "charts" }, ...COMPARE_METRICS.map((m) => metricsChart(m, metricRows))));
   }
 
-  // ── Per-field scores (one averaged score per eval field; model column groups: this round / Δ vs seed) ──
-  root.append(el("div", { class: "section-head" }, `Eval field scores — ${suiteLabel}, Δ vs seed`));
-  root.append(renderTests(byModel, view.suiteId || view.split));
+  // ── Per-field scores (one averaged score per eval field). ONE table: top column groups are the
+  // datasets (the picked split's suite, then the validation suite when the run gates on one), sub-columns
+  // are each model, and every cell carries the round's score with its Δ vs the seed genome inline. ──
+  const evalDatasets = [{ label: suiteLabel, byModel }];
+  if (valByModel.length) evalDatasets.push({ label: valLabel, byModel: valByModel });
+  root.append(el("div", { class: "section-head" }, "Eval field scores — score · Δ vs seed"));
+  root.append(renderTests(evalDatasets));
 
-  // ── Cells (one labelled matrix per model, laid out side by side) ──
-  root.append(el("div", { class: "section-head" }, `Cells (task × replicate) — ${suiteLabel}`));
-  if (!byModel.length) root.append(el("div", { class: "empty" }, `no evaluation for this round on ${suiteLabel}.`));
-  else {
+  // ── Cells (one labelled matrix per model, laid out side by side; a second labelled block for the
+  // validation suite's cells when the run gates on one) ──
+  const cellsBlock = (models, empty) => {
+    if (!models.length) return el("div", { class: "empty" }, empty);
     const cellsRow = el("div", { class: "cells-row" });
-    for (const bm of byModel) {
+    for (const bm of models) {
       const st = evalState(bm.eval);
       const col = el("div", { class: "cells-col" });
-      if (multiModel) col.append(el("div", { class: "cells-model-h" }, shortModel(bm.model), st === "failed" ? el("span", { class: "fail-tag" }, "eval failed") : null));
+      if (models.length > 1) col.append(el("div", { class: "cells-model-h" }, shortModel(bm.model), st === "failed" ? el("span", { class: "fail-tag" }, "eval failed") : null));
+      const warn = partialWarn(bm.eval);
+      if (warn) col.append(warn);
       col.append(bm.eval ? cellGrid(bm.eval, (evalId, c) => openCellDrawer(ctx, evalId, c)) : el("div", { class: "empty" }, "not evaluated for this model."));
       cellsRow.append(col);
     }
-    root.append(cellsRow);
+    return cellsRow;
+  };
+  root.append(el("div", { class: "section-head" }, `Cells (task × replicate) — ${suiteLabel}`));
+  root.append(cellsBlock(byModel, `no evaluation for this round on ${suiteLabel}.`));
+  if (valByModel.length || (valSuiteId && a.candidate_hash)) {
+    root.append(el("div", { class: "section-head" }, `Cells (task × replicate) — ${valLabel}`));
+    root.append(cellsBlock(valByModel, `no evaluation for this round on ${valLabel}.`));
   }
 }
 
@@ -191,13 +258,13 @@ function buildBaselinePage(root, ctx) {
     el("h4", {}, `The bare agent (no skill) on ${run.suite || "the train suite"} — the floor every round should clear (report only)`), grid));
 
   // ── Metrics (control cells only) ──
-  const statsByModel = models.map((m) => ({ model: m, noskill: metricStats(b.byModel[m].rollup, pricing, "control") }));
+  const metricRows = models.map((m) => ({ label: multiModel ? shortModel(m) : "no skill", stats: metricStats(b.byModel[m].rollup, pricing, "control"), cls: "bar-noskill" }));
   root.append(el("div", { class: "section-head" }, `Metrics — no-skill baseline on ${run.suite ? `${run.suite} (train)` : "train"}`));
-  if (!statsByModel.some((s) => s.noskill)) root.append(el("div", { class: "empty" }, "no completed control cells."));
+  if (!metricRows.some((r) => r.stats)) root.append(el("div", { class: "empty" }, "no completed control cells."));
   else {
     root.append(el("div", { class: "ra-legend" },
       el("span", { class: "dim" }, "whisker = min–max · ± = sd, across cells")));
-    root.append(el("div", { class: "charts" }, ...COMPARE_METRICS.map((m) => metricsChart(m, statsByModel, "noskill", "bar-noskill", multiModel, "no skill"))));
+    root.append(el("div", { class: "charts" }, ...COMPARE_METRICS.map((m) => metricsChart(m, metricRows))));
   }
 
   // ── Cells (control matrix per model) ──
@@ -207,6 +274,8 @@ function buildBaselinePage(root, ctx) {
     const rollup = b.byModel[m]?.rollup;
     const col = el("div", { class: "cells-col" });
     if (multiModel) col.append(el("div", { class: "cells-model-h" }, shortModel(m)));
+    const warn = partialWarn(rollup);
+    if (warn) col.append(warn);
     col.append(rollup
       ? cellGrid(rollup, (evalId, c) => openCellDrawer(ctx, evalId, c), { condition: "control" })
       : el("div", { class: "empty" }, "no control cells for this model."));
@@ -245,14 +314,14 @@ function metricStats(rollup, pricing, condition = "skill") {
   };
 }
 
-// One chart-box per metric, holding ONE stats key only — the round's own cells ("cand") or the no-skill
-// control cells ("noskill"). One bar per model (labelled by model when >1, else by rowLabel).
-function metricsChart(metric, statsByModel, key, barCls, multiModel, rowLabel) {
-  const all = statsByModel.map((s) => s[key]?.[metric.key]).filter(Boolean);
+// One chart-box per metric. `rows` is a flat list of { label, stats, cls } — one bar each — so a chart
+// can mix suites (train + validation per model) or conditions (no-skill) on one shared scale.
+function metricsChart(metric, rows) {
+  const all = rows.map((r) => r.stats?.[metric.key]).filter(Boolean);
   const scaleMax = Math.max(1e-9, ...all.flatMap((st) => [st.max || 0, st.mean || 0])) || 1;
   const box = el("div", { class: "chart-box" }, el("div", { class: "chart-title" }, metric.label));
   const grp = el("div", { class: "bar-group" });
-  for (const s of statsByModel) grp.append(barRow(multiModel ? shortModel(s.model) : rowLabel, s[key]?.[metric.key], barCls, scaleMax, metric.fmt));
+  for (const r of rows) grp.append(barRow(r.label, r.stats?.[metric.key], r.cls, scaleMax, metric.fmt));
   box.append(grp);
   return box;
 }
@@ -269,40 +338,48 @@ function barRow(label, st, cls, scaleMax, fmt) {
     el("span", { class: "bar-val" }, st ? fmt(st.mean) : "–", spread));
 }
 
-function renderTests(byModel, suiteLbl) {
-  if (!byModel.length || byModel.every((bm) => !bm.tests.length && !bm.baselineTests.length)) return el("div", { class: "empty" }, "no eval-field results for this round/split.");
-  // One row per EVAL FIELD (test name, e.g. row_precision / row_recall), each an averaged score across
-  // every task & replicate; columns = per model (this round's score / Δ vs the SEED genome on the same
-  // suite). The mean row is the eval score.
+// One combined table across every dataset. `datasets` is [{ label, byModel }] — the picked split's suite,
+// then the validation suite when the run gates on one. Top header groups by DATASET (colspan = its models);
+// each model is ONE sub-column whose every cell carries the round's score AND its Δ vs the seed genome inline.
+function renderTests(datasets) {
+  const groups = datasets.filter((d) => d.byModel.length);
+  if (!groups.length || groups.every((d) => d.byModel.every((bm) => !bm.tests.length && !bm.baselineTests.length)))
+    return el("div", { class: "empty" }, "no eval-field results for this round/split.");
+  // union of EVAL FIELD names (e.g. row_precision / row_recall) across every dataset & model, each an
+  // averaged score across every task & replicate. The mean row is the eval score.
   const seen = new Set(); const names = [];
-  for (const bm of byModel) for (const t of [...bm.tests, ...bm.baselineTests]) if (!seen.has(t.name)) { seen.add(t.name); names.push(t.name); }
+  for (const d of groups) for (const bm of d.byModel) for (const t of [...bm.tests, ...bm.baselineTests]) if (!seen.has(t.name)) { seen.add(t.name); names.push(t.name); }
   names.sort((a, b) => a.localeCompare(b));
-  const candMaps = byModel.map((bm) => new Map(bm.tests.map((t) => [t.name, t.mean])));
-  const baseMaps = byModel.map((bm) => new Map(bm.baselineTests.map((t) => [t.name, t.mean])));
+  // flat column list — one per (dataset, model) — driving header row 2, the body cells and the mean row.
+  const cols = [];
+  for (const d of groups) for (const bm of d.byModel) cols.push({ bm, candMap: new Map(bm.tests.map((t) => [t.name, t.mean])), baseMap: new Map(bm.baselineTests.map((t) => [t.name, t.mean])) });
   const col = (v) => (v == null ? "var(--dim)" : v >= 0.8 ? "var(--pass)" : v >= 0.5 ? "var(--control)" : "var(--fail)");
   const num = (v) => (v == null ? "–" : Number.isInteger(v) ? String(v) : v.toFixed(3));
-  const dcell = (d) => el("td", { class: `score-cell ${d > 0 ? "delta-pos" : d < 0 ? "delta-neg" : ""}` }, d == null ? "–" : (d >= 0 ? "+" : "") + d.toFixed(3));
+  // score (banded colour) with the Δ-vs-seed appended in pass/fail colour, both inside the one model column.
+  const cell = (c, d) => el("td", { class: "score-cell" },
+    el("span", { style: `color:${col(c)}` }, num(c)),
+    d == null ? null : el("span", { class: `delta-inline ${d > 0 ? "delta-pos" : d < 0 ? "delta-neg" : ""}` }, `${d >= 0 ? "+" : ""}${d.toFixed(3)}`));
 
   const table = el("table", { class: "ra-table pertest" });
   const h1 = el("tr", {}, el("th", { class: "rowhead group", rowspan: "2" }, "eval field"));
-  for (const bm of byModel) h1.append(el("th", { class: "group", colspan: "2" }, shortModel(bm.model), evalState(bm.eval) === "failed" ? el("span", { class: "fail-tag" }, "eval failed") : null));
+  for (const d of groups) h1.append(el("th", { class: "group", colspan: String(d.byModel.length) }, d.label));
   table.append(h1);
   const h2 = el("tr", { class: "condrow" });
-  for (const _ of byModel) h2.append(el("th", {}, suiteLbl), el("th", { title: "Δ vs the seed genome on this suite" }, "Δ seed"));
+  for (const d of groups) for (const bm of d.byModel) h2.append(el("th", { title: "score · Δ vs the seed genome on this suite" }, shortModel(bm.model), evalState(bm.eval) === "failed" ? el("span", { class: "fail-tag" }, "eval failed") : null));
   table.append(h2);
   for (const name of names) {
     const tr = el("tr", {}, el("td", { class: "rowhead", title: name }, name));
-    byModel.forEach((bm, i) => {
-      const c = candMaps[i].get(name) ?? null, b = baseMaps[i].get(name) ?? null, d = c != null && b != null ? c - b : null;
-      tr.append(el("td", { class: "score-cell", style: `color:${col(c)}` }, num(c)), dcell(d));
-    });
+    for (const cc of cols) {
+      const c = cc.candMap.get(name) ?? null, b = cc.baseMap.get(name) ?? null, d = c != null && b != null ? c - b : null;
+      tr.append(cell(c, d));
+    }
     table.append(tr);
   }
   const tot = el("tr", { class: "totals" }, el("td", { class: "rowhead" }, "mean"));
-  byModel.forEach((bm) => {
-    const cM = mean(bm.tests.map((t) => t.mean)), bM = mean(bm.baselineTests.map((t) => t.mean)), d = cM != null && bM != null ? cM - bM : null;
-    tot.append(el("td", { class: "score-cell" }, num(cM)), dcell(d));
-  });
+  for (const cc of cols) {
+    const cM = mean(cc.bm.tests.map((t) => t.mean)), bM = mean(cc.bm.baselineTests.map((t) => t.mean)), d = cM != null && bM != null ? cM - bM : null;
+    tot.append(cell(cM, d));
+  }
   table.append(tot);
   return table;
 }

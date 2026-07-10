@@ -30,8 +30,12 @@ function rankPick(pool, excludeHash = null) {
 function ensurePool(ctx) {
   if (!ctx.state.pool) {
     // Fresh state — seed the pool with the current incumbent (= the seed on gen 0, or whatever the
-    // driver rehydrated on resume before calling planRound).
-    ctx.state.pool = [{ hash: ctx.incumbent.candidateHash, composite: ctx.incumbent.scores?.composite ?? -Infinity }];
+    // driver rehydrated on resume before calling planRound). Composite must be GATE-scale
+    // (incumbentGateScores: validation with --val, train otherwise): children are inserted with
+    // gate composites (loop.js results[].scored), so a train-scale seed would rank on a different
+    // suite than everything it competes with.
+    const comp = ctx.incumbentGateScores?.composite ?? ctx.incumbent.scores?.composite ?? -Infinity;
+    ctx.state.pool = [{ hash: ctx.incumbent.candidateHash, composite: comp }];
   }
 }
 

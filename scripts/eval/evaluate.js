@@ -147,42 +147,55 @@ export async function evaluate(skillDir, suiteDir, opts = {}) {
   //    transition so the loop settles the DB live (and the dashboard animates real status).
   const results = await runPool(work, concurrency, async (c) => {
     const id = { condition: c.condition, task: c.task, replicate: c.replicate };
-    onCell({ ...id, status: "building" });
+    try {
+      onCell({ ...id, status: "building" });
 
-    const { status: buildStatus, metrics } = await buildCell({
-      cellDir: c.cellDir,
-      promptFile: c.promptFile,
-      model,
-      maxTurns,
-      launcher,
-    });
-    const m = {
-      input_tokens: metrics.input ?? 0,
-      cache_creation_tokens: metrics.cacheCreation ?? 0,
-      cache_read_tokens: metrics.cacheRead ?? 0,
-      output_tokens: metrics.output ?? 0,
-      steps: metrics.steps ?? 0,
-    };
-    if (buildStatus === "failed") {
-      onCell({ ...id, status: "failed", metrics: m });
-      return { ...id, ...m, score_sum: null, total: null, status: "failed", tests: [] };
-    }
-    onCell({ ...id, status: "grading", metrics: m });
+      const { status: buildStatus, metrics } = await buildCell({
+        cellDir: c.cellDir,
+        promptFile: c.promptFile,
+        model,
+        maxTurns,
+        launcher,
+      });
+      const m = {
+        input_tokens: metrics.input ?? 0,
+        cache_creation_tokens: metrics.cacheCreation ?? 0,
+        cache_read_tokens: metrics.cacheRead ?? 0,
+        output_tokens: metrics.output ?? 0,
+        steps: metrics.steps ?? 0,
+      };
+      if (buildStatus === "failed") {
+        onCell({ ...id, status: "failed", metrics: m });
+        return { ...id, ...m, score_sum: null, total: null, status: "failed", tests: [] };
+      }
+      onCell({ ...id, status: "grading", metrics: m });
 
-    const grade = await gradeCell({
-      cell: c,
-      cellDir: c.cellDir,
-      runner: suite.runner,
-      evalDir: suiteDir,
-      legacy: suite.legacy,
-      launcher,
-    });
-    if (grade.status !== "complete") {
-      onCell({ ...id, status: "failed" });
-      return { ...id, ...m, score_sum: null, total: null, status: "failed", tests: [] };
+      const grade = await gradeCell({
+        cell: c,
+        cellDir: c.cellDir,
+        runner: suite.runner,
+        evalDir: suiteDir,
+        legacy: suite.legacy,
+        launcher,
+      });
+      if (grade.status !== "complete") {
+        onCell({ ...id, status: "failed" });
+        return { ...id, ...m, score_sum: null, total: null, status: "failed", tests: [] };
+      }
+      onCell({ ...id, status: "complete", scoreSum: grade.scoreSum, total: grade.total, tests: grade.tests });
+      return { ...id, ...m, score_sum: grade.scoreSum, total: grade.total, status: "complete", tests: grade.tests };
+    } catch (err) {
+      // A worker throw (spawn failure under resource exhaustion, a grader crash, a DB hiccup inside
+      // onCell) must STILL settle the cell — if it escaped to runPool's generic { error } result the
+      // DB row would sit at 'building' forever and read as "still running" long after the run ended.
+      try { fs.appendFileSync(path.join(c.cellDir, ".failed"), `worker error: ${err?.stack || err}\n`); } catch {}
+      try { onCell({ ...id, status: "failed" }); } catch {}
+      return {
+        ...id,
+        input_tokens: 0, cache_creation_tokens: 0, cache_read_tokens: 0, output_tokens: 0, steps: 0,
+        score_sum: null, total: null, status: "failed", tests: [], error: String(err?.message || err),
+      };
     }
-    onCell({ ...id, status: "complete", scoreSum: grade.scoreSum, total: grade.total, tests: grade.tests });
-    return { ...id, ...m, score_sum: grade.scoreSum, total: grade.total, status: "complete", tests: grade.tests };
   });
 
   return { skillHash, suiteId: suite.suiteId, split: suite.split, cells: results };

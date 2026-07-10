@@ -33,10 +33,10 @@ Default is a **zero-spend dry run** (fakes); `--real` spends tokens:
 
 ```sh
 # Dry end-to-end smoke of the demo (no tokens, ~seconds):
-node run.mjs --suite clean-train --holdout clean-test --rounds 6 --replicates 4
+node run.mjs --suite clean-train --val clean-dev --holdout clean-test --rounds 6 --replicates 4
 
 # Real run (SPENDS TOKENS — gauge first, see Cost below):
-node run.mjs --real --skill-dir <seed> --suite <suite> --holdout <holdout> \
+node run.mjs --real --skill-dir <seed> --suite <train> --val <val> --holdout <test> \
   --model claude-haiku-4-5-20251001 --mutator-model claude-opus-4-8 \
   --replicates 5 --rounds 8 --data-dir ./runs/exp1
 ```
@@ -47,6 +47,9 @@ node run.mjs --real --skill-dir <seed> --suite <suite> --holdout <holdout> \
   everything accumulates in `./data`. The dashboard's store picker finds any `mutator.db` under
   the project root / `runs/*`.
 - Suites resolve by `config.json` `suites` name **or** by path to a suite dir.
+- **Three-way split is mandatory**: `--suite` (train, the mutator's evidence) and `--val`
+  (validation — ranking + the KEEP/REJECT gate) are both required and must differ; test suites
+  are never auto-run (dashboard "▶ Run test" only). The loop refuses to start otherwise.
 - The eval model must have a rate in `config.json` `pricing.inputPerMTok` or the loop exits
   immediately (`assertModelPriced`).
 
@@ -54,6 +57,15 @@ node run.mjs --real --skill-dir <seed> --suite <suite> --holdout <holdout> \
 plus one mutator-model call per round (`branching`/`population` multiply per-round cost by
 width/children). Gauge a new suite with `--rounds 2 --replicates 3`, read per-cell tokens off the
 dashboard, then scale.
+
+**Solve phase (ON by default for `--real`)**: before round 0, the MUTATOR model solves every train
+task once, bare (control condition, 1 replicate) — up to `--solve-attempts` (3) passes per
+imperfect task, at mutator-model rates. If any task's best score stays below `--solve-min-score`
+(0.7 — set it per suite) the run ABORTS with "mutator model is not capable enough" and
+`runs.solve_status = 'aborted'`, before any seed-eval spend. `--no-solve` disables; the phase is
+NOT part of the run id, so enabling it over an existing run resumes and tops up. Its transcripts
+live under `<data-dir>/solve/<runId>/` and are never pruned (the mutator Reads them from every
+briefing). Solve work is invisible to run metrics on purpose (no evaluations/cells rows).
 
 ## Run identity, resume, and the fork trap
 
@@ -94,7 +106,8 @@ Code itself too).
 - Dashboard: `http://localhost:5210` — Home page shows the live round timeline; the store picker
   auto-jumps to a store with a running run.
 - `/api/launches` — dashboard-spawned child runs with live output tails.
-- Mutator transcript (live-streamed, survives timeouts): `<data-dir>/mutator-work/round-N.mutate.log`.
+- Mutator transcript (live-streamed, survives timeouts): `<data-dir>/mutator-work/round-N/mutate.log`
+  (stores predating the container layout: `round-N.mutate.log`).
 - The exact briefing the mutator saw: `<data-dir>/.briefing.md`.
 - DB queries: use the `db-and-artifacts` skill.
 

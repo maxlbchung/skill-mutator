@@ -6,6 +6,7 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { startWatchdog } from "./watchdog.js";
+import { guardPid } from "./jobguard.js";
 
 function terminateTree(pid) {
   if (!pid) return;
@@ -31,6 +32,11 @@ export function createLauncher() {
           windowsHide: true,
           stdio: capture ? ["ignore", "pipe", "pipe"] : "ignore",
         });
+        // Structural leak containment (sandbox/jobguard.js): the child and every descendant it ever
+        // creates — including a python orphaned when an agent's Bash timeout kills only its shell,
+        // which terminateTree's /T walk can never reach — live in a kill-on-close Job Object with a
+        // commit cap. No-op when the guard is unavailable; loop.js then runs the polling watchdog.
+        guardPid(child.pid);
         let out = "";
         let err = "";
         let timedOut = false;

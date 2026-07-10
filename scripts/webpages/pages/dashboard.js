@@ -2,11 +2,12 @@
 // per-round timeline (with the standalone baseline card before round 1). Only the banner / launches /
 // timeline / curve regions repaint on the 1.5s poll. The "New run" launcher lives in lib/launcher.js.
 
-import { $, el, api, f4, apiPost, fmtWhen, shortModel, dispRound, switchToggle } from "../lib/util.js";
-import { nodeCard, baselineCard, testCard, testStages, progressBar, curve, openNodeDrawer, openBaselineDrawer, openTestDrawer } from "../lib/components.js";
+import { $, el, api, f4, apiPost, fmtWhen, shortModel, dispRound, switchToggle, helpIcon } from "../lib/util.js";
+import { nodeCard, clusterCard, baselineCard, solveCard, testCard, testStages, progressBar, curve, openNodeDrawer, openBaselineDrawer, openSolveDrawer, openTestDrawer } from "../lib/components.js";
+import { groupRounds } from "../lib/siblings.js";
 import { openLaunchDrawer } from "../lib/launcher.js";
 
-let selectedRound = null;
+let selectedRound = null, selectedSeq = null;
 let dragging = false, justDragged = false; // drag-to-scroll state for the timeline strip
 
 export async function render(root, ctx) {
@@ -45,15 +46,16 @@ function buildSkeleton(root, ctx) {
     el("div", { class: "section-head" }, "Mutation timeline"),
     el("div", { id: "home-timeline" }),
     // The TEST timeline: on-demand "Run test" measurements of the then-champion, appended per click —
-    // its own strip so test spend never reads as part of the mutation trajectory. The Run-test
-    // CONTROLS (suite picker + button + live bar) live in the title card (updateTestControls).
+    // its own strip so test spend never reads as part of the mutation trajectory. Tests start from the
+    // title card's "▶ Run test" button (openTestLaunchDrawer); the live bar rides in the title card.
     el("div", { class: "section-head" }, "Test timeline"),
     el("div", { id: "test-timeline" })));
 }
 
 // The run/title card (left of the top row): a header with the skill name, a status pill and the two launch
-// actions, then a tidy two-column meta grid. Built ONCE; the launch buttons read ctx at click time, so the
-// live poll only repaints the dynamic parts (#tc-title / #tc-status / #tc-meta) via updateBanner.
+// actions (Run test / New run), then a tidy two-column meta grid. Built ONCE; the buttons read ctx at click
+// time, so the live poll only repaints the dynamic parts (#tc-title / #tc-status / #tc-meta) via updateBanner
+// (the Run-test button's enabled state is kept fresh by updateTestControls).
 function titleCard(ctx) {
   return el("div", { class: "title-card" },
     el("div", { class: "tc-head" },
@@ -61,33 +63,29 @@ function titleCard(ctx) {
         el("h2", { id: "tc-title", class: "tc-title" }, "—"),
         el("span", { id: "tc-status", class: "tc-status" })),
       el("div", { class: "tc-actions" },
+        el("button", { class: "btn-ghost", onclick: () => openDetailsDrawer(ctx) }, "⚙ all settings"),
+        el("button", { id: "tc-testbtn", class: "btn-ghost", onclick: () => openTestLaunchDrawer(ctx) }, "▶ Run test"),
         el("button", { class: "btn-primary", onclick: () => openLaunchDrawer(ctx) }, "▶ New run"))),
     el("div", { id: "tc-meta", class: "tc-meta" }),
     // The round controller (live bar + ± / stop·resume) — repainted in place by updateRoundBar.
     el("div", { id: "tc-rounds" }),
-    // The test controller (suite picker + ▶ Run test, or the live test bar) — updateTestControls.
+    // The LIVE test bar (only while a test is measuring) — updateTestControls.
     el("div", { id: "tc-test" }));
 }
 
-// ── test controller (in the title card, under the round bar) ──────────────────
-// Idle: a suite picker (ONLY this skill's suites — the server restricts the options) + "▶ Run test",
-// which evaluates the CURRENT champion on the picked suite and appends to the test timeline below.
-// While a test is measuring: its OWN progress bar (the same fill style as the round cards), fed by the
-// running test run's per-model cell rollups. Repainted in place, signature-gated like the round bar;
-// the user's suite pick survives rebuilds. Testing never runs in parallel with mutating — the button
-// disables (mirroring the server-side guard) whenever the run is mutating or any launch is live.
-function updateTestControls(ctx) {
-  const host = $("#tc-test");
-  if (!host) return;
+// ── test controller ────────────────────────────────────────────────────────────
+// Whether a test can start right now, shared by the head button and the launch drawer. Mirrors the
+// server-side guard: testing never runs in parallel with mutating or another launch. Also resolves the
+// LIVE test (if any): a 'running' row that plausibly still IS running — a server launch is alive, or the
+// row is fresh (covers CLI-run tests, which the server's launch list can't see). A row orphaned by a
+// killed process stops blocking the controls after the freshness window.
+function testGate(ctx) {
   const detail = ctx.store.run;
   const run = detail?.run;
-  if (!run) { host.innerHTML = ""; host.dataset.sig = ""; return; }
+  if (!run) return { run: null, active: null, st: null, disabled: true, why: "no run selected" };
   const tests = detail?.testRuns ?? [];
   const options = detail?.testSuites?.options ?? [];
   const launchBusy = (ctx.store.launches || []).some((l) => l.status === "running");
-  // The live test (if any): a 'running' row that plausibly still IS running — a server launch is alive,
-  // or the row is fresh (covers CLI-run tests, which the server's launch list can't see). A row orphaned
-  // by a killed process stops blocking the controls after the freshness window.
   const FRESH_MS = 30 * 60 * 1000;
   const active = tests.find((t) => t.status === "running" && (launchBusy || Date.now() - Date.parse(t.created_at) < FRESH_MS));
   const modelCount = run.models ? run.models.split(",").length : 1;
@@ -101,47 +99,159 @@ function updateTestControls(ctx) {
     : launchBusy ? "another run is in progress"
     : noChampion ? "no champion yet — nothing to test"
     : !options.length ? "this skill ships no eval suites to test on"
-    : "evaluate the current champion on the selected suite (spends tokens)";
+    : "evaluate the current champion on a test suite (opens a popup — spends tokens)";
+  return { run, active, st, disabled, why };
+}
 
-  const sig = [run.id, disabled, why, JSON.stringify(options), active ? `${active.seq}|${st.done}/${st.total}|${st.active}` : ""].join("|");
+// Keep the head's "▶ Run test" button enabled/disabled (tooltip = why), and render the LIVE test bar
+// in #tc-test while a test is measuring (the same fill style as the round cards, fed by the running
+// test's per-model cell rollups). Signature-gated like the round bar so an idle tick never touches the
+// DOM. The idle controls (suite / replicates / concurrency) live in the popup — openTestLaunchDrawer.
+function updateTestControls(ctx) {
+  const host = $("#tc-test");
+  if (!host) return;
+  const g = testGate(ctx);
+  const btn = $("#tc-testbtn");
+  if (btn) { btn.disabled = g.disabled; btn.title = g.why; }
+  if (!g.run) { host.innerHTML = ""; host.dataset.sig = ""; return; }
+
+  const sig = [g.run.id, g.active ? `${g.active.seq}|${g.st.done}/${g.st.total}|${g.st.active}` : ""].join("|");
   if (host.dataset.sig === sig) return;
-  const prev = host.querySelector("select")?.value;
-  const prevReps = host.querySelector("input[type=number]")?.value;
   host.dataset.sig = sig;
   host.innerHTML = "";
-
-  if (active && st) {
-    const bar = progressBar(st, `test ${active.seq} · ${active.suite} · ${active.replicates ?? "?"} rep${active.replicates === 1 ? "" : "s"} —`);
+  if (g.active && g.st) {
+    const bar = progressBar(g.st, `test ${g.active.seq} · ${g.active.suite} · ${g.active.replicates ?? "?"} rep${g.active.replicates === 1 ? "" : "s"} —`);
     bar.classList.add("tc-test-bar");
     host.append(el("div", { class: "tc-test-row" }, el("span", { class: "tc-test-k" }, "test"), bar));
-    return;
   }
-  const preferred = prev && options.some((o) => o.value === prev) ? prev : detail?.testSuites?.preferred;
-  const sel = el("select", { class: "test-suite-sel", ...(options.length ? {} : { disabled: "" }) },
+}
+
+// ── the "Run test" popup (title card → ▶ Run test) ─────────────────────────────
+// Configure and start an on-demand test of the CURRENT champion: suite (ONLY this skill's suites — the
+// server restricts the options), per-test replicates, and concurrency (how many task cells run at the
+// same time — rides to test-run.js as --concurrency). Replicates default to what the last test used
+// (else the run's own count) so a deliberate "cheap sanity test at 2, final at 10" choice sticks;
+// concurrency defaults to what the mutation run used. State is read fresh at open time.
+function openTestLaunchDrawer(ctx) {
+  const detail = ctx.store.run;
+  const run = detail?.run;
+  if (!run) return;
+  const g = testGate(ctx);
+  const tests = detail?.testRuns ?? [];
+  const options = detail?.testSuites?.options ?? [];
+  const preferred = detail?.testSuites?.preferred;
+  let spec = {};
+  try { spec = JSON.parse(run.launch_json ?? "{}") || {}; } catch {}
+
+  // Same labelled-control + "?" tooltip pattern as the New-run drawer (see launcher.js): descriptions
+  // live in the hover tooltip, not inline.
+  const field = (label, control, help) => el("label", { class: "lf-field" },
+    el("span", { class: "lf-label" }, label, help ? helpIcon(help) : null), control);
+  const sel = el("select", { ...(options.length ? {} : { disabled: "" }) },
     ...(options.length
       ? options.map((o) => el("option", { value: o.value, ...(o.value === preferred ? { selected: "" } : {}) }, o.label))
       : [el("option", { value: "" }, "(no suites)")]));
-  // Per-test replicate count — defaults to what the last test used (else the run's own count), so a
-  // deliberate "cheap sanity test at 2, final at 10" choice sticks across clicks.
-  const defaultReps = prevReps ?? String(tests[tests.length - 1]?.replicates ?? run.replicates ?? 5);
-  const reps = el("input", { type: "number", min: "1", max: "20", value: defaultReps, class: "test-reps", title: "replicates per task for this test (the mutation run used " + (run.replicates ?? "?") + ")" });
-  const status = el("span", { class: "test-status" });
-  const btn = el("button", { class: "btn-primary sm", ...(disabled ? { disabled: "" } : {}), title: why, onclick: async () => {
+  const reps = el("input", { type: "number", min: "1", max: "20", value: String(tests[tests.length - 1]?.replicates ?? run.replicates ?? 5) });
+  const conc = el("input", { type: "number", min: "1", max: "32", value: String(spec.concurrency ?? ctx.store.cfg?.concurrency ?? 6) });
+  const status = el("div", { class: "lf-status" });
+  const start = el("button", { class: "btn-primary", ...(g.disabled ? { disabled: "" } : {}), title: g.why, onclick: async () => {
     const n = Math.floor(Number(reps.value));
-    if (!(n >= 1)) { status.textContent = "✗ replicates must be ≥ 1"; return; }
-    status.textContent = "starting…";
+    if (!(n >= 1)) { status.textContent = "✗ replicates must be ≥ 1"; status.className = "lf-status err"; return; }
+    const c = Math.floor(Number(conc.value));
+    if (!(c >= 1)) { status.textContent = "✗ parallel cells must be ≥ 1"; status.className = "lf-status err"; return; }
+    status.textContent = "starting…"; status.className = "lf-status";
     try {
-      const res = await apiPost("/api/launch", { testRun: run.id, suite: sel.value, replicates: n });
-      if (!res.ok) { status.textContent = "✗ " + res.error; return; }
-      status.textContent = "";
-      ctx.reload();
-    } catch (e) { status.textContent = "✗ " + (e?.message || e); }
+      const res = await apiPost("/api/launch", { testRun: run.id, suite: sel.value, replicates: n, concurrency: c });
+      if (!res.ok) { status.textContent = "✗ " + res.error; status.className = "lf-status err"; return; }
+      ctx.closeDrawer();
+      ctx.reload(); // the live test bar takes over in the title card
+    } catch (e) { status.textContent = "✗ " + (e?.message || e); status.className = "lf-status err"; }
   } }, "▶ Run test");
-  host.append(el("div", { class: "tc-test-row" },
-    el("span", { class: "tc-test-k" }, "test"),
-    sel,
-    el("label", { class: "tc-test-reps" }, el("span", { class: "tc-test-k" }, "reps"), reps),
-    btn, status));
+
+  ctx.openDrawer([
+    el("h3", {}, "Run test"),
+    el("div", { class: "sub" }, "Evaluate the CURRENT champion on a test suite. On-demand and report-only — the result is appended to the test timeline and never steers the search. This spends tokens."),
+    el("div", { class: "lf-drawer" },
+      field("test suite", sel, "Which suite to evaluate the current champion on. Only this skill's suites are offered."),
+      el("div", { class: "lf-row2" },
+        field("replicates / task", reps, `How many times each task is repeated (a cheap sanity test might use 2, a final one 10). The mutation run used ${run.replicates ?? "?"}.`),
+        field("parallel cells (concurrency)", conc, `How many task cells run at the same time. The mutation run used ${spec.concurrency ?? ctx.store.cfg?.concurrency ?? "?"}.`)),
+      g.disabled ? el("div", { class: "lf-status err" }, "✗ " + g.why) : null,
+      start, status),
+  ], null);
+}
+
+// ── the "all settings" popup (title card → ⚙ all settings) ──────────────────────
+// Every setting the run was launched with, read from the run row + its launch spec (launch_json —
+// absent on legacy runs, whose fields show "—"). Pure display: nothing here mutates the run.
+function openDetailsDrawer(ctx) {
+  const run = ctx.store.run?.run;
+  if (!run) return;
+  let spec = {};
+  try { spec = JSON.parse(run.launch_json ?? "{}") || {}; } catch {}
+  let sopts = {};
+  try { sopts = JSON.parse(run.strategy_opts ?? "{}") || {}; } catch {}
+  let formula = null;
+  try { formula = run.formula_json ? JSON.parse(run.formula_json) : null; } catch {}
+  let weights = {};
+  try { weights = JSON.parse(run.weights_json ?? "{}") || {}; } catch {}
+  const models = run.models ? run.models.split(",") : (run.model ? [run.model] : []);
+  const hasSpec = !!run.launch_json;
+
+  const kv = (k, v, mono = false) => [
+    el("div", { class: "rd-k" }, k),
+    el("div", { class: mono ? "rd-v mono" : "rd-v" }, v == null || v === "" ? "—" : v),
+  ];
+  const section = (title, ...pairs) => el("div", { class: "dr-section" },
+    el("h4", {}, title), el("div", { class: "rd-grid" }, ...pairs));
+
+  // The score formula, one line per sign-carrying term; legacy runs (no formula_json) reconstruct the
+  // pre-v4 composite from their stored weights.
+  const termLine = (t) => `${Number(t.coefficient) >= 0 ? "+" : "−"} ${Math.abs(Number(t.coefficient))} · ${t.metric}${t.normalize && t.normalize !== "none" ? `  (÷ seed ${t.metric})` : ""}`;
+  const formulaLines = formula?.terms?.length
+    ? formula.terms.map(termLine).join("\n")
+    : `+ 1 · eval\n− ${weights.wCost ?? "?"} · cost  (÷ seed cost)\n− ${weights.wSteps ?? "?"} · steps  (÷ seed steps)`;
+
+  const OPT_LABEL = { width: "width (K candidates / round)", pool: "pool (N genomes)", children: "children (M / generation)", crossoverRate: "crossover rate" };
+  const stratPairs = [kv("strategy", run.strategy || "greedy")];
+  for (const [k, v] of Object.entries(sopts)) stratPairs.push(kv(OPT_LABEL[k] ?? k, String(v)));
+
+  ctx.openDrawer([
+    el("div", { class: "dr-top" },
+      el("div", { class: "dr-title" },
+        el("h3", {}, "Run settings"),
+        el("span", { class: `tc-status ${run.status === "complete" ? "complete" : run.status === "running" ? "running" : ""}` }, run.status || "?"))),
+    section("Run",
+      kv("run id", run.id, true),
+      kv("skill", run.skill_name),
+      kv("seed genome", run.seed_hash ? run.seed_hash.slice(0, 12) : null, true),
+      kv("seed dir", spec.skillDir),
+      kv("created", run.created_at ? fmtWhen(run.created_at) : null),
+      kv("ended", run.ended_at ? fmtWhen(run.ended_at) : null),
+      kv("round cap", run.rounds_target != null ? `${run.rounds_target + 1} rounds` : null)),
+    section("Suites",
+      kv("training (optimized on)", run.suite),
+      kv("validation (gate)", run.val ?? "(none — gates on the training suite)"),
+      kv("test (on-demand)", run.holdout)),
+    section("Models",
+      kv(models.length > 1 ? "eval models" : "eval model", models.join(", ") || null),
+      kv("mutator model", run.mutator_model)),
+    section("Strategy", ...stratPairs),
+    section("Score formula (keep / reject)",
+      kv("composite", el("pre", { class: "rd-formula" }, formulaLines)),
+      kv("min improvement", spec.minImprovement),
+      kv("noise gate (z)", spec.gateZ)),
+    section("Execution",
+      kv("replicates / task", run.replicates),
+      kv("max turns / cell", spec.maxTurns),
+      kv("concurrency", spec.concurrency),
+      kv("sandbox", hasSpec ? (spec.sandbox ?? "none") : null),
+      kv("baseline (no-skill floor)", hasSpec ? (spec.floor ? "on" : "off") : null),
+      kv("update meta skill every N rounds", (() => { const v = spec.metaSkillEvery ?? spec.distillEvery; return v != null ? (Number(v) === 0 ? "off" : String(v)) : null; })())),
+    hasSpec ? el("details", { class: "rd-raw" },
+      el("summary", {}, "raw launch spec (replayed by “add rounds”)"),
+      el("pre", {}, (() => { try { return JSON.stringify(spec, null, 2); } catch { return run.launch_json; } })())) : null,
+  ], null);
 }
 
 // ── round controller (live bar + inline ± / stop·resume on the OPEN run) ──────────
@@ -188,12 +298,14 @@ function roundBar(ctx, { runId, maxRound, cap, running, replayable }) {
 
   const fill = el("div", { class: `rc-fill${running ? " running" : done ? " done" : ""}`, style: `width:${pct.toFixed(1)}%` });
   const line = el("div", { class: "rc-line", style: `left:${pct.toFixed(1)}%` });
-  // Current-round label rides the leading edge: tucked INSIDE the fill once there's room, otherwise sitting
-  // just to its right on the track. Hidden once the bar is full (it would collide with the cap label).
-  const cur = maxRound >= cap ? null
-    : el("div", { class: `rc-cur ${pct >= 18 ? "inside" : "outside"}`, style: `left:${pct.toFixed(1)}%` }, `round ${dispRound(maxRound)}`);
-  const end = el("div", { class: "rc-end" }, `${total} round${total === 1 ? "" : "s"}`);
-  const bar = el("div", { class: "rc-bar", title: `round ${dispRound(maxRound)} — ${doneUnits} of ${total} rounds${running ? " · running" : ""}` }, fill, line, cur, end);
+  // ONE centered label (replaces the old leading-edge round label + right-end cap label, which overlapped
+  // as the fill neared the end): "X/Y rounds completed" while there's more to do, "Y rounds completed" once
+  // the run has finished all its rounds.
+  const label = done
+    ? `${total} round${total === 1 ? "" : "s"} completed`
+    : `${doneUnits}/${total} rounds completed`;
+  const text = el("div", { class: "rc-label" }, label);
+  const bar = el("div", { class: "rc-bar", title: `${doneUnits} of ${total} rounds${running ? " · running" : ""}` }, fill, line, text);
 
   const status = el("div", { class: "rc-status" });
   async function act(action) {
@@ -232,38 +344,64 @@ function roundBar(ctx, { runId, maxRound, cap, running, replayable }) {
 }
 
 // ── dynamic regions ───────────────────────────────────────────────────────────
+// One-line strategy summary for the meta grid: the search topology + its width/population numbers
+// (branching width K, population pool/children), parsed from the run row's strategy_opts JSON.
+function strategySummary(run) {
+  const s = run.strategy || "greedy";
+  let o = {};
+  try { o = JSON.parse(run.strategy_opts ?? "{}") || {}; } catch {}
+  if (s === "branching") return `branching · width ${o.width ?? "?"}`;
+  if (s === "population") return `population · pool ${o.pool ?? "?"} · ${o.children ?? "?"} children`;
+  return "greedy · width 1";
+}
+
 // Repaint only the title card's dynamic parts (the skeleton + launch buttons are built once). The launch
-// actions live in the static header, so they never flicker on the live poll.
+// actions live in the static header, so they never flicker on the live poll. Signature-gated: the grid
+// now holds a button (⚙ all settings), and an unconditional 1.5s rebuild could yank it mid-click.
 function updateBanner(ctx) {
   const titleEl = $("#tc-title"), statusEl = $("#tc-status"), metaEl = $("#tc-meta");
   if (!titleEl || !metaEl) return;
   const run = ctx.store.run?.run;
   if (!run) {
+    const noneSig = `none|${ctx.store.skills.length ? "picker" : "empty"}`;
+    if (metaEl.dataset.sig === noneSig) return;
+    metaEl.dataset.sig = noneSig;
     titleEl.textContent = ctx.store.skills.length ? "No run selected" : "No runs yet";
     statusEl.textContent = ""; statusEl.className = "tc-status";
     metaEl.innerHTML = "";
     metaEl.append(el("div", { class: "tc-empty" }, ctx.store.skills.length ? "Pick a run from the top-right, or start a fresh one with ▶ New run." : "Start one with ▶ New run."));
     return;
   }
+  const champ = run.champion;
+  const sig = [run.id, run.skill_name, run.status, run.suite, run.val, run.holdout, run.models, run.model,
+    run.mutator_model, run.strategy, run.strategy_opts, run.replicates,
+    champ ? `${champ.round}|${champ.composite}` : ""].join("|");
+  if (metaEl.dataset.sig === sig) return;
+  metaEl.dataset.sig = sig;
+
   titleEl.textContent = run.skill_name || "—";
   statusEl.textContent = run.status || "?";
   statusEl.className = `tc-status ${run.status === "complete" ? "complete" : run.status === "running" ? "running" : ""}`;
 
   // Round progress now lives in the round-controller bar (updateRoundBar), so it's dropped from this grid.
   const ms = run.models ? run.models.split(",") : (run.model ? [run.model] : []);
-  const champ = run.champion;
 
   const pair = (k, ...v) => el("div", { class: "tc-pair" }, el("span", { class: "tc-k" }, k), el("span", { class: "tc-v" }, ...v));
   const pairs = [
     pair("run", el("span", { class: "mono" }, run.id.slice(0, 12))),
     pair("suite", run.suite || "—"),
-    run.holdout ? pair("test suite", run.holdout) : null,
-    pair(ms.length > 1 ? "models" : "model", ms.map(shortModel).join(", ") || "—"),
+    run.val ? pair("validation suite (gate)", run.val) : null,
+    run.holdout ? pair("test suite (on-demand)", run.holdout) : null,
+    pair(ms.length > 1 ? "eval models" : "eval model", ms.map(shortModel).join(", ") || "—"),
+    pair("mutator model", run.mutator_model ? shortModel(run.mutator_model) : "—"),
+    pair("strategy", strategySummary(run)),
     pair("replicates", String(run.replicates ?? "—")),
     champ ? pair("champion", el("b", {}, `round ${dispRound(champ.round)}`), `  ·  comp ${f4(champ.composite)}`) : null,
   ].filter(Boolean);
   metaEl.innerHTML = "";
   for (const p of pairs) metaEl.append(p);
+  // "⚙ all settings" (formula, gate, execution knobs, launch spec) now lives in the round-controller row
+  // next to the runner buttons (see roundBar), not in this grid.
 }
 
 function updateLaunches(ctx) {
@@ -300,7 +438,16 @@ function updateTimeline(ctx) {
   const tl = $("#home-timeline"), cv = $("#home-curve");
   if (!tl || !cv) return;
   const detail = ctx.store.run;
-  if (!detail || !detail.attempts?.length) { tl.innerHTML = ""; cv.innerHTML = ""; tl.append(el("div", { class: "empty" }, "no rounds yet")); return; }
+  // The strip renders as soon as the run has ANY visible work — the solve phase and the no-skill
+  // baseline both predate round 1 (attempts), and a fresh --solve run spends its first minutes (or
+  // longer) demonstrating tasks before round 0 exists. Gating on attempts alone left that whole
+  // phase on "no rounds yet" — a just-started run looked dead.
+  const hasAny = detail && (detail.attempts?.length || detail.solve || detail.baseline);
+  if (!hasAny) {
+    tl.innerHTML = ""; cv.innerHTML = "";
+    tl.append(el("div", { class: "empty" }, detail?.run?.status === "running" ? "run starting…" : "no rounds yet"));
+    return;
+  }
 
   // Persistent scroll container: build the .tree ONCE and reuse it across live polls so its scrollLeft
   // (and any in-flight drag) survives. We reconcile cards by round rather than rebuilding the strip: an
@@ -310,9 +457,9 @@ function updateTimeline(ctx) {
   if (!tree) { tl.innerHTML = ""; tree = el("div", { class: "tree" }); wireDragScroll(tree); tl.append(tree); }
   // How many eval models this run covers — sizes each card's progress bar to span ALL models' cells.
   const modelCount = detail.run?.models ? detail.run.models.split(",").length : 1;
-  if (!dragging) reconcileCards(tree, detail.attempts, ctx, detail.baseline, modelCount); // mid-drag: leave cards as-is
+  if (!dragging) reconcileCards(tree, detail.attempts || [], ctx, detail.baseline, modelCount, detail.solve); // mid-drag: leave cards as-is
   cv.innerHTML = "";
-  cv.append(curve(detail.attempts, (round) => openNode(ctx, round), { suite: detail.run?.suite, tests: detail.testRuns, baseline: detail.baseline }));
+  cv.append(curve(detail.attempts, (round) => openNode(ctx, round), { suite: detail.run?.suite, valSuite: detail.run?.val, tests: detail.testRuns, baseline: detail.baseline }));
 }
 
 // ── the test timeline strip (under the mutation timeline) ──────────────────────
@@ -337,41 +484,57 @@ function updateTestTimeline(ctx) {
   }
   const modelCount = run?.models ? run.models.split(",").length : 1;
   const strip = el("div", { class: "tree test-tree" });
-  for (const t of tests) strip.append(testCard(t, { onClick: () => openTestDrawer(ctx, t.seq), modelCount }));
+  for (const t of tests) strip.append(testCard(t, { onClick: () => openTestDrawer(ctx, t.seq), modelCount, valSuite: run?.val ?? null }));
   host.append(strip);
 }
 
 // Diff the existing cards against the attempts by round: keep unchanged cards in place (so scrolling is
 // never interrupted), rebuild only those whose data changed, append new rounds, drop vanished ones. The
 // signature is the full attempt JSON plus the selected flag, so anything a card renders forces a rebuild.
-// The no-skill baseline (when present) is a fixed leading card BEFORE round 1, keyed "__baseline__".
+// The run's standalone leading cards — the solve phase ("__solve__") and the no-skill baseline
+// ("__baseline__") — sit in that fixed order BEFORE round 1; they are not rounds.
 // Test measurements are NOT folded in here — they live on the separate test timeline.
-function reconcileCards(tree, attempts, ctx, baseline, modelCount = 1) {
-  // Leading baseline card (standalone — not a round). Reconciled by its own signature so the live poll
-  // leaves it untouched when unchanged; offsets the round cards by one slot when present.
-  let offset = 0;
-  const existingBase = tree.querySelector('[data-round="__baseline__"]');
-  if (baseline) {
-    const sig = "base|" + JSON.stringify(baseline);
-    let card = existingBase;
-    if (!card || card.dataset.sig !== sig) {
-      const fresh = baselineCard(baseline, { onClick: () => openBaselineDrawer(ctx) });
-      fresh.dataset.round = "__baseline__"; fresh.dataset.sig = sig;
-      if (card) tree.replaceChild(fresh, card); else tree.insertBefore(fresh, tree.firstChild);
+function reconcileCards(tree, attempts, ctx, baseline, modelCount = 1, solve = null) {
+  // Leading standalone cards, each reconciled by its own signature so the live poll leaves an
+  // unchanged card untouched; together they offset the round cards by `leads.length` slots.
+  const leads = [];
+  // The run's own status rides the solve sig: a stopped run must repaint the card to "interrupted".
+  const runRunning = ctx.store.run?.run?.status === "running";
+  if (solve) leads.push({ key: "__solve__", sig: `solve|${runRunning}|` + JSON.stringify(solve), make: () => solveCard(solve, { onClick: () => openSolveDrawer(ctx), runRunning }) });
+  if (baseline) leads.push({ key: "__baseline__", sig: "base|" + JSON.stringify(baseline), make: () => baselineCard(baseline, { onClick: () => openBaselineDrawer(ctx), modelCount }) });
+  for (const key of ["__solve__", "__baseline__"]) {
+    if (!leads.some((l) => l.key === key)) tree.querySelector(`[data-round="${key}"]`)?.remove();
+  }
+  leads.forEach((l, i) => {
+    let card = tree.querySelector(`[data-round="${l.key}"]`);
+    if (!card || card.dataset.sig !== l.sig) {
+      const fresh = l.make();
+      fresh.dataset.round = l.key; fresh.dataset.sig = l.sig;
+      if (card) tree.replaceChild(fresh, card); else tree.insertBefore(fresh, tree.children[i] || null);
       card = fresh;
     }
-    if (tree.firstChild !== card) tree.insertBefore(card, tree.firstChild);
-    offset = 1;
-  } else if (existingBase) existingBase.remove();
+    if (tree.children[i] !== card) tree.insertBefore(card, tree.children[i] || null);
+  });
+  const offset = leads.length;
 
+  // Group by round FIRST: a branching/population round holds multiple sibling attempts (sequence 0..M-1)
+  // sharing a round number. One DOM element per ROUND (a single card for greedy, a cluster of sub-cards
+  // for siblings) — so the reconcile-by-round-key + scroll-preservation machinery below is unchanged; we
+  // just render a cluster instead of letting the last sibling overwrite the first. See lib/siblings.js.
+  const groups = groupRounds(attempts);
   const existing = new Map();
-  for (const child of Array.from(tree.children)) if (child.dataset.round !== "__baseline__") existing.set(child.dataset.round, child);
-  attempts.forEach((a, i) => {
-    const key = String(a.round);
-    const sig = JSON.stringify(a) + "|" + (selectedRound === a.round);
+  for (const child of Array.from(tree.children)) if (!child.dataset.round?.startsWith("__")) existing.set(child.dataset.round, child);
+  groups.forEach((g, i) => {
+    const key = String(g.round);
+    const isSel = selectedRound === g.round;
+    // Signature over ALL siblings + the selected sibling, so any child's change (or the selection moving
+    // between siblings) rebuilds this cluster and nothing else.
+    const sig = JSON.stringify(g.siblings) + "|" + (isSel ? selectedSeq ?? "*" : "");
     let card = existing.get(key);
     if (!card || card.dataset.sig !== sig) {
-      const fresh = nodeCard(a, { selected: selectedRound === a.round, onClick: () => openNode(ctx, a.round), modelCount });
+      const fresh = g.siblings.length > 1
+        ? clusterCard(g, { selectedSeq: isSel ? selectedSeq : null, onPick: (round, seq) => openNode(ctx, round, seq), modelCount })
+        : nodeCard(g.siblings[0], { selected: isSel, onClick: () => openNode(ctx, g.round, g.siblings[0].sequence ?? 0), modelCount });
       fresh.dataset.round = key; fresh.dataset.sig = sig;
       if (card) tree.replaceChild(fresh, card); // swap in place
       card = fresh; existing.set(key, fresh);
@@ -379,9 +542,9 @@ function reconcileCards(tree, attempts, ctx, baseline, modelCount = 1) {
     const at = tree.children[i + offset];
     if (at !== card) tree.insertBefore(card, at || null); // place/move into round order (after the baseline)
   });
-  const wanted = new Set(attempts.map((a) => String(a.round)));
+  const wanted = new Set(groups.map((g) => String(g.round)));
   for (const child of Array.from(tree.children)) {
-    if (child.dataset.round !== "__baseline__" && !wanted.has(child.dataset.round)) child.remove();
+    if (!child.dataset.round?.startsWith("__") && !wanted.has(child.dataset.round)) child.remove();
   }
 }
 
@@ -418,7 +581,8 @@ function wireDragScroll(tree) {
 }
 
 // ── node popup (shared with Lineage via components.openNodeDrawer) ──────────────
-function openNode(ctx, round) {
+function openNode(ctx, round, seq = null) {
   selectedRound = round;
-  openNodeDrawer(ctx, round);
+  selectedSeq = seq;
+  openNodeDrawer(ctx, round, seq);
 }

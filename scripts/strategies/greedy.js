@@ -1,7 +1,7 @@
 // Greedy hill-climb — today's algorithm, wrapped in the Strategy interface (design v4 §3.2). One
-// candidate per round rooted at the current incumbent; keep iff the composite delta clears the
-// paired-noise gate (gate.js — max(minImprovement, gateZ·SE); gateZ=0 restores the raw
-// minImprovement gate, the byte-parity target for §7 back-compat).
+// candidate per round rooted at the current incumbent; keep unless the composite delta falls below
+// the lenient paired-noise gate (gate.js — minImprovement − gateZ·SE, ties kept; gateZ=0 restores
+// the raw minImprovement gate, the byte-parity target for §7 back-compat).
 
 import { gateDecision } from "./gate.js";
 
@@ -31,8 +31,10 @@ export default {
     const r = results[0];
     if (!r) return { keeps: [], incumbentHash: ctx.incumbent.candidateHash, note: null, poolSnapshot: null };
     const g = gateDecision(r, ctx);
+    // note rides on the keep entry so loop.js persists it to attempts.note — the change history
+    // must show the mutator "kept as a statistical tie", not "won" (round-level note is console-only).
     return {
-      keeps: [{ index: 0, kept: g.kept }],
+      keeps: [{ index: 0, kept: g.kept, note: g.note }],
       incumbentHash: g.kept ? r.cand.hash : ctx.incumbent.candidateHash,
       note: g.note,
       poolSnapshot: null,

@@ -11,6 +11,19 @@ import { evaluate } from "./eval/evaluate.js";
 import { genomeDir } from "./genome.js";
 import { scoreEvaluation } from "./score.js";
 import { captureExcerpts } from "./eval/excerpt.js";
+import { reapOrphans } from "./reap.js";
+
+// An evaluation that settled with too few completed cells to be a trustworthy measurement (below
+// minEvalCompleteness after the automatic retry). Callers decide policy: the loop aborts the run for
+// seed/baseline evals and rejects the round for candidate evals; test-run marks the test failed. The
+// partial evaluation stays in the store and RESUMES (failed cells re-run) on the next request.
+export class EvalIncompleteError extends Error {
+  constructor(message, info = {}) {
+    super(message);
+    this.name = "EvalIncompleteError";
+    this.info = info;
+  }
+}
 
 // Reduce a list of per-model score records to their mean (eval/cost/steps/composite). The composite is
 // a linear combination, so the mean of per-model composites == composite of the per-model means.
@@ -27,6 +40,9 @@ export function makeEvaluator({ db, cfg, launcher, models, replicates, concurren
   // models[0] is NOT a primary: it only picks the untagged artifacts dir (path hygiene — the model is
   // also encoded in every cell's filename).
   const headlineModel = models[0];
+  // Below this completed-cell fraction an evaluation's survivor-mean is garbage (observed: a 5-of-30
+  // val eval becoming the seed baseline) → EvalIncompleteError instead of a silently-partial score.
+  const minCompleteness = cfg?.minEvalCompleteness ?? 0.9;
 
   // The per-cell DB settler — shared by the main evaluate() and the floor top-up.
   const onCellFor = (evalId) => (u) => {
@@ -36,9 +52,52 @@ export function makeEvaluator({ db, cfg, launcher, models, replicates, concurren
     else db.setCellStatus(evalId, cell, u.status);
   };
 
+  // Run an evaluation's outstanding cells and SETTLE it, with one automatic self-heal pass: if any
+  // cells failed (the 2026-07-08 mass-crash was host resource exhaustion), sweep leaked processes
+  // (reap.js — cheap battlefield-clearing before spending again; the job-object guards on every
+  // spawn are the primary containment) and retry just the failed cells ONCE, so transient
+  // mass-crashes and flaky single cells heal in-run instead of poisoning the scores. Warns loudly
+  // when the eval still settles 'partial'; REFUSES (EvalIncompleteError) when fewer than
+  // minCompleteness of its cells completed — a mean over that few survivors is not a measurement.
+  // Returns the finishEvaluation tallies.
+  async function runAndSettle(evalId, hash, s, mdl, conditions, workDir) {
+    const skipComplete = () =>
+      db.cellsFor(evalId)
+        .filter((c) => c.status === "complete")
+        .map((c) => ({ condition: c.condition, task: c.task, replicate: c.replicate }));
+    const opts = { model: mdl, replicates, concurrency, maxTurns, conditions, workDir, launcher, onCell: onCellFor(evalId) };
+    // While cells are in flight the eval row must read 'running' — a resumed 'partial' eval is then
+    // indistinguishable from a first-run one everywhere (dashboard live state, the openDb repair's
+    // "settled evals never have building cells" invariant, crash-resume semantics).
+    db.reopenEvaluation(evalId);
+    await evaluate(genomeDir(hash), s.dir, { ...opts, skip: skipComplete() });
+    let fin = db.finishEvaluation(evalId);
+    if (fin.failed > 0) {
+      console.log(`  ⚠ ${fin.failed}/${fin.total} cell(s) failed (${s.suiteId ?? s.split ?? "suite"} / ${mdl}) — sweeping orphans and retrying the failed cells once`);
+      reapOrphans();
+      db.reopenEvaluation(evalId);
+      await evaluate(genomeDir(hash), s.dir, { ...opts, skip: skipComplete() });
+      fin = db.finishEvaluation(evalId);
+    }
+    if (fin.failed > 0) {
+      console.warn(`  ⚠ evaluation ${evalId} settled PARTIAL: ${fin.complete}/${fin.total} cells complete — its mean covers only the completed cells; the failed cells re-run on the next request`);
+      if (fin.total > 0 && fin.complete / fin.total < minCompleteness) {
+        throw new EvalIncompleteError(
+          `evaluation ${evalId} (${s.suiteId ?? s.split ?? "suite"} / ${mdl}) is too incomplete to score: ` +
+            `${fin.complete}/${fin.total} cells complete (< ${Math.round(minCompleteness * 100)}% minimum). ` +
+            `Common cause: host resource exhaustion — check the cells' .failed markers (kept on disk for this eval) ` +
+            `and the excerpts table. The evaluation is kept and resumes (failed cells re-run) on the next request.`,
+          { evalId, ...fin }
+        );
+      }
+    }
+    return fin;
+  }
+
   // Evaluate ONE genome against ONE suite UNDER ONE model, persisting to the DB. Cache-hits a complete
-  // evaluation; resumes a 'running' one (re-runs only its not-yet-complete cells). Returns the evalId.
-  // `conditions` defaults to skill-only; the loop's no-skill floor adds 'control' at the seed.
+  // evaluation; resumes a 'running' or 'partial' one (re-runs only its not-yet-complete cells).
+  // Returns the evalId. `conditions` defaults to skill-only; the loop's no-skill floor adds 'control'
+  // at the seed.
   async function ensureEvaluated(hash, s, mdl = headlineModel, conditions = ["skill"]) {
     const identity = { genomeHash: hash, suiteId: s.suiteId, split: s.split, model: mdl, replicates };
     const found = db.completeEvaluation(identity);
@@ -51,8 +110,7 @@ export function makeEvaluator({ db, cfg, launcher, models, replicates, concurren
         const workDir = db.evaluationById(found.evalId).artifacts_dir
           ?? path.join(EVALS_DIR, `${hash.slice(0, 16)}__${s.suiteId ?? s.split ?? "default"}`);
         db.addCells(found.evalId, { model: mdl, replicates, conditions: missing, tasks: s.tasks.map((t) => t.id) });
-        await evaluate(genomeDir(hash), s.dir, { model: mdl, replicates, concurrency, maxTurns, conditions: missing, workDir, launcher, onCell: onCellFor(found.evalId), skip: [] });
-        db.finishEvaluation(found.evalId);
+        await runAndSettle(found.evalId, hash, s, mdl, missing, workDir);
       }
       return found.evalId;
     }
@@ -76,26 +134,12 @@ export function makeEvaluator({ db, cfg, launcher, models, replicates, concurren
         artifactsDir: workDir,
       });
 
-    // Resume: skip cells already 'complete' (re-run pending + previously-failed). A resumed 'running'
-    // eval whose cells predate a newly-requested condition also gains those cells here.
+    // Resume: skip cells already 'complete' (re-run pending + previously-failed). A resumed
+    // 'running'/'partial' eval whose cells predate a newly-requested condition also gains those
+    // cells here. runAndSettle throws EvalIncompleteError below minCompleteness — the excerpts
+    // capture and the prune are then skipped on purpose, so the failure's artifacts stay on disk.
     db.addCells(evalId, { model: mdl, replicates, conditions, tasks: s.tasks.map((t) => t.id) });
-    const skip = db
-      .cellsFor(evalId)
-      .filter((c) => c.status === "complete")
-      .map((c) => ({ condition: c.condition, task: c.task, replicate: c.replicate }));
-
-    await evaluate(genomeDir(hash), s.dir, {
-      model: mdl,
-      replicates,
-      concurrency,
-      maxTurns,
-      conditions,
-      workDir,
-      launcher,
-      onCell: onCellFor(evalId),
-      skip,
-    });
-    db.finishEvaluation(evalId);
+    await runAndSettle(evalId, hash, s, mdl, conditions, workDir);
     // Excerpt the worst rollout per failing task into the DB (pipeline §1) — must happen HERE,
     // after the cells settle but before the prune below deletes the transcripts they came from.
     try { captureExcerpts(db, evalId, { workDir, model: mdl, replicates }); } catch {}

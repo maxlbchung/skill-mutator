@@ -36,6 +36,24 @@ export function skillBody(skillDir) {
   return splitFrontmatter(text).body.trim();
 }
 
+// The frontmatter `description:` value — single-line, or a YAML folded/literal block
+// (`description: >` / `|` followed by indented lines, joined with spaces). null when absent.
+export function frontmatterDescription(fm) {
+  const lines = fm.split(/\r?\n/);
+  const i = lines.findIndex((l) => /^description:/.test(l));
+  if (i === -1) return null;
+  const head = lines[i].replace(/^description:\s*/, "").trim();
+  if (head && !/^[>|][+-]?$/.test(head)) return head;
+  const out = [];
+  for (let j = i + 1; j < lines.length && /^\s+\S/.test(lines[j]); j++) out.push(lines[j].trim());
+  return out.join(" ").trim() || null;
+}
+
+export function skillDescription(skillDir) {
+  const text = fs.readFileSync(path.join(skillDir, "SKILL.md"), "utf-8");
+  return frontmatterDescription(splitFrontmatter(text).fm);
+}
+
 // Locate the eval contract doc case-insensitively (eval.md / EVAL.md) so it resolves
 // on both case-sensitive and case-insensitive filesystems.
 export function findEvalDoc(evalDir) {

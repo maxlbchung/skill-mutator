@@ -1,18 +1,30 @@
 // The mutation step: a SINGLE agent makes one focused change. It reads the incumbent skill and the
-// rendered change history (so it learns from prior kept/rejected attempts), edits the skill into
-// outDir, and reports a JSON {summary, reasoning} describing what it changed and why. Driven by the
-// mutator binary behind SKILL_EVAL_MUTATOR_BIN (a deterministic fake for tests, or claude-mutator.mjs
-// which drives `claude -p` for real).
+// rendered change history (so it learns from prior kept/rejected attempts), edits the skill in place,
+// and reports a JSON {summary, reasoning} describing what it changed and why. Driven by the mutator
+// binary behind SKILL_EVAL_MUTATOR_BIN (a deterministic fake for tests, or claude-mutator.mjs which
+// drives `claude -p` for real).
 //
-//   <bin> mutate --in <incumbent> --out <candidate> --history <briefing.md> [--model <id>]
-//         [--feedback <file>] [--log <file>] [--ref <dir> ...]
-//   -> edits files in <candidate>, prints {"summary": "...", "reasoning": "..."} on the last line
-// --feedback is the critic's complaint on an in-round retry: <in> is then the agent's OWN previous (broken)
-// attempt and the agent fixes it in place rather than the round being abandoned.
-// --log is where a streaming mutator (claude-mutator) writes its live transcript (see below).
+// CONTAINMENT (design §7): everything the mutator may read or write is staged HOST-SIDE into one
+// per-mutate container before the agent spawns — the agent is never handed a path outside it, so a
+// sandbox needs exactly one bind and the readable surface is an explicit allowlist, not a "do not
+// look" instruction. The skill subdir is the ONLY writable tree; every staged reference is a
+// disposable read-only COPY (a misdirected write fails loudly and can never corrupt the genome
+// store or data/solve originals). The commit and the reference critic read ONLY <container>/skill.
 //
-// v2: the spawn is routed through the sandbox launcher (design §7) — the mutator agent is isolated by
-// policy (contamination control + containment), so what "run this command" means follows config.sandbox.
+//   <container>/
+//     skill/                  the base parent genome, copied in — the agent's cwd; what commits
+//     refs/parent-N/          read-only copies of additional merge parents (population crossover)
+//     solve/task-<t>.jsonl    read-only copies of the solve-phase transcripts named in the briefing
+//     briefing.md             the rendered change history (--history)
+//     feedback.md             the critic's complaint on an in-round retry (--feedback)
+//     mutate.log              the live transcript a streaming mutator writes (--log)
+//
+//   <bin> mutate --out <container>/skill --history <container>/briefing.md --log <container>/mutate.log
+//         [--model <id>] [--feedback <container>/feedback.md] [--ref <container>/refs/parent-N ...]
+//   -> edits files in --out IN PLACE (pre-staged; the bin copies nothing), prints
+//      {"summary": "...", "reasoning": "..."} on the last line
+// --feedback is the critic's complaint on an in-round retry: the skill dir is then the agent's OWN
+// previous (broken) attempt and the agent fixes it in place rather than the round being abandoned.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -28,47 +40,127 @@ export const MUTATOR_BIN = process.env.SKILL_EVAL_MUTATOR_BIN || "claude";
 const DEFAULT_TIMEOUT_MS = Number(process.env.SKILL_EVAL_MUTATE_TIMEOUT_MS) || 600000;
 const DEFAULT_HEARTBEAT_MS = Number(process.env.SKILL_EVAL_MUTATE_HEARTBEAT_MS) || 180000;
 
-// Shared with distill.js — both subcommands drive the same mutator binary.
+// Shared with meta-skill.js — both subcommands drive the same mutator binary.
 export function binInvocation(extra) {
   if (/\.(mjs|cjs|js)$/i.test(MUTATOR_BIN)) return { cmd: process.execPath, args: [MUTATOR_BIN, ...extra] };
   return { cmd: MUTATOR_BIN, args: extra };
 }
 
-export async function mutate(incumbentDir, outDir, { historyFile = null, model = null, timeoutMs = DEFAULT_TIMEOUT_MS, heartbeatMs = DEFAULT_HEARTBEAT_MS, launcher, feedback = null, refs = [] } = {}) {
-  if (!launcher) throw new Error("mutate(): opts.launcher is required");
-  fs.rmSync(outDir, { recursive: true, force: true });
-  // The transcript path (a SIBLING of outDir, so the rmSync above never clobbers it and it's not swept
-  // into the committed genome). Passed as --log so a streaming agent (claude-mutator) can write it LIVE —
-  // the key win is a timeout: the launcher force-kills the agent, so its buffered output never reaches us
-  // here, but the live-streamed file already holds claude's partial transcript. (An argument, not env —
-  // process-global env mutation was a footgun for any future parallel mutate.)
-  const logPath = `${outDir}.mutate.log`;
-  const extra = ["mutate", "--in", incumbentDir, "--out", outDir, "--log", logPath];
-  if (historyFile) extra.push("--history", historyFile);
-  if (model) extra.push("--model", model);
-  // v4 merge seam: each --ref hands the mutator an ADDITIONAL read-only parent genome dir to merge
-  // with the base (the working directory, --in). Repeatable — crossover passes one, a future N-parent
-  // strategy passes many. Ignored by greedy/branching (they pass none).
-  for (const r of refs) if (r) extra.push("--ref", r);
-  // Critic feedback for an in-round RETRY: the loop re-invokes mutate on the agent's own previous (broken)
-  // output with this complaint. Write it to a SIBLING file (never inside outDir, so it survives the rmSync
-  // above and isn't swept into the committed genome) and point the agent at it; absent on the first try.
-  const fbPath = feedback ? `${outDir}.feedback.md` : null;
-  if (fbPath) {
-    try { fs.writeFileSync(fbPath, String(feedback)); extra.push("--feedback", fbPath); } catch {}
+// The staged filename for one solve-phase transcript. Exported because it is a CONTRACT between the
+// briefing (loop.js renders "../solve/<name>" pointers) and the staging here — both sides must derive
+// the same name from the task id or the agent Reads a path that does not exist.
+export function solveStageName(task) {
+  return `task-${String(task).replace(/[^A-Za-z0-9._-]+/g, "_")}.jsonl`;
+}
+
+function* walkFiles(root) {
+  let entries;
+  try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch { return; }
+  for (const e of entries) {
+    const full = path.join(root, e.name);
+    if (e.isDirectory()) yield* walkFiles(full);
+    else if (e.isFile()) yield full;
   }
+}
+
+// Write-protect a staged file or tree (0o444 sets FILE_ATTRIBUTE_READONLY on Windows). This is the
+// weak-mutator guardrail: a misdirected Edit fails with a tool error the agent can course-correct on,
+// instead of silently landing on a scratch copy and wasting the round.
+function markReadOnly(p) {
+  let st;
+  try { st = fs.statSync(p); } catch { return; }
+  if (st.isFile()) { try { fs.chmodSync(p, 0o444); } catch {} return; }
+  for (const f of walkFiles(p)) { try { fs.chmodSync(f, 0o444); } catch {} }
+}
+
+// rm -rf that survives the read-only marks a PREVIOUS staging left behind: Node's rimraf usually
+// clears Windows' read-only attribute on EPERM itself, but a failure here would abort the round, so
+// fall back to explicitly re-opening the tree for writes and retrying once.
+function rmStaged(p) {
+  try { fs.rmSync(p, { recursive: true, force: true }); return; } catch {}
+  for (const f of walkFiles(p)) { try { fs.chmodSync(f, 0o666); } catch {} }
+  fs.rmSync(p, { recursive: true, force: true });
+}
+
+export async function mutate(baseSkillDir, containerDir, { historyFile = null, model = null, timeoutMs = DEFAULT_TIMEOUT_MS, heartbeatMs = DEFAULT_HEARTBEAT_MS, launcher, feedback = null, refs = [], solveTranscripts = [] } = {}) {
+  if (!launcher) throw new Error("mutate(): opts.launcher is required");
+
+  // ---- Stage the container (host-side, BEFORE the agent spawns — under a sandbox the agent's box
+  // holds only what this block put there).
+  rmStaged(containerDir);
+  const skillDir = path.join(containerDir, "skill");
+  fs.mkdirSync(skillDir, { recursive: true });
+  fs.cpSync(baseSkillDir, skillDir, { recursive: true });
+
+  // The live transcript (a sibling of skill/, so it is never swept into the committed genome). Passed
+  // as --log so a streaming mutator (claude-mutator) writes it LIVE — the key win is a timeout: the
+  // launcher force-kills the agent, so its buffered output never reaches us here, but the live-streamed
+  // file already holds claude's partial transcript. Also the watchdog's heartbeat file.
+  const logPath = path.join(containerDir, "mutate.log");
+  const extra = ["mutate", "--out", skillDir, "--log", logPath];
+
+  if (historyFile) {
+    const briefingPath = path.join(containerDir, "briefing.md");
+    try {
+      fs.copyFileSync(historyFile, briefingPath);
+      markReadOnly(briefingPath);
+      extra.push("--history", briefingPath);
+    } catch {}
+  }
+  if (model) extra.push("--model", model);
+
+  // v4 merge seam: each ref is an ADDITIONAL parent genome to merge with the base. Staged as a
+  // read-only COPY under refs/parent-N (numbering starts at 2 — the base in skill/ is parent 1), so
+  // the immutable genome store is never named in the prompt, let alone writable. Repeatable —
+  // population's crossover children pass one, an N-parent strategy may pass many; greedy/branching
+  // pass none.
+  const stagedRefs = [];
+  for (const [i, r] of refs.filter(Boolean).entries()) {
+    const dst = path.join(containerDir, "refs", `parent-${i + 2}`);
+    try {
+      fs.cpSync(r, dst, { recursive: true });
+      stagedRefs.push(dst);
+    } catch {}
+  }
+  if (stagedRefs.length) {
+    markReadOnly(path.join(containerDir, "refs"));
+    for (const d of stagedRefs) extra.push("--ref", d);
+  }
+
+  // Solve-phase demonstrations: the briefing lists "../solve/<name>" pointers (renderForAgent uses
+  // solveStageName for the same names); stage a read-only copy of each transcript to match. The
+  // data/solve originals stay retained for the dashboard but are never exposed to the agent.
+  const solveDir = path.join(containerDir, "solve");
+  let stagedSolve = 0;
+  for (const s of solveTranscripts) {
+    if (!s?.transcript_path) continue;
+    try {
+      fs.mkdirSync(solveDir, { recursive: true });
+      fs.copyFileSync(s.transcript_path, path.join(solveDir, solveStageName(s.task)));
+      stagedSolve++;
+    } catch {}
+  }
+  if (stagedSolve) markReadOnly(solveDir);
+
+  // Critic feedback for an in-round RETRY: the loop re-invokes mutate on the agent's own previous
+  // (broken) output with this complaint; absent on the first try.
+  if (feedback) {
+    const fbPath = path.join(containerDir, "feedback.md");
+    try {
+      fs.writeFileSync(fbPath, String(feedback));
+      markReadOnly(fbPath);
+      extra.push("--feedback", fbPath);
+    } catch {}
+  }
+
   const { cmd, args } = binInvocation(extra);
 
-  // heartbeatFile = the live transcript claude-mutator streams to: while it keeps growing the agent is
-  // making progress, so the launcher resets the (smaller) heartbeat; once it goes silent past heartbeatMs
-  // the launcher kills it — instead of waiting out the full initial timeoutMs on a stalled agent.
-  let result;
-  try {
-    result = await launcher.run(cmd, args, { timeoutMs, heartbeatMs, heartbeatFile: logPath });
-  } finally {
-    // The feedback file is transient (its text is already in the console log + the attempt note).
-    if (fbPath) { try { fs.rmSync(fbPath, { force: true }); } catch {} }
-  }
+  // cwd = the container: under sandbox "none" it merely sets the wrapper's cwd; under omnigent it is
+  // THE bind — the box contains the container and nothing else. heartbeatFile = the live transcript:
+  // while it keeps growing the agent is making progress, so the launcher resets the (smaller)
+  // heartbeat; once it goes silent past heartbeatMs the launcher kills it — instead of waiting out
+  // the full initial timeoutMs on a stalled agent.
+  const result = await launcher.run(cmd, args, { cwd: containerDir, timeoutMs, heartbeatMs, heartbeatFile: logPath });
   const { code, stdout, stderr, timedOut } = result;
 
   // Fallback transcript: only write it if the mutator did NOT stream one (a non-streaming bin like the
@@ -87,7 +179,7 @@ export async function mutate(incumbentDir, outDir, { historyFile = null, model =
     }
   }
 
-  const hasSkill = fs.existsSync(path.join(outDir, "SKILL.md"));
+  const hasSkill = fs.existsSync(path.join(skillDir, "SKILL.md"));
   const ok = code === 0 && hasSkill;
   let summary = null;
   let reasoning = null;
@@ -108,7 +200,7 @@ export async function mutate(incumbentDir, outDir, { historyFile = null, model =
     if (timedOut) reason = `mutate timed out (killed): no transcript progress within the ${Math.round(heartbeatMs / 1000)}s heartbeat (initial budget ${Math.round(timeoutMs / 1000)}s)${detail ? `: ${detail}` : ""}`;
     else if (code !== 0) reason = `mutate exited ${code}${detail ? `: ${detail}` : ""}`;
     else reason = `mutate exited 0 but wrote no SKILL.md${detail ? `: ${detail}` : ""}`;
-    reason += ` [see ${path.basename(outDir)}.mutate.log]`;
+    reason += ` [see ${path.basename(containerDir)}/mutate.log]`;
   }
-  return { ok, dir: outDir, summary, reasoning, reason };
+  return { ok, dir: skillDir, summary, reasoning, reason };
 }

@@ -9,7 +9,9 @@
 // Row-first, not row-last (design §5): insertEvaluation opens the evaluation 'running' AND seeds every
 // cell 'pending' in one transaction, so the dashboard animates real status transitions AND a crash is
 // recoverable from the same rows (resume re-runs only the not-yet-'complete' cells). An evaluation is
-// a cache hit only once finishEvaluation marks it 'complete'; a half-built one is resumed, never reused.
+// a cache hit only once finishEvaluation marks it 'complete' — which it earns only with EVERY cell
+// complete; one settled with failures is 'partial' and, like a half-built 'running' one, is resumed
+// (its failed cells re-run), never reused as a clean measurement.
 //
 // The DB indexes the bytes, it does not contain them (design §5): transcripts (stream.jsonl),
 // result.json, eval.log, prompts, and genome / cell file-trees stay on disk; every cells row resolves
@@ -25,6 +27,7 @@ const DDL = `
 CREATE TABLE IF NOT EXISTS runs (
   id            TEXT PRIMARY KEY,
   suite         TEXT,
+  val           TEXT,
   holdout       TEXT,
   model         TEXT,
   models        TEXT,
@@ -131,6 +134,25 @@ CREATE TABLE IF NOT EXISTS excerpts (
   excerpt   TEXT,
   PRIMARY KEY (eval_id, condition, task, replicate)
 );
+
+CREATE TABLE IF NOT EXISTS solutions (
+  run_id          TEXT NOT NULL,
+  task            TEXT NOT NULL,
+  attempt         INTEGER NOT NULL,
+  score           REAL,
+  score_sum       REAL,
+  total           INTEGER,
+  cost            REAL,
+  steps           INTEGER,
+  status          TEXT,
+  best            INTEGER NOT NULL DEFAULT 0,
+  evidence        TEXT,
+  transcript_path TEXT,
+  cell_dir        TEXT,
+  tests_json      TEXT,
+  created_at      TEXT,
+  PRIMARY KEY (run_id, task, attempt)
+);
 `;
 
 const nowIso = () => new Date().toISOString();
@@ -158,15 +180,23 @@ export function openDb(dbPath) {
   try { db.exec(`ALTER TABLE runs ADD COLUMN strategy TEXT`); } catch {}
   try { db.exec(`ALTER TABLE runs ADD COLUMN strategy_opts TEXT`); } catch {}
   try { db.exec(`ALTER TABLE runs ADD COLUMN formula_json TEXT`); } catch {}
-  // Migration: meta_md/meta_round — the run's distilled "meta skill" (pipeline §3): cross-round lessons
-  // about which KINDS of edits get kept/rejected on this suite, re-distilled from the full attempt log
-  // every cfg.distillEvery rounds. Kept OUTSIDE the genome (never evaluated, never in the skill hash);
-  // prepended to the mutator briefing. meta_round = the round it was last distilled at.
+  // Migration: val — the run's configured VALIDATION suite (train/val/test — a third on-demand suite
+  // slot alongside holdout/test). Never auto-run, same as holdout; just a label + a default for the
+  // dashboard's "Run test" picker. NULL on legacy runs (no validation suite was configured).
+  try { db.exec(`ALTER TABLE runs ADD COLUMN val TEXT`); } catch {}
+  // Migration: meta_md/meta_round — the run's "meta skill" (pipeline §3): cross-round lessons
+  // about which KINDS of edits get kept/rejected on this suite, rebuilt from the full attempt log
+  // every cfg.metaSkillEvery rounds. Kept OUTSIDE the genome (never evaluated, never in the skill hash);
+  // prepended to the mutator briefing. meta_round = the round it was last updated at.
   try { db.exec(`ALTER TABLE runs ADD COLUMN meta_md TEXT`); } catch {}
   try { db.exec(`ALTER TABLE runs ADD COLUMN meta_round INTEGER`); } catch {}
   // Migration: test_runs.replicates — a test run may use its OWN replicate count (e.g. a cheap 2-rep
   // sanity test vs a 10-rep final measurement). NULL on old rows → readers fall back to run.replicates.
   try { db.exec(`ALTER TABLE test_runs ADD COLUMN replicates INTEGER`); } catch {}
+  // Migration: solve_status — the one-time solve phase (the mutator model solving the train tasks
+  // itself; scripts/solve.js). NULL = never attempted (legacy / solve off), 'running' | 'complete' |
+  // 'aborted' (the mutator model never reached solveMinScore — the run was refused).
+  try { db.exec(`ALTER TABLE runs ADD COLUMN solve_status TEXT`); } catch {}
   // Migration: attempts.ref_hashes — the ADDITIONAL merge parents as a JSON array (["<hash>", …]),
   // generalizing the old single parent2_hash column so a strategy can merge from N parents. Existing
   // parent2_hash data is folded in so prior crossover rows keep their lineage metadata; the legacy
@@ -174,6 +204,23 @@ export function openDb(dbPath) {
   // they don't apply (fresh DBs have ref_hashes in the DDL and no parent2_hash column).
   try { db.exec(`ALTER TABLE attempts ADD COLUMN ref_hashes TEXT`); } catch {}
   try { db.exec(`UPDATE attempts SET ref_hashes = json_array(parent2_hash) WHERE parent2_hash IS NOT NULL AND ref_hashes IS NULL`); } catch {}
+
+  // Repair (2026-07-08, run 1ae925a825b04bcf): pre-fix finishEvaluation left cells stuck at
+  // 'building'/'grading' when a pool worker died (the row never settled, so the dashboard showed
+  // them "still running" forever) and marked evaluations 'complete' regardless of failures (a
+  // 5-of-30-cells eval silently became a clean-looking baseline). Settle non-terminal cells of any
+  // settled (non-'running') evaluation, then demote 'complete' evaluations that have non-complete
+  // cells to 'partial' — the resumable settled-with-failures state finishEvaluation now writes.
+  // Idempotent (matches 0 rows once repaired); never touches live ('running') evaluations, so it is
+  // safe on every open even while a loop is mid-eval.
+  try {
+    db.exec(`UPDATE cells SET status = 'failed'
+              WHERE status IN ('pending', 'building', 'grading')
+                AND eval_id IN (SELECT id FROM evaluations WHERE status <> 'running')`);
+    db.exec(`UPDATE evaluations SET status = 'partial'
+              WHERE status = 'complete'
+                AND id IN (SELECT DISTINCT eval_id FROM cells WHERE status <> 'complete')`);
+  } catch {}
 
   // v4 attempts extension: siblings + crossover + population snapshot. SQLite can't alter a PK in place,
   // so if the existing table is on the old (run_id, round) PK we rebuild it — one-shot, transactional,
@@ -244,13 +291,14 @@ class Db {
     this.db
       .prepare(
         `INSERT OR REPLACE INTO runs
-           (id, suite, holdout, model, models, mutator_model, replicates, weights_json, seed_hash,
+           (id, suite, val, holdout, model, models, mutator_model, replicates, weights_json, seed_hash,
             status, launch_json, strategy, strategy_opts, formula_json, created_at, ended_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         run.id,
         run.suite ?? null,
+        run.val ?? null,
         run.holdout ?? null,
         run.model ?? null,
         run.models ? (Array.isArray(run.models) ? run.models.join(",") : run.models) : (run.model ?? null),
@@ -299,9 +347,9 @@ class Db {
     this.db.prepare(`UPDATE runs SET rounds_target = ? WHERE id = ?`).run(target, id);
   }
 
-  // The run's distilled meta skill (pipeline §3). Re-written wholesale each distillation — the lessons
-  // are re-derived from the full attempt log (never incrementally edited), so a wrong lesson can't
-  // persist past the next distillation.
+  // The run's meta skill (pipeline §3). Re-written wholesale on each update — the lessons are
+  // re-derived from the full attempt log (never incrementally edited), so a wrong lesson can't
+  // persist past the next update.
   setRunMeta(runId, metaMd, round) {
     this.db.prepare(`UPDATE runs SET meta_md = ?, meta_round = ? WHERE id = ?`).run(metaMd ?? null, round ?? null, runId);
   }
@@ -490,13 +538,51 @@ class Db {
     });
   }
 
-  // Mark the evaluation complete; any cell still pending/null when it ends crashed → failed.
+  // Remove 'mutating' placeholder rows left by a crash. The loop opens a round's card row-first the
+  // moment the mutator starts (candidate_hash NULL + note 'mutating'); every live path REPLACEs it
+  // when the mutate ends, so a surviving placeholder means the process died mid-mutate. Deleting it
+  // restores today's crash semantics exactly: the resumed loop redoes that round. Real rows are
+  // never touched (they have a genome, or a real failure note).
+  clearStaleMutating(runId) {
+    this.db
+      .prepare(`DELETE FROM attempts WHERE run_id = ? AND candidate_hash IS NULL AND note = 'mutating'`)
+      .run(runId);
+  }
+
+  // Re-open an evaluation for a resume/retry pass: while its cells are being (re-)run it must read
+  // 'running' — both so every consumer treats a healing eval EXACTLY like a first-run one (the
+  // dashboard's live "grading n/total" state, the openDb stuck-cell repair's "non-running evals
+  // never have building cells" invariant), and so a crash mid-heal leaves the standard resumable
+  // state. finishEvaluation settles it back to 'complete'/'partial'.
+  reopenEvaluation(evalId) {
+    this.db.prepare(`UPDATE evaluations SET status = 'running' WHERE id = ?`).run(evalId);
+  }
+
+  // Settle the evaluation: any cell still in a non-terminal state when it ends crashed → failed
+  // (including 'building'/'grading' — a pool worker that died mid-cell must not leave a row that
+  // reads as "still running" forever). Status is earned, not declared: 'complete' ONLY when every
+  // cell completed; any failure settles it 'partial', which completeEvaluation treats as resumable
+  // (the failed cells re-run on the next request) and which score readers must not mistake for a
+  // clean measurement. Returns the tallies so callers can warn/retry/refuse.
   finishEvaluation(evalId) {
-    this.transaction(() => {
+    return this.transaction(() => {
       this.db
-        .prepare(`UPDATE cells SET status = 'failed' WHERE eval_id = ? AND (status IS NULL OR status = 'pending')`)
+        .prepare(
+          `UPDATE cells SET status = 'failed'
+            WHERE eval_id = ? AND (status IS NULL OR status IN ('pending', 'building', 'grading'))`
+        )
         .run(evalId);
-      this.db.prepare(`UPDATE evaluations SET status = 'complete' WHERE id = ?`).run(evalId);
+      const t = this.db
+        .prepare(
+          `SELECT COUNT(*) AS total,
+                  COALESCE(SUM(status = 'complete'), 0) AS complete,
+                  COALESCE(SUM(status = 'failed'), 0) AS failed
+             FROM cells WHERE eval_id = ?`
+        )
+        .get(evalId);
+      const status = t.failed > 0 ? "partial" : "complete";
+      this.db.prepare(`UPDATE evaluations SET status = ? WHERE id = ?`).run(status, evalId);
+      return { status, total: t.total, complete: t.complete, failed: t.failed };
     });
   }
 
@@ -505,6 +591,7 @@ class Db {
   // NOT be reused. Returns:
   //   { evalId, status:'complete', pendingCells:[] }      → cache hit (reuse, score directly)
   //   { evalId, status:'running',  pendingCells:[...] }   → resume (re-run only the unfinished cells)
+  //   { evalId, status:'partial',  pendingCells:[...] }   → resume (settled with failures — re-run them)
   //   null                                                → nothing to reuse/resume
   completeEvaluation({ genomeHash, suiteId = null, split = null, model, replicates }) {
     const find = (status) =>
@@ -519,12 +606,13 @@ class Db {
     const complete = find("complete");
     if (complete) return { evalId: complete.id, status: "complete", pendingCells: [] };
 
-    const running = find("running");
-    if (running) {
+    const resumable = find("running") ?? find("partial");
+    if (resumable) {
       const pendingCells = this.db
         .prepare(`SELECT condition, task, replicate FROM cells WHERE eval_id = ? AND status <> 'complete'`)
-        .all(running.id);
-      return { evalId: running.id, status: "running", pendingCells };
+        .all(resumable.id);
+      const { status } = this.db.prepare(`SELECT status FROM evaluations WHERE id = ?`).get(resumable.id);
+      return { evalId: resumable.id, status, pendingCells };
     }
     return null;
   }
@@ -568,11 +656,14 @@ class Db {
   runById(id) {
     return this.db.prepare(`SELECT * FROM runs WHERE id = ?`).get(id) ?? null;
   }
-  // Delete a run + its attempts (the change history). Evaluations / cells / tests / genomes are shared
-  // across runs (content-addressed cache + genome store), so they're deliberately NOT touched here.
+  // Delete a run + its attempts (the change history) + its solve-phase solutions (run-scoped rows;
+  // their on-disk artifacts under data/solve/<runId>/ are left alone, like evals/). Evaluations /
+  // cells / tests / genomes are shared across runs (content-addressed cache + genome store), so
+  // they're deliberately NOT touched here.
   deleteRun(runId) {
     this.transaction(() => {
       this.db.prepare(`DELETE FROM attempts WHERE run_id = ?`).run(runId);
+      this.db.prepare(`DELETE FROM solutions WHERE run_id = ?`).run(runId);
       this.db.prepare(`DELETE FROM runs WHERE id = ?`).run(runId);
     });
   }
@@ -642,6 +733,68 @@ class Db {
     return this.db
       .prepare(`SELECT task, replicate, excerpt FROM excerpts WHERE eval_id = ? AND condition = ? ORDER BY task`)
       .all(evalId, condition);
+  }
+
+  // ---- solutions (solve-phase demonstrations) --------------------------------
+
+  // One row per (run, task, solve attempt): the mutator model's own graded rollout on a train task.
+  // `evidence` is the condensed thinking-preserving demonstration blob shown in the briefing;
+  // `transcript_path` / `cell_dir` point at the RETAINED artifacts (data/solve/… is never pruned) the
+  // mutator agent can Read on demand.
+  saveSolution(runId, s) {
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO solutions
+           (run_id, task, attempt, score, score_sum, total, cost, steps, status, best,
+            evidence, transcript_path, cell_dir, tests_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        runId,
+        s.task,
+        s.attempt,
+        s.score ?? null,
+        s.scoreSum ?? null,
+        s.total ?? null,
+        s.cost ?? null,
+        s.steps ?? null,
+        s.status ?? null,
+        s.evidence ?? null,
+        s.transcriptPath ?? null,
+        s.cellDir ?? null,
+        s.tests ? JSON.stringify(s.tests) : null,
+        nowIso()
+      );
+  }
+
+  solutionsFor(runId) {
+    return this.db.prepare(`SELECT * FROM solutions WHERE run_id = ? ORDER BY task, attempt`).all(runId);
+  }
+
+  // Re-derive the per-task `best` flags: the highest-scoring attempt wins, ties → the EARLIEST
+  // attempt (a NULL score never beats a real one). Recomputed wholesale after every solve attempt.
+  markBestSolutions(runId) {
+    this.transaction(() => {
+      this.db.prepare(`UPDATE solutions SET best = 0 WHERE run_id = ?`).run(runId);
+      this.db
+        .prepare(
+          `UPDATE solutions SET best = 1
+            WHERE run_id = ?
+              AND attempt = (SELECT s2.attempt FROM solutions s2
+                              WHERE s2.run_id = solutions.run_id AND s2.task = solutions.task
+                              ORDER BY COALESCE(s2.score, -1) DESC, s2.attempt ASC LIMIT 1)`
+        )
+        .run(runId);
+    });
+  }
+
+  // One row per task — the best attempt (markBestSolutions flags). The briefing's demonstration set.
+  bestSolutions(runId) {
+    return this.db.prepare(`SELECT * FROM solutions WHERE run_id = ? AND best = 1 ORDER BY task`).all(runId);
+  }
+
+  setSolveStatus(runId, status) {
+    this.db.prepare(`UPDATE runs SET solve_status = ? WHERE id = ?`).run(status ?? null, runId);
   }
 
   // A compact roll-up of an evaluation for the dashboard: cell statuses + the skill-cell means.

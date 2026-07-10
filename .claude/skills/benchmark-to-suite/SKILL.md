@@ -78,8 +78,9 @@ validation.
 
 ## Launch
 
-Iterate with the lite suites, report with the full ones. Val is the holdout the loop sees
-between rounds; the test suites stay untouched until a final, one-shot measurement — repeated
-peeking at test turns it into a second validation set.
+Iterate with the lite suites, report with the full ones. Train (`--suite`) is the mutator's
+evidence; val (`--val`, required + distinct) ranks candidates and gates KEEP/REJECT each round;
+the test suites stay untouched until a final, one-shot measurement — repeated peeking at test
+turns it into a second validation set.
 
-`node scripts/loop.js --skill-dir skills/<name> --suite <prefix>-train-lite --holdout <prefix>-val-lite`
+`node scripts/loop.js --skill-dir skills/<name> --suite <prefix>-train-lite --val <prefix>-val-lite --holdout <prefix>-test-lite`
