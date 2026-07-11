@@ -190,9 +190,16 @@ DATA = os.path.join(HERE, "data")
 EVAL = os.path.normpath(os.path.join(HERE, "..", "eval"))
 
 # Tasks per suite, honoring the 2:1:7 train:val:test ratio at both sizes: lite ~30 tasks
-# total, full ~300. If the instance pool is smaller than the full total, scale ALL full
-# counts down proportionally (keep the ratio) rather than exhausting one split's window.
-FULL = {"train": 60, "val": 30, "test": 210}
+# total; the full build targets a size tier — small ~100, medium ~200, large ~300. Pick the
+# largest tier the pool supports (~100-instance pools are fine: use small). If the pool is
+# smaller than even the small total, scale ALL counts down proportionally (keep the ratio)
+# rather than exhausting one split's window.
+TIERS = {
+    "small":  {"train": 20, "val": 10, "test": 70},
+    "medium": {"train": 40, "val": 20, "test": 140},
+    "large":  {"train": 60, "val": 30, "test": 210},
+}
+FULL = TIERS["large"]  # TODO: pick the tier by pool size
 LITE = {"train": 6, "val": 3, "test": 21}
 
 # TODO: load raw data, filter to the uniform subset one grader can score, sort oldest→newest

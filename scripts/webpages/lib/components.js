@@ -65,6 +65,9 @@ export function stages(a, modelCount = 1) {
   // The last clause: on a val-gated run a SCORED attempt whose validation eval hasn't opened yet is
   // still mid-round (the seed writes its train scores BEFORE its val eval starts — row-first means the
   // val rows appear a beat later), so the card must keep its bar instead of flashing scores for a tick.
+  // But ONLY while the round is still live (accepted == null): once the gate has run (accepted set) the
+  // round is DONE, so it must show its scores — never sit forever on a full "N/N built" bar because the
+  // val eval rows couldn't be matched (e.g. a suite_id/replicates mismatch leaves valEvs empty).
   const settledUnscored = a.accepted === false && a.composite == null;
   return {
     total, built, graded, failed, done, active,
@@ -72,20 +75,28 @@ export function stages(a, modelCount = 1) {
     partial: [...evs, ...valEvs].some((ev) => ev?.status === "partial"),
     running: [...evs, ...valEvs].some((ev) => ev?.status === "running")
       || (a.composite == null && !mutateFailed && !criticFailed && !settledUnscored && evs.length < modelCount)
-      || (a.composite != null && !!a.val && !valEvs.length),
+      || (a.accepted == null && a.composite != null && !!a.val && !valEvs.length),
     mutateFailed, criticFailed,
   };
 }
 
 // One-line warning for an evaluation that settled with failed cells ('partial', or failures inside a
 // legacy 'complete' row): its means cover only the completed cells, and the failed cells re-run on
-// the next request for that genome+suite. Returns null when there is nothing to warn about.
-export function partialWarn(rollup, { cls = "cell-warn" } = {}) {
-  const failed = rollup?.byStatus?.failed ?? 0;
-  if (rollup?.status !== "partial" && !failed) return null;
-  const complete = rollup?.byStatus?.complete ?? 0;
+// the next request for that genome+suite. Returns null when there is nothing to warn about — in
+// particular while the eval row is still RUNNING (a mid-run 'failed' cell is retried when the eval
+// settles, so flagging it early cries wolf). Counts are scoped to the condition the caller displays
+// (same rule as cellGrid): the default keeps skill + unlabelled legacy cells; "control" keeps only
+// the no-skill floor's cells. The raw rollup byStatus/total span BOTH conditions (the floor's control
+// cells ride inside the seed's train eval), so using them here would blame a skill grid for control
+// failures and quote a baseline+round combined total.
+export function partialWarn(rollup, { cls = "cell-warn", condition = "skill" } = {}) {
+  if (!rollup || rollup.status === "running") return null;
+  const cells = (rollup.cells ?? []).filter((c) => (condition === "control" ? c.condition === "control" : c.condition !== "control"));
+  const failed = cells.filter((c) => c.status === "failed").length;
+  if (!failed) return null;
+  const complete = cells.filter((c) => c.status === "complete").length;
   return el("div", { class: cls, title: "the evaluation settled with failures — its failed cells re-run on the next request for this genome+suite" },
-    `⚠ partial evaluation — ${failed} of ${rollup?.total ?? "?"} cell(s) failed; scores cover the ${complete} completed cell(s) only`);
+    `⚠ partial evaluation — ${failed} of ${cells.length} cell(s) failed; scores cover the ${complete} completed cell(s) only`);
 }
 
 // The single unified build/grade progress bar (build and grade are one instant step, so one bar). Two
@@ -133,17 +144,21 @@ export function nodeCard(a, { selected = false, onClick, modelCount = 1, label =
     el("div", { class: "node-head" }, el("span", { class: "node-round" }, label ?? `round ${dispRound(a.round)}`), showBadge ? el("span", { class: `node-verdict ${v.vcls}` }, mutating ? "mutating" : v.label) : null),
     el("div", { class: "node-headline", title: headlineTitle }, headline));
 
-  // The card body is one of three mutually-exclusive states:
+  // The card body is one of these mutually-exclusive states:
   //   • errored     — a mutate failure / broken reference: an error line, no bar (nothing was evaluated).
-  //   • scored      — the round has a composite AND every eval it opened has settled: the eval + comp
-  //                   scores REPLACE the progress bar (once the eval is done the bar has served its
-  //                   purpose, so it's dropped, not left sitting full). The !running guard matters: a
-  //                   composite can exist while cells are still building (the seed writes its train
-  //                   scores BEFORE its validation eval runs), and scores must never show before the
-  //                   round's cells finish — the bar stays until completion.
-  //                   With a validation suite (a.val carries scores) the scores render as a small labelled
-  //                   train/val TABLE; without one, the classic two-cell layout is unchanged.
+  //   • scored      — the round has a score (a train composite, OR — for candidates rejected on the
+  //                   validation gate before their train eval runs, since train evals are deferred to
+  //                   validation-selected candidates — just a validation score) AND every eval it opened
+  //                   has settled: the scores REPLACE the progress bar (once the eval is done the bar has
+  //                   served its purpose, so it's dropped, not left sitting full). The !running guard
+  //                   matters: a composite can exist while cells are still building (the seed writes its
+  //                   train scores BEFORE its validation eval runs), and scores must never show before the
+  //                   round's cells finish — the bar stays until completion. With a validation suite the
+  //                   scores render as a small labelled train/val TABLE; without one, the classic layout.
+  //   • unscored    — a SETTLED round (the gate ran) that produced no score at all: a terminal note, never
+  //                   a live bar.
   //   • evaluating  — otherwise: the single unified build/grade progress bar.
+  const hasScore = a.composite != null || (a.val && a.val.eval != null);
   if (st.mutateFailed || st.criticFailed) {
     node.append(el("div", { class: "node-error", title: headlineTitle }, "⚠ error — open for details"));
   } else if (mutating) {
@@ -152,7 +167,7 @@ export function nodeCard(a, { selected = false, onClick, modelCount = 1, label =
     node.append(el("div", { class: "pbar-wrap" },
       el("div", { class: "pbar" }, el("div", { class: "pbar-fill mutating" })),
       el("div", { class: "pbar-cap" }, "mutating — open for the live transcript")));
-  } else if (a.composite != null && !st.running) {
+  } else if (hasScore && !st.running) {
     const dcls = (d) => (d > 0 ? "delta-pos" : d < 0 ? "delta-neg" : "");
     if (a.val && a.val.eval != null) {
       const sv = (val, delta) => el("span", { class: `nst-v ${dcls(delta)}` }, f4(val) + (delta != null && a.round !== 0 ? ` (${sd(delta)})` : ""));
@@ -167,12 +182,18 @@ export function nodeCard(a, { selected = false, onClick, modelCount = 1, label =
         ...cell("eval", f4(a.eval), a.d_eval, dcls(a.d_eval)),
         ...cell("comp", f4(a.composite), a.d_composite, dcls(a.d_composite))));
     }
+  } else if (a.accepted != null && !st.running) {
+    // Settled (the gate ran) but nothing scored — a reject that produced no train or validation score.
+    // Show a terminal note; a done round must never sit on a live progress bar.
+    node.append(el("div", { class: "node-headline dim" }, "not scored"));
   } else {
     node.append(progressBar(st));
   }
-  // A settled round whose eval kept failed cells: the scores above are means over the completed
-  // cells only (the eval row is 'partial' and self-heals on the genome's next request) — say so.
-  if (!st.running && !st.mutateFailed && !st.criticFailed && (st.partial || st.failed > 0)) {
+  // A settled round whose eval kept failed SKILL cells: the scores above are means over the completed
+  // cells only (the eval row is 'partial' and self-heals on the genome's next request) — say so. Keyed
+  // on st.failed (skill-only), not st.partial: an eval can be 'partial' purely from the no-skill
+  // floor's control-cell failures, which belong on the baseline card, not this round's.
+  if (!st.running && !st.mutateFailed && !st.criticFailed && st.failed > 0) {
     node.append(el("div", { class: "node-warn", title: "the evaluation settled with failed cells; scores are means over the completed cells only" },
       `⚠ ${st.failed} cell(s) failed — partial eval`));
   }
@@ -390,7 +411,7 @@ export function openBaselineDrawer(ctx) {
   for (const m of models) {
     const rollup = b.byModel[m]?.rollup;
     if (models.length > 1) sec.append(el("div", { class: "cells-model-h" }, shortModel(m)));
-    const warn = partialWarn(rollup);
+    const warn = partialWarn(rollup, { condition: "control" });
     if (warn) sec.append(warn);
     sec.append(rollup
       ? cellGrid(rollup, (evalId, c) => openCellDrawer(ctx, evalId, c, null, () => openBaselineDrawer(ctx)), { condition: "control" })
@@ -501,13 +522,22 @@ export function openTestDrawer(ctx, seq) {
 // All series are composite, so the legend just names them. opts = { suite, tests, baseline } supplies the
 // train suite name + runDetail.testRuns + runDetail.baseline. onPick(round) fires when a point is clicked;
 // an accepted round is a filled dot, a rejected one a hollow dot.
+// Which curve series the user has toggled OFF via the legend. Kept at module scope so the choice
+// survives the dashboard's 1.5s poll, which fully rebuilds the curve each tick — the rebuilt curve
+// reads this back to start hidden series hidden and mark their legend buttons "off". Keys are the
+// stable series names below ("train" / "val" / "test" / "floor"); only one curve is on screen at a
+// time (dashboard-only), so a single shared set is unambiguous.
+const hiddenSeries = new Set();
+
 export function curve(attempts, onPick, { suite, valSuite, tests, baseline } = {}) {
   const W = 600, H = 340, padL = 44, padR = 16, padT = 18, padB = 30, COLOR = "#3b82f6", VAL = "#a78bfa", TEST = "#f59e0b", FLOOR = "#94a3b8";
   // One point per round: a population round has multiple scored siblings that would otherwise plot at the
   // same x and zigzag the line — collapse each round to its representative (kept, else best-composite) one.
+  // Train evals are deferred to validation-selected candidates, so a rejected round carries ONLY a
+  // validation composite — scored on EITHER split keeps it on the x-axis (its val point still plots).
   const scoredByRound = new Map();
   for (const a of attempts) {
-    if (a.composite == null) continue;
+    if (a.composite == null && a.val?.composite == null) continue;
     if (!scoredByRound.has(a.round)) scoredByRound.set(a.round, []);
     scoredByRound.get(a.round).push(a);
   }
@@ -531,11 +561,6 @@ export function curve(attempts, onPick, { suite, valSuite, tests, baseline } = {
   // All series are composite — the legend distinguishes them by name alone. The validation / test /
   // baseline series are only advertised once there's actually something to show.
   const testSuites = [...new Set(testPts.map((p) => p.suite))];
-  const legend = el("div", { class: "curve-legend" },
-    el("span", {}, lineSwatch(COLOR), suite || "train"),
-    valPts.length ? el("span", {}, lineSwatch(VAL), `${valSuite || "validation"} (gate)`) : null,
-    testPts.length ? el("span", {}, diamondSwatch(TEST), `test (${testSuites.join(", ")})`) : null,
-    floor != null ? el("span", {}, dashSwatch(FLOOR), "no skill") : null);
   const rounds = pts.map((p) => p.round);
   const xs = [...rounds, ...testPts.map((p) => p.round)];
   const xmin = Math.min(...xs), xmax = Math.max(...xs, xmin + 1);
@@ -552,30 +577,36 @@ export function curve(attempts, onPick, { suite, valSuite, tests, baseline } = {
   }
   s.append(svg("line", { class: "axis", x1: padL, y1: padT, x2: padL, y2: H - padB }));
   for (const r of rounds) { const t = svg("text", { class: "tick", x: X(r), y: H - padB + 14, "text-anchor": "middle" }); t.textContent = dispRound(r); s.append(t); }
+  // One <g> per series, appended in z-order (floor under everything, test on top) so each can be shown
+  // or hidden as a unit from the legend. Gridlines/axis/ticks live directly on the svg and are never toggled.
+  const gFloor = svg("g", {}), gVal = svg("g", {}), gTrain = svg("g", {}), gTest = svg("g", {});
+  s.append(gFloor, gVal, gTrain, gTest);
   // No-skill floor: a flat dotted line across the plot (genome-independent, so no x dependence). Drawn
   // before the round line so the curve reads on top of it.
   if (floor != null) {
     const fl = svg("line", { class: "curve-floor", x1: padL, y1: Y(floor), x2: W - padR, y2: Y(floor), stroke: FLOOR, "stroke-width": 1.5, "stroke-dasharray": "2 5", "stroke-linecap": "round", opacity: 0.9 });
     const title = svg("title"); title.textContent = `no-skill baseline — composite ${f4(floor)} (bare agent, averaged across models)`; fl.append(title);
-    s.append(fl);
+    gFloor.append(fl);
   }
   // Validation line first (under the train line), so the headline train curve always reads on top.
   if (valPts.length) {
     const vpath = valPts.map((p, i) => `${i ? "L" : "M"}${X(p.round)},${Y(p.composite)}`).join(" ");
-    s.append(svg("path", { d: vpath, fill: "none", stroke: VAL, "stroke-width": 1.8, opacity: 0.85 }));
+    gVal.append(svg("path", { d: vpath, fill: "none", stroke: VAL, "stroke-width": 1.8, opacity: 0.85 }));
     for (const p of valPts) {
       const c = svg("circle", { class: "pt pt-val", cx: X(p.round), cy: Y(p.composite), r: 3.2, fill: p.accepted ? VAL : "#0f172a", stroke: VAL, "stroke-width": 1.4 });
       const title = svg("title"); title.textContent = `round ${dispRound(p.round)} — validation composite ${f4(p.composite)} (the KEEP/REJECT gate)`; c.append(title);
       if (onPick) { c.style.cursor = "pointer"; c.addEventListener("click", () => onPick(p.round)); }
-      s.append(c);
+      gVal.append(c);
     }
   }
-  const path = pts.map((p, i) => `${i ? "L" : "M"}${X(p.round)},${Y(p.composite)}`).join(" ");
-  s.append(svg("path", { d: path, fill: "none", stroke: COLOR, "stroke-width": 2, opacity: 0.9 }));
-  for (const p of pts) {
+  // Only train-scored rounds join the train line — a val-only (rejected) round would plot at y=null.
+  const trainPts = pts.filter((p) => p.composite != null);
+  const path = trainPts.map((p, i) => `${i ? "L" : "M"}${X(p.round)},${Y(p.composite)}`).join(" ");
+  gTrain.append(svg("path", { d: path, fill: "none", stroke: COLOR, "stroke-width": 2, opacity: 0.9 }));
+  for (const p of trainPts) {
     const c = svg("circle", { class: "pt", cx: X(p.round), cy: Y(p.composite), r: 3.8, fill: p.accepted ? COLOR : "#0f172a", stroke: COLOR, "stroke-width": 1.5 });
     if (onPick) { c.style.cursor = "pointer"; c.addEventListener("click", () => onPick(p.round)); }
-    s.append(c);
+    gTrain.append(c);
   }
   // Test-run composite scatter: points only (no path), a diamond in the test colour so it never reads as
   // part of the train composite line. Clickable to open the same round drawer.
@@ -583,8 +614,26 @@ export function curve(attempts, onPick, { suite, valSuite, tests, baseline } = {
     const d = svg("path", { class: "pt pt-test", d: diamond(X(p.round), Y(p.composite), 4.4), fill: TEST, stroke: "#0f172a", "stroke-width": 1 });
     const title = svg("title"); title.textContent = `round ${dispRound(p.round)} — ${p.suite || "test"} composite ${f4(p.composite)}`; d.append(title);
     if (onPick) { d.style.cursor = "pointer"; d.addEventListener("click", () => onPick(p.round)); }
-    s.append(d);
+    gTest.append(d);
   }
+  // Legend items are toggle buttons: clicking one shows/hides its whole series and remembers the choice
+  // in `hiddenSeries` so it sticks across live-poll rebuilds. Built after the groups so it can bind to them.
+  const legendItem = (key, swatch, label, group) => {
+    if (hiddenSeries.has(key)) group.style.display = "none";
+    const btn = el("button", { class: `legend-item${hiddenSeries.has(key) ? " off" : ""}`, type: "button", title: "show / hide this series" }, swatch, el("span", {}, label));
+    btn.addEventListener("click", () => {
+      const nowHidden = !hiddenSeries.has(key);
+      if (nowHidden) hiddenSeries.add(key); else hiddenSeries.delete(key);
+      group.style.display = nowHidden ? "none" : "";
+      btn.classList.toggle("off", nowHidden);
+    });
+    return btn;
+  };
+  const legend = el("div", { class: "curve-legend" },
+    legendItem("train", lineSwatch(COLOR), suite || "train", gTrain),
+    valPts.length ? legendItem("val", lineSwatch(VAL), `${valSuite || "validation"} (gate)`, gVal) : null,
+    testPts.length ? legendItem("test", diamondSwatch(TEST), `test (${testSuites.join(", ")})`, gTest) : null,
+    floor != null ? legendItem("floor", dashSwatch(FLOOR), "no skill", gFloor) : null);
   card.append(legend, s);
   return card;
 }
@@ -616,13 +665,23 @@ function diamond(cx, cy, r) {
   return `M${cx},${cy - r} L${cx + r},${cy} L${cx},${cy + r} L${cx - r},${cy} Z`;
 }
 
+// cost & steps are "lower is better", so a DECREASE (negative Δ) is the improvement and must read green.
+// eval & composite are "higher is better" and keep the natural sign. Returns the delta colour class,
+// blank for a null/zero Δ. Used by both score grids so the two views stay consistent.
+const LOWER_BETTER = new Set(["cost", "steps"]);
+function deltaCls(k, d) {
+  if (d == null || d === 0) return "";
+  const improved = LOWER_BETTER.has(k) ? d < 0 : d > 0;
+  return improved ? "delta-pos" : "delta-neg";
+}
+
 // The score & verdict table for a round (vs the incumbent it was compared against).
 export function scoreGrid(a) {
   const grid = el("div", { class: "score-grid" },
     el("span", { class: "h" }, ""), el("span", { class: "h" }, "value"), el("span", { class: "h" }, "Δ vs incumbent"));
   for (const k of ["eval", "cost", "steps", "composite"]) {
     grid.append(el("span", {}, k), el("span", { class: "mono" }, f4(a[k])),
-      el("span", { class: `mono ${a["d_" + k] > 0 ? "delta-pos" : a["d_" + k] < 0 ? "delta-neg" : ""}` }, a.round === 0 ? "—" : sd(a["d_" + k])));
+      el("span", { class: `mono ${deltaCls(k, a["d_" + k])}` }, a.round === 0 ? "—" : sd(a["d_" + k])));
   }
   return grid;
 }
@@ -636,11 +695,11 @@ export function scoreGridBoth(a) {
     el("span", { class: "h" }, ""),
     el("span", { class: "h" }, "train"), el("span", { class: "h" }, "Δ"),
     el("span", { class: "h", title: a.val?.suiteId ? `validation suite ${a.val.suiteId} — the KEEP/REJECT gate` : "the KEEP/REJECT gate" }, "validation"), el("span", { class: "h" }, "Δ"));
-  const dcell = (d) => el("span", { class: `mono ${d > 0 ? "delta-pos" : d < 0 ? "delta-neg" : ""}` }, a.round === 0 ? "—" : sd(d));
+  const dcell = (k, d) => el("span", { class: `mono ${deltaCls(k, d)}` }, a.round === 0 ? "—" : sd(d));
   for (const k of ["eval", "cost", "steps", "composite"]) {
     grid.append(el("span", {}, k),
-      el("span", { class: "mono" }, f4(a[k])), dcell(a["d_" + k]),
-      el("span", { class: "mono" }, f4(a.val?.[k])), dcell(a.val?.["d_" + k]));
+      el("span", { class: "mono" }, f4(a[k])), dcell(k, a["d_" + k]),
+      el("span", { class: "mono" }, f4(a.val?.[k])), dcell(k, a.val?.["d_" + k]));
   }
   return grid;
 }
@@ -655,7 +714,9 @@ export function cellGrid(ev, onCell, { condition = "skill" } = {}) {
   // share the same (task, replicate) coordinates as the skill cells — if mixed, they collide in byKey
   // below and (being unscored/pending) blank the skill cell out.
   const cells = ev.cells.filter((c) => (condition === "control" ? c.condition === "control" : c.condition !== "control"));
-  const tasks = [...new Set(cells.map((c) => c.task))].sort();
+  // Natural (numeric-aware) order so task2 sorts before task10 and bare numeric ids read 1,2,…,10 — a
+  // plain .sort() is lexicographic and interleaves them (1, 10, 11, 2, …).
+  const tasks = [...new Set(cells.map((c) => c.task))].sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true }));
   const reps = [...new Set(cells.map((c) => c.replicate))].sort((x, y) => x - y);
   const byKey = new Map(cells.map((c) => [`${c.task}\0${c.replicate}`, c]));
   const wrap = el("div", { class: "cellmx-wrap" });
@@ -827,7 +888,9 @@ export function openNodeDrawer(ctx, round, seq = null) {
   }
   // Score & verdict: train + validation side by side when the run gates on a validation suite (a.val),
   // else the classic single-suite grid — both compare against the incumbent this candidate was gated on.
-  if (a.composite != null) nodes.push(el("div", { class: "dr-section" }, el("h4", {}, "Score & verdict"),
+  // A candidate rejected on the validation gate has only a validation score (its train eval is deferred),
+  // so gate on either score, not just the train composite — otherwise the reject shows no scores at all.
+  if (a.composite != null || (a.val && a.val.eval != null)) nodes.push(el("div", { class: "dr-section" }, el("h4", {}, "Score & verdict"),
     a.val && a.val.eval != null ? scoreGridBoth(a) : scoreGrid(a)));
   // Per-model cell grids: one labelled matrix per model the RUN evaluates — not just the ones with a rollup
   // so far. Multi-model runs evaluate models one after another, so mid-run a model can still be pending; we

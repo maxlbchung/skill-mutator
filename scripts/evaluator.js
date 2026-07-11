@@ -36,6 +36,9 @@ export function averageScores(list) {
   return { eval: avg("eval"), cost: avg("cost"), steps: avg("steps"), composite: avg("composite"), n: f.length };
 }
 
+// `concurrency` is a number or a () => number getter: the loop passes a getter so the UI's live
+// override (runs.concurrency_override) is re-read before EVERY evaluation — a change applies at the
+// next evaluation, never mid-eval. test-run.js keeps passing a plain number.
 export function makeEvaluator({ db, cfg, launcher, models, replicates, concurrency, maxTurns, keep = false, formula }) {
   // models[0] is NOT a primary: it only picks the untagged artifacts dir (path hygiene — the model is
   // also encoded in every cell's filename).
@@ -65,7 +68,7 @@ export function makeEvaluator({ db, cfg, launcher, models, replicates, concurren
       db.cellsFor(evalId)
         .filter((c) => c.status === "complete")
         .map((c) => ({ condition: c.condition, task: c.task, replicate: c.replicate }));
-    const opts = { model: mdl, replicates, concurrency, maxTurns, conditions, workDir, launcher, onCell: onCellFor(evalId) };
+    const opts = { model: mdl, replicates, concurrency: typeof concurrency === "function" ? concurrency() : concurrency, maxTurns, conditions, workDir, launcher, onCell: onCellFor(evalId) };
     // While cells are in flight the eval row must read 'running' — a resumed 'partial' eval is then
     // indistinguishable from a first-run one everywhere (dashboard live state, the openDb repair's
     // "settled evals never have building cells" invariant, crash-resume semantics).

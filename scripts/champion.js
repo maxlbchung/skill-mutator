@@ -25,3 +25,23 @@ export function championAttempt(attempts) {
   }
   return null;
 }
+
+// The champion LINEAGE: every attempt that was the run's champion at some round, in round order from
+// the seed (round 0) to the current champion — championAttempt() replayed over each round prefix,
+// deduped by genome. This is what "test every round" means for the test runner: a round that kept the
+// incumbent introduces no new genome, so the distinct champions ARE the per-round test subjects (the
+// test curve is a step function between them). A leader that regains the title after a pool cull
+// keeps its first entry (its evaluation is content-addressed — re-listing it would measure nothing new).
+export function championLineage(attempts) {
+  const maxRound = attempts.reduce((m, a) => Math.max(m, a?.round ?? 0), 0);
+  const out = [];
+  const seen = new Set();
+  for (let r = 0; r <= maxRound; r++) {
+    const c = championAttempt(attempts.filter((a) => (a?.round ?? 0) <= r));
+    if (c?.candidate_hash && !seen.has(c.candidate_hash)) {
+      seen.add(c.candidate_hash);
+      out.push(c);
+    }
+  }
+  return out;
+}

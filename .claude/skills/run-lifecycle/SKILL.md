@@ -83,8 +83,9 @@ Consequences:
 
 ## Stopping and extending — never kill mid-round if you can avoid it
 
-The loop re-reads the run's round cap (`runs.rounds_target`) at every round boundary, so the
-clean controls are DB-side, via the dashboard server:
+The loop re-reads the run's round cap (`runs.rounds_target`) at every round boundary and its
+concurrency override (`runs.concurrency_override`) before every evaluation, so the clean controls
+are DB-side, via the dashboard server (both are also editable in the ⚙ all-settings drawer):
 
 ```sh
 # Stop after the current round finishes (no process killed, nothing corrupted):
@@ -94,6 +95,14 @@ curl -X POST http://localhost:5210/api/control -H "content-type: application/jso
   -d '{"action":"add","runId":"<id>","rounds":4}'
 # Lower the cap by N (floored at the current round):
   -d '{"action":"remove","runId":"<id>","rounds":2}'
+# Set the cap to an EXACT total (1-based display count, floored at rounds already run). Never spawns:
+# a live loop picks it up at the next round boundary, a stopped run keeps it for resume:
+  -d '{"action":"cap","runId":"<id>","rounds":10}'
+# Concurrency override (1–32): a live loop applies it from the NEXT evaluation (never mid-eval);
+# a stopped run applies it on resume. NULL until first set → the launch --concurrency/config value:
+  -d '{"action":"concurrency","runId":"<id>","value":8}'
+# Resume a stopped run toward its stored cap if rounds remain, else add one round (spends tokens):
+  -d '{"action":"resume","runId":"<id>"}'
 ```
 
 Killing the loop process instead is *recoverable* (resume re-runs unfinished cells) but wastes

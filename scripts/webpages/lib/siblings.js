@@ -26,9 +26,10 @@ export function groupRounds(attempts) {
 }
 
 // The one sibling that REPRESENTS a round wherever a single stand-in is needed (curve point, detail
-// default, picker label): the KEPT one if any, else the highest-composite scored one, else — when the
-// whole round failed to score (e.g. every child timed out) — the last sibling. Both the timeline card
-// and the detail page resolve through THIS, so they can never again disagree.
+// default, picker label): the KEPT one if any, else the highest-composite scored one, else the best
+// VALIDATION-scored one (train evals are deferred, so a rejected round has no train composite), else —
+// when the whole round failed to score (e.g. every child timed out) — the last sibling. Both the
+// timeline card and the detail page resolve through THIS, so they can never again disagree.
 export function representative(siblings) {
   const sibs = siblings ?? [];
   if (!sibs.length) return null;
@@ -36,5 +37,7 @@ export function representative(siblings) {
   if (kept) return kept;
   const scored = sibs.filter((s) => s.composite != null);
   if (scored.length) return scored.reduce((best, s) => (s.composite > best.composite ? s : best));
+  const valScored = sibs.filter((s) => s.val?.composite != null);
+  if (valScored.length) return valScored.reduce((best, s) => (s.val.composite > best.val.composite ? s : best));
   return sibs[sibs.length - 1];
 }

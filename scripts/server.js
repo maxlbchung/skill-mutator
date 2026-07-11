@@ -252,9 +252,14 @@ function runDetail(db, runId, cfg) {
     const evaluations = [];
     if (a.candidate_hash) {
       for (const mdl of runModels) {
+        // Prefer the run's OPTIMIZATION (train) suite; fall back ONLY to a legacy eval that predates
+        // suite_id tagging (suite_id IS NULL). The fallback must NEVER be unconstrained: an unqualified
+        // lookup returns the most-recent eval of ANY suite for this genome — which, on a --val run, is
+        // the VALIDATION eval (it runs after train). That both mislabels it as "train" and duplicates it
+        // against the validation section below. Named non-train suites (val / holdout / test) are excluded.
         const ev =
           db.evaluationFor({ genomeHash: a.candidate_hash, model: mdl, replicates: run.replicates, suiteId: run.suite }) ||
-          db.evaluationFor({ genomeHash: a.candidate_hash, model: mdl, replicates: run.replicates });
+          db.evaluationFor({ genomeHash: a.candidate_hash, model: mdl, replicates: run.replicates, suiteId: null });
         if (!ev) continue;
         const rollup = evalRollup(db, ev.id);
         evaluations.push({ model: mdl, rollup });
@@ -999,13 +1004,16 @@ function startLaunch(opts, cfg) {
   if (opts.additive) {
     if (!opts.runId) return { ok: false, error: "additive: pick a run to add rounds to" };
     const add = Math.floor(Number(opts.addRounds));
-    if (!(add >= 1)) return { ok: false, error: "additive: choose how many more rounds (≥ 1)" };
+    // addRounds 0 = "resume toward the ALREADY-raised cap" (the settings drawer sets the cap on a parked
+    // run without spending; ▶ resume then drives toward it) — only meaningful when rounds remain below it.
+    if (!(add >= 0)) return { ok: false, error: "additive: choose how many more rounds (≥ 0)" };
     const r = additiveSpec(CURRENT.db, opts.runId);
     if (!r.ok) return r;
     // Raise the cap monotonically. "Add" stacks on the CURRENT cap (so adding again mid-run accumulates),
     // falling back to the rounds already run for a legacy run that has no stored cap yet.
     const curTarget = CURRENT.db.roundsTarget(opts.runId);
     const newTarget = (curTarget != null ? curTarget : r.maxRound) + add;
+    if (add === 0 && newTarget <= r.maxRound) return { ok: false, error: "cap already reached — add rounds to continue" };
     CURRENT.db.bumpRoundsTarget(opts.runId, newTarget);
     if (runningLaunch()) {
       // A loop is alive — it picks up the higher cap on its next round. Don't spawn a second writer.
@@ -1023,7 +1031,8 @@ function startLaunch(opts, cfg) {
     opts = { ...r.spec, real: true, rounds: newTarget };
   } else if (opts.testRun) {
     // "Run test" (the on-demand test timeline): spawn `run.mjs --test-run <runId> --suite <suite>` to
-    // evaluate the run's CURRENT champion on the picked suite and append a test_runs row. Serialized
+    // evaluate the run's CHAMPION LINEAGE (seed → current champion; already-measured points are
+    // skipped, so it's incremental) on the picked suite, one test_runs row per lineage point. Serialized
     // with mutation by the same single-launch guard below ("no parallel testing and building") plus the
     // child's own run.status check (covers loops started outside this server).
     const run = CURRENT.db.runById(opts.testRun);
@@ -1264,13 +1273,22 @@ function restartAction() {
   return { ok: true, restarting: true };
 }
 
-// Round control (the dashboard's round-controller bar): adjust a run's round CAP (rounds_target) live.
+// Round control (the dashboard's round-controller bar + the settings drawer): adjust a run's live knobs.
 //   • add    — raise the cap by N; delegates to startLaunch (additive) so a finished run is also RESUMED.
 //   • remove — lower the cap by N, floored at the current round so work in progress isn't undone.
 //   • stop   — set the cap to the current round, so the loop finishes THIS round then stops before the next
 //              mutation. The loop re-reads the cap each iteration, so all three land at a clean round
 //              boundary — no second process, nothing killed mid-build. remove/stop only matter while a loop
 //              is alive to read the lowered cap; "add" also covers the not-running case by resuming.
+//   • resume — continue a stopped run toward its stored cap (set via "cap" below) if rounds remain,
+//              else add one round — so setting a cap while parked and pressing ▶ lands EXACTLY on it.
+//   • cap    — set the cap to an EXACT total (`rounds`, 1-based display count), floored at the rounds
+//              already run. Live loop: applies at the next round boundary. Parked run: persists, "resume"
+//              drives toward it. Does NOT itself resume anything (a settings edit must not spend tokens).
+//   • concurrency — set the run's cells-in-flight override (`value`; runs.concurrency_override). The loop
+//              re-reads it before every evaluation, so it applies at the next evaluation (never mid-eval)
+//              and persists for resume. Same "tiny control write" exception to the single-writer rule as
+//              rounds_target.
 function roundControl(opts, cfg) {
   const runId = opts.runId;
   if (!runId) return { ok: false, error: "pick a run" };
@@ -1284,6 +1302,34 @@ function roundControl(opts, cfg) {
   if (opts.action === "add") {
     if (!(n >= 1)) return { ok: false, error: "choose how many rounds to add (≥ 1)" };
     return startLaunch({ additive: true, runId, addRounds: n }, cfg); // raises cap + resumes if not running
+  }
+  if (opts.action === "resume") {
+    if (running) return { ok: false, error: "this run is already running" };
+    // Rounds left below the stored cap → resume toward it (addRounds 0); cap spent → the classic "+1".
+    return startLaunch({ additive: true, runId, addRounds: curTarget > maxRound ? 0 : 1 }, cfg);
+  }
+  if (opts.action === "cap") {
+    if (!(n >= 1)) return { ok: false, error: "round cap must be ≥ 1 round" };
+    const newTarget = Math.max(maxRound, n - 1); // display count → 0-based target, floored at work done
+    CURRENT.db.setRoundsTarget(runId, newTarget);
+    const floored = newTarget !== n - 1 ? ` (floored at round ${newTarget + 1} — already run)` : "";
+    return {
+      ok: true, action: "cap", runId, roundsTarget: newTarget,
+      message: running
+        ? `cap set to ${newTarget + 1} rounds${floored} — the loop picks it up at the next round boundary`
+        : `cap set to ${newTarget + 1} rounds${floored} — ▶ resume continues toward it`,
+    };
+  }
+  if (opts.action === "concurrency") {
+    const c = Math.floor(Number(opts.value));
+    if (!(c >= 1 && c <= 32)) return { ok: false, error: "concurrency must be 1–32" };
+    CURRENT.db.setConcurrencyOverride(runId, c);
+    return {
+      ok: true, action: "concurrency", runId, concurrency: c,
+      message: running
+        ? `concurrency set to ${c} — applies from the next evaluation`
+        : `concurrency set to ${c} — applies when the run resumes`,
+    };
   }
   if (opts.action === "remove") {
     if (!(n >= 1)) return { ok: false, error: "choose how many rounds to remove (≥ 1)" };

@@ -124,9 +124,12 @@ function buildPage(root, ctx, view) {
     el("div", { class: "ra-pickers" }, roundPicker, sibPicker, splitPicker)));
 
   // ── Score & verdict (top) — train + validation side by side when the run gates on a validation suite ──
+  // A candidate rejected on the validation gate has only a validation score (train evals are deferred to
+  // validation-selected candidates), so show the grid whenever EITHER a train composite or a validation
+  // score exists — a val-only reject is scored, not "not scored".
   root.append(el("div", { class: "section-head" }, "Score & verdict"));
-  if (a.composite != null) {
-    const hasVal = aVal && aVal.eval != null;
+  const hasVal = aVal && aVal.eval != null;
+  if (a.composite != null || hasVal) {
     root.append(el("div", { class: "ra-card", style: hasVal ? "max-width:720px" : "max-width:560px" },
       el("h4", {}, hasVal
         ? `Δ vs incumbent — train (${view.suiteBySplit?.train || "?"}) and validation (${valSuiteId || aVal.suiteId || "?"}); the KEEP / REJECT gate runs on validation`
@@ -274,7 +277,7 @@ function buildBaselinePage(root, ctx) {
     const rollup = b.byModel[m]?.rollup;
     const col = el("div", { class: "cells-col" });
     if (multiModel) col.append(el("div", { class: "cells-model-h" }, shortModel(m)));
-    const warn = partialWarn(rollup);
+    const warn = partialWarn(rollup, { condition: "control" });
     if (warn) col.append(warn);
     col.append(rollup
       ? cellGrid(rollup, (evalId, c) => openCellDrawer(ctx, evalId, c), { condition: "control" })
@@ -291,14 +294,16 @@ function headlineEval(rollup) {
   return cells.length ? cells.reduce((s, c) => s + c.score_sum / c.total, 0) / cells.length : null;
 }
 
-// A model's eval state on this split: 'ok' (≥1 scored skill cell), 'failed' (skill cells ran but every one
-// errored — nothing scored), or 'none' (no eval rollup at all). Drives the "eval failed" markers so a model
-// whose holdout errored shows as an empty column + tag instead of silently disappearing.
+// A model's eval state on this split: 'ok' (≥1 scored skill cell), 'failed' (the eval SETTLED with every
+// skill cell errored — nothing scored), 'running' (still evaluating, nothing scored YET — every fresh eval
+// starts here, so it must not read as failed), or 'none' (no eval rollup at all). Drives the "eval failed"
+// markers so a model whose holdout errored shows as an empty column + tag instead of silently disappearing.
 function evalState(rollup) {
   if (!rollup || !rollup.cells) return "none";
   const skill = rollup.cells.filter((c) => c.condition === "skill");
   if (!skill.length) return "none";
-  return skill.some((c) => c.status === "complete" && c.total > 0) ? "ok" : "failed";
+  if (skill.some((c) => c.status === "complete" && c.total > 0)) return "ok";
+  return rollup.status === "running" ? "running" : "failed";
 }
 
 // per-metric stats over an eval rollup's completed cells of one condition (skill default; "control"

@@ -129,9 +129,11 @@ function updateTestControls(ctx) {
 }
 
 // ── the "Run test" popup (title card → ▶ Run test) ─────────────────────────────
-// Configure and start an on-demand test of the CURRENT champion: suite (ONLY this skill's suites — the
-// server restricts the options), per-test replicates, and concurrency (how many task cells run at the
-// same time — rides to test-run.js as --concurrency). Replicates default to what the last test used
+// Configure and start an on-demand test of the CHAMPION LINEAGE (every round's champion from the seed
+// to the current one; lineage points already measured on the suite at this replicate count are skipped,
+// so re-testing after more rounds only computes the new champions): suite (ONLY this skill's suites —
+// the server restricts the options), per-test replicates, and concurrency (how many task cells run at
+// the same time — rides to test-run.js as --concurrency). Replicates default to what the last test used
 // (else the run's own count) so a deliberate "cheap sanity test at 2, final at 10" choice sticks;
 // concurrency defaults to what the mutation run used. State is read fresh at open time.
 function openTestLaunchDrawer(ctx) {
@@ -154,7 +156,7 @@ function openTestLaunchDrawer(ctx) {
       ? options.map((o) => el("option", { value: o.value, ...(o.value === preferred ? { selected: "" } : {}) }, o.label))
       : [el("option", { value: "" }, "(no suites)")]));
   const reps = el("input", { type: "number", min: "1", max: "20", value: String(tests[tests.length - 1]?.replicates ?? run.replicates ?? 5) });
-  const conc = el("input", { type: "number", min: "1", max: "32", value: String(spec.concurrency ?? ctx.store.cfg?.concurrency ?? 6) });
+  const conc = el("input", { type: "number", min: "1", max: "32", value: String(run.concurrency_override ?? spec.concurrency ?? ctx.store.cfg?.concurrency ?? 6) });
   const status = el("div", { class: "lf-status" });
   const start = el("button", { class: "btn-primary", ...(g.disabled ? { disabled: "" } : {}), title: g.why, onclick: async () => {
     const n = Math.floor(Number(reps.value));
@@ -172,12 +174,12 @@ function openTestLaunchDrawer(ctx) {
 
   ctx.openDrawer([
     el("h3", {}, "Run test"),
-    el("div", { class: "sub" }, "Evaluate the CURRENT champion on a test suite. On-demand and report-only — the result is appended to the test timeline and never steers the search. This spends tokens."),
+    el("div", { class: "sub" }, "Measure the champion lineage — every round's champion from the seed to the current one — on a test suite, giving the full test curve. Points already measured at this replicate count are skipped, so re-testing after more rounds only computes the new champions. On-demand and report-only — results land on the test timeline and never steer the search. This spends tokens (one evaluation per new lineage point)."),
     el("div", { class: "lf-drawer" },
       field("test suite", sel, "Which suite to evaluate the current champion on. Only this skill's suites are offered."),
       el("div", { class: "lf-row2" },
         field("replicates / task", reps, `How many times each task is repeated (a cheap sanity test might use 2, a final one 10). The mutation run used ${run.replicates ?? "?"}.`),
-        field("parallel cells (concurrency)", conc, `How many task cells run at the same time. The mutation run used ${spec.concurrency ?? ctx.store.cfg?.concurrency ?? "?"}.`)),
+        field("parallel cells (concurrency)", conc, `How many task cells run at the same time. The mutation run used ${run.concurrency_override ?? spec.concurrency ?? ctx.store.cfg?.concurrency ?? "?"}.`)),
       g.disabled ? el("div", { class: "lf-status err" }, "✗ " + g.why) : null,
       start, status),
   ], null);
@@ -185,7 +187,8 @@ function openTestLaunchDrawer(ctx) {
 
 // ── the "all settings" popup (title card → ⚙ all settings) ──────────────────────
 // Every setting the run was launched with, read from the run row + its launch spec (launch_json —
-// absent on legacy runs, whose fields show "—"). Pure display: nothing here mutates the run.
+// absent on legacy runs, whose fields show "—"). Display-only EXCEPT the two live-adjustable knobs
+// (round cap, concurrency), which post a control action — see editNumber below.
 function openDetailsDrawer(ctx) {
   const run = ctx.store.run?.run;
   if (!run) return;
@@ -206,6 +209,31 @@ function openDetailsDrawer(ctx) {
   ];
   const section = (title, ...pairs) => el("div", { class: "dr-section" },
     el("h4", {}, title), el("div", { class: "rd-grid" }, ...pairs));
+
+  // The two LIVE-adjustable knobs (everything else in this drawer is fixed launch state). Posts a
+  // control action; the loop re-reads the round cap at every round boundary and the concurrency
+  // override before every evaluation, so a change lands safely whether the run is live (applies at
+  // the next boundary/evaluation) or stopped (persists — ▶ resume continues with it). The drawer is
+  // built once at open, so these inputs are never repainted by the live poll.
+  const editNumber = ({ value, min, max, action, field, title }) => {
+    const input = el("input", { class: "rd-edit", type: "number", min: String(min), max: String(max), value: value != null ? String(value) : null, title });
+    const status = el("div", { class: "rd-editmsg" });
+    const apply = async () => {
+      const v = Math.floor(Number(input.value));
+      if (!(v >= min && v <= max)) { status.textContent = `✗ must be ${min}–${max}`; status.className = "rd-editmsg err"; return; }
+      status.textContent = "working…"; status.className = "rd-editmsg";
+      try {
+        const res = await apiPost("/api/control", { runId: run.id, action, [field]: v });
+        status.textContent = (res.ok ? "✓ " : "✗ ") + (res.message ?? res.error ?? "");
+        status.className = res.ok ? "rd-editmsg ok" : "rd-editmsg err";
+        if (res.ok) ctx.reload(); // the round bar / banner repaint from fresh state on their next tick
+      } catch (e) { status.textContent = "✗ " + (e?.message || e); status.className = "rd-editmsg err"; }
+    };
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") apply(); });
+    return el("div", { class: "rd-editwrap" },
+      el("div", { class: "rd-editrow" }, input, el("button", { class: "rd-editbtn", onclick: apply }, "set")),
+      status);
+  };
 
   // The score formula, one line per sign-carrying term; legacy runs (no formula_json) reconstruct the
   // pre-v4 composite from their stored weights.
@@ -230,7 +258,11 @@ function openDetailsDrawer(ctx) {
       kv("seed dir", spec.skillDir),
       kv("created", run.created_at ? fmtWhen(run.created_at) : null),
       kv("ended", run.ended_at ? fmtWhen(run.ended_at) : null),
-      kv("round cap", run.rounds_target != null ? `${run.rounds_target + 1} rounds` : null)),
+      kv("round cap", editNumber({
+        value: run.rounds_target != null ? run.rounds_target + 1 : null,
+        min: 1, max: 999, action: "cap", field: "rounds",
+        title: "Total rounds to run. Live run: picked up at the next round boundary. Stopped run: persists — ▶ resume continues toward it.",
+      }))),
     section("Suites",
       kv("training (optimized on)", run.suite),
       kv("validation (gate)", run.val ?? "(none — gates on the training suite)"),
@@ -246,7 +278,11 @@ function openDetailsDrawer(ctx) {
     section("Execution",
       kv("replicates / task", run.replicates),
       kv("max turns / cell", spec.maxTurns),
-      kv("concurrency", spec.concurrency),
+      kv("concurrency", editNumber({
+        value: run.concurrency_override ?? spec.concurrency,
+        min: 1, max: 32, action: "concurrency", field: "value",
+        title: `How many task cells run at once. Launched with ${spec.concurrency ?? "?"}. Live run: applies from the next evaluation (never mid-eval). Stopped run: applies on resume.`,
+      })),
       kv("sandbox", hasSpec ? (spec.sandbox ?? "none") : null),
       kv("baseline (no-skill floor)", hasSpec ? (spec.floor ? "on" : "off") : null),
       kv("update meta skill every N rounds", (() => { const v = spec.metaSkillEvery ?? spec.distillEvery; return v != null ? (Number(v) === 0 ? "off" : String(v)) : null; })())),
@@ -349,8 +385,8 @@ function roundBar(ctx, { runId, maxRound, cap, running, replayable, doneRounds =
     ? el("button", { class: "rc-btn stop", title: "stop after this round", onclick: () => act("stop") }, "■")
     : el("button", {
         class: "rc-btn resume", disabled: replayable ? null : "",
-        title: replayable ? "resume — add a round and continue (spends tokens)" : "legacy run — restart with “New run” to resume",
-        onclick: () => act("add"),
+        title: replayable ? "resume — continue toward the cap, or add a round if it's already reached (spends tokens)" : "legacy run — restart with “New run” to resume",
+        onclick: () => act("resume"),
       }, "▶");
 
   return el("div", { class: "rc" },

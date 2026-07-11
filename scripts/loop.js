@@ -560,11 +560,23 @@ export async function runLoop() {
   const db = openDb(DB_PATH);
   fs.mkdirSync(EVALS_DIR, { recursive: true });
 
+  // Live concurrency, same seam as the round cap: the UI's override (runs.concurrency_override, the
+  // settings drawer) is re-read before every evaluation, so a change applies at the next evaluation —
+  // never mid-eval — and persists for resume. Falls back to the launch --concurrency/config value.
+  // (`runId` is declared below; the getter only runs once evaluations start, well after it exists.)
+  let concLast = concurrency;
+  const liveConcurrency = () => {
+    const o = db.concurrencyOverride(runId);
+    const eff = Number.isFinite(o) && o >= 1 ? o : concurrency;
+    if (eff !== concLast) { console.log(`  concurrency ${concLast} → ${eff} (settings override)`); concLast = eff; }
+    return eff;
+  };
+
   // The cached evaluator (evaluator.js — shared with the on-demand test runner): ensureEvaluated
   // cache-hits/resumes per (genome, suite, model, replicates); scoreAcrossModels reduces every selected
   // model's scores to the gate's AVERAGE. `conditions` defaults to skill-only; the round-0 seed-on-train
   // path passes ['skill','control'] when the no-skill floor is on (read back by floorReport).
-  const { scoreAcrossModels } = makeEvaluator({ db, cfg, launcher, models, replicates, concurrency, maxTurns, keep, formula });
+  const { scoreAcrossModels } = makeEvaluator({ db, cfg, launcher, models, replicates, concurrency: liveConcurrency, maxTurns, keep, formula });
 
   // Evidence for the briefing (pipeline §1): per-(task, test) mean scores of a genome's train
   // evaluations (the incumbent, a population child's pool parent, or a crossover merge parent),
@@ -702,7 +714,7 @@ export async function runLoop() {
   // the mutator model could not demonstrate the tasks, so there is nothing worth distilling.
   async function runSolvePhase() {
     if (!solveEnabled) return true;
-    const sv = await ensureSolved({ db, cfg, launcher, runId, seedHash, suite, mutatorModel, concurrency, maxTurns, solveAttempts, solveMinScore });
+    const sv = await ensureSolved({ db, cfg, launcher, runId, seedHash, suite, mutatorModel, concurrency: liveConcurrency(), maxTurns, solveAttempts, solveMinScore });
     if (!sv.ok) {
       console.error(`\n${sv.message}`);
       db.finishRun(runId, "failed");
@@ -1135,7 +1147,7 @@ export async function runLoop() {
   console.log(`\nchampion: round ${champ.round} ${champ.candidateHash.slice(0, 12)}  composite ${f4(champ.scores.composite)} (eval ${f4(champ.scores.eval)}, cost ${f4(champ.scores.cost)}, steps ${f4(champ.scores.steps)})`);
   console.log(`genome: ${genomeDir(champ.candidateHash)}`);
   console.log(`validation suite ${valName} (gate): champion validation composite ${f4(incumbentValScores?.composite)} (eval ${f4(incumbentValScores?.eval)}, cost ${f4(incumbentValScores?.cost)}, steps ${f4(incumbentValScores?.steps)})`);
-  if (holdout) console.log(`test suite ${holdoutName}: not evaluated — use the dashboard's "Run test" (or run.mjs --test-run ${runId} --suite ${holdoutArg}) to measure the champion on it.`);
+  if (holdout) console.log(`test suite ${holdoutName}: not evaluated — use the dashboard's "Run test" (or run.mjs --test-run ${runId} --suite ${holdoutArg}) to measure the champion lineage (seed → current champion) on it.`);
 
   db.finishRun(runId, "complete");
   db.close();

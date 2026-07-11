@@ -1,10 +1,15 @@
-// The on-demand test runner: evaluate a finished run's CURRENT champion on a user-chosen test suite.
-// The mutation loop never touches the test suite — testing happens only when you ask (the dashboard's
-// "Run test" button, or this CLI), so the test measurement can't steer the search and its spend is a
-// deliberate, separate act. Each invocation APPENDS one row to the run's test timeline (db.test_runs):
-// re-testing after more mutation rounds adds a new entry for the new champion; re-testing the same
-// champion on the same suite cache-hits the evaluation (no double spend) and still appends, recording
-// that you asked. Refuses while the run is still mutating — testing and mutating never run in parallel.
+// The on-demand test runner: evaluate a finished run's CHAMPION LINEAGE — every genome that was the
+// champion at some round, from the seed (round 0) to the current champion (championLineage) — on a
+// user-chosen test suite, giving the full test curve across rounds, not just the endpoint. Rounds that
+// kept the incumbent introduce no new genome, so the distinct champions are exactly the per-round test
+// subjects. The mutation loop never touches the test suite — testing happens only when you ask (the
+// dashboard's "Run test" button, or this CLI), so the test measurement can't steer the search and its
+// spend is a deliberate, separate act. Each lineage point APPENDS one row to the run's test timeline
+// (db.test_runs). INCREMENTAL: points that already have a completed test on this suite at this
+// replicate count are skipped, so re-testing after more mutation rounds computes only the new
+// champions; a different --replicates deliberately re-measures the whole lineage (evaluations are
+// content-addressed per replicate count, so same-count re-asks never re-spend). Refuses while the run
+// is still mutating — testing and mutating never run in parallel.
 //
 //   node run.mjs --test-run <runId> --suite <name|path> [--real] [--keep] [--replicates N]
 //        [--sandbox none|omnigent] [--concurrency N] [--max-turns N]
@@ -20,7 +25,7 @@ import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 import { loadConfig, assertModelPriced, DB_PATH } from "./config.js";
 import { openDb } from "./db.js";
-import { championAttempt } from "./champion.js";
+import { championLineage } from "./champion.js";
 import { makeLauncher } from "./sandbox/index.js";
 import { makeEvaluator } from "./evaluator.js";
 import { reapOrphans, startReapWatchdog } from "./reap.js";
@@ -85,14 +90,21 @@ export async function runTest() {
     formula = defaultCompositeFrom({ wCost: w.wCost ?? cfg.score.wCost, wSteps: w.wSteps ?? cfg.score.wSteps });
   }
 
-  // The champion: pool leader on population runs, last accepted otherwise (championAttempt has the
-  // rule) — the test must measure the genome the run actually reports as its winner.
-  const champ = championAttempt(db.attemptsFor(runId));
-  if (!champ) { console.error("this run has no champion yet (no accepted round with a genome)"); process.exit(1); }
-  if (!fs.existsSync(genomeDir(champ.candidate_hash))) {
-    console.error(`champion genome missing from the store: ${genomeDir(champ.candidate_hash)}`);
-    process.exit(1);
-  }
+  // The champion lineage: every genome that was the champion at some round, seed first (pool-leader
+  // rule on population runs, last-accepted otherwise — championLineage replays championAttempt over
+  // each round prefix). The current champion is its last entry.
+  const lineage = championLineage(db.attemptsFor(runId));
+  if (!lineage.length) { console.error("this run has no champion yet (no accepted round with a genome)"); process.exit(1); }
+
+  // Incremental: skip lineage points already measured on this suite at THIS replicate count (a
+  // completed test_runs row — failed/stale rows don't count, so a crashed pass resumes here).
+  const done = new Set(
+    db.testRunsFor(runId)
+      .filter((t) => t.suite_id === suiteId && t.status === "complete" && t.genome_hash
+        && Number(t.replicates ?? run.replicates) === replicates)
+      .map((t) => t.genome_hash)
+  );
+  const todo = lineage.filter((a) => !done.has(a.candidate_hash));
 
   // Per-model cost/steps refs from the CACHED seed train eval rows (pure DB reads — no re-eval, and no
   // need to re-resolve the train suite, whose original path may have moved). Always the RUN's replicate
@@ -106,25 +118,42 @@ export async function runTest() {
 
   const { scoreAcrossModels } = makeEvaluator({ db, cfg, launcher, models, replicates, concurrency, maxTurns, keep, formula });
 
-  console.log(`test run — run ${runId}  champion round ${champ.round} (${champ.candidate_hash.slice(0, 12)})`);
+  const last = lineage[lineage.length - 1];
+  console.log(`test run — run ${runId}  lineage: ${lineage.length} champion(s), seed → round ${last.round} (${last.candidate_hash.slice(0, 12)})  ·  ${lineage.length - todo.length} already measured, ${todo.length} to test`);
   console.log(`suite=${suiteId}  models=${models.join(", ")}  replicates=${replicates}  formula: ${proseFor(formula)}`);
+  if (!todo.length) {
+    console.log("nothing to do — every champion in the lineage already has a completed test on this suite at this replicate count.");
+    db.close();
+    return;
+  }
 
-  const seq = db.insertTestRun({ runId, suiteId, genomeHash: champ.candidate_hash, round: champ.round, replicates });
-  try {
-    const scored = await scoreAcrossModels(champ.candidate_hash, suite, refByModel);
-    db.finishTestRun(runId, seq, "complete");
-    const a = scored.avg;
-    console.log(`\ntest #${seq}: ${models.length > 1 ? "AVG " : ""}eval ${f4(a.eval)}  cost ${f4(a.cost)}  steps ${f4(a.steps)}  composite ${f4(a.composite)}`);
-    if (models.length > 1) for (const m of models) {
-      const x = scored.byModel[m];
-      if (x) console.log(`  ${m}: eval ${f4(x.eval)}  cost ${f4(x.cost)}  steps ${f4(x.steps)}  composite ${f4(x.composite)}`);
+  for (let i = 0; i < todo.length; i++) {
+    const att = todo[i];
+    if (!fs.existsSync(genomeDir(att.candidate_hash))) {
+      console.error(`  round ${att.round} (${att.candidate_hash.slice(0, 12)}): genome missing from the store — skipped`);
+      continue;
     }
-    const dTrain = champ.eval != null && a.eval != null ? a.eval - champ.eval : null;
-    if (dTrain != null) console.log(`champion train eval ${f4(champ.eval)} → test eval ${f4(a.eval)}  (gap ${(dTrain >= 0 ? "+" : "") + dTrain.toFixed(4)})`);
-  } catch (err) {
-    db.finishTestRun(runId, seq, "failed");
-    console.error(`test run failed: ${String(err?.message || err)}`);
-    process.exitCode = 1;
+    const seq = db.insertTestRun({ runId, suiteId, genomeHash: att.candidate_hash, round: att.round, replicates });
+    try {
+      const scored = await scoreAcrossModels(att.candidate_hash, suite, refByModel);
+      db.finishTestRun(runId, seq, "complete");
+      const a = scored.avg;
+      console.log(`\ntest #${seq} — round ${att.round} champion (${att.candidate_hash.slice(0, 12)}): ${models.length > 1 ? "AVG " : ""}eval ${f4(a.eval)}  cost ${f4(a.cost)}  steps ${f4(a.steps)}  composite ${f4(a.composite)}`);
+      if (models.length > 1) for (const m of models) {
+        const x = scored.byModel[m];
+        if (x) console.log(`  ${m}: eval ${f4(x.eval)}  cost ${f4(x.cost)}  steps ${f4(x.steps)}  composite ${f4(x.composite)}`);
+      }
+      const dTrain = att.eval != null && a.eval != null ? a.eval - att.eval : null;
+      if (dTrain != null) console.log(`  train eval ${f4(att.eval)} → test eval ${f4(a.eval)}  (gap ${(dTrain >= 0 ? "+" : "") + dTrain.toFixed(4)})`);
+    } catch (err) {
+      // A failure here is usually systemic (resource exhaustion, an eval below the completeness bar) —
+      // stop instead of cascading it across the rest of the lineage. The row stays non-'complete', so
+      // the next invocation resumes exactly here.
+      db.finishTestRun(runId, seq, "failed");
+      console.error(`test #${seq} (round ${att.round}) failed: ${String(err?.message || err)} — stopping; re-run the test to resume the remaining ${todo.length - i - 1} point(s)`);
+      process.exitCode = 1;
+      break;
+    }
   }
   db.close();
 }

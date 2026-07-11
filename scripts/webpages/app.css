@@ -275,8 +275,11 @@ main { margin: 0 auto; padding: 1.5rem 2rem 4rem; max-width: 1500px; }
 
 /* optimization curve */
 .curve-card { background: var(--panel); border-radius: .6rem; padding: 1rem 1.1rem; }
-.curve-legend { display: flex; gap: 1.2rem; margin-bottom: .4rem; font-size: .8rem; color: var(--muted); }
-.curve-legend span { display: inline-flex; align-items: center; gap: .35rem; }
+.curve-legend { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .4rem; font-size: .8rem; color: var(--muted); }
+.curve-legend .legend-item { display: inline-flex; align-items: center; gap: .35rem; padding: .2rem .5rem; border: 1px solid var(--line); border-radius: .4rem; background: transparent; color: inherit; font: inherit; font-size: .8rem; line-height: 1; cursor: pointer; user-select: none; transition: background .12s ease, opacity .12s ease; }
+.curve-legend .legend-item:hover { background: var(--line-soft); }
+.curve-legend .legend-item.off { opacity: .45; }
+.curve-legend .legend-item.off span { text-decoration: line-through; }
 .lg-dot { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
 svg.curve { width: 100%; height: auto; display: block; }
 .curve .axis { stroke: var(--line); stroke-width: 1; }
@@ -747,6 +750,17 @@ pre.log { background: #0b1220; border: 1px solid var(--line); border-radius: .45
 .rd-grid { display: grid; grid-template-columns: max-content 1fr; gap: .45rem 1.3rem; font-size: .85rem; }
 .rd-k { color: var(--dim); text-transform: uppercase; letter-spacing: .03em; font-size: .66rem; padding-top: .2rem; white-space: nowrap; }
 .rd-v { color: var(--text); min-width: 0; overflow-wrap: anywhere; }
+/* the two live-editable rows (round cap · concurrency): number input + set button + server verdict */
+.rd-editwrap { display: flex; flex-direction: column; gap: .3rem; }
+.rd-editrow { display: flex; align-items: center; gap: .4rem; }
+.rd-edit { width: 4.2rem; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: .4rem; padding: .28rem .45rem; font-size: .82rem; font-family: inherit; }
+.rd-edit:focus { outline: none; border-color: var(--run); }
+.rd-editbtn { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: .4rem; padding: .28rem .6rem; font-size: .78rem; font-family: inherit; cursor: pointer; }
+.rd-editbtn:hover { border-color: #475569; }
+.rd-editmsg { font-size: .74rem; color: var(--muted); }
+.rd-editmsg:empty { display: none; }
+.rd-editmsg.ok { color: var(--pass); }
+.rd-editmsg.err { color: var(--fail); }
 .rd-formula { margin: 0; font-size: .8rem; line-height: 1.55; background: var(--panel); border: 1px solid var(--line-soft); border-radius: .4rem; padding: .45rem .6rem; }
 .rd-raw { margin-top: 1.1rem; }
 .rd-raw > summary { cursor: pointer; font-size: .74rem; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; user-select: none; }

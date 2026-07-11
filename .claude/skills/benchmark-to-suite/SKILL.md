@@ -28,7 +28,11 @@ validation.
   the agent can't do, no hidden conventions.
 - **Headroom with gradient** — the subject model (see `config.json` `model`) should land
   mid-range at baseline, not ~0% or ~100%; the grader must emit continuous partial credit,
-  not just pass/fail, or the loop has no gradient.
+  not just pass/fail, or the loop has no gradient. The subject model is chosen per run
+  (haiku, sonnet, opus, or fable) — match the benchmark to a worker tier rather than
+  rejecting it outright: a bench that saturates for opus may be perfect for haiku, and a
+  frontier-difficulty bench that floors haiku may sit mid-band for opus/fable. Record the
+  intended tier in the suite.md prose.
 - **Uniform subset** — filter to instances one grader can score identically (e.g. LCB was
   filtered to stdin/stdout problems, dropping functional-call ones).
 
@@ -51,12 +55,15 @@ validation.
    - Deterministic end to end: no RNG, no timestamps; sort oldest→newest by a stable key,
      then `split_chrono` — the test window gets the newest / post-cutoff instances, where
      contamination resistance matters most.
-   - Sizes per suite honor the ratio at both scales: lite ≈ 30 tasks total (6/3/21), full
-     ≈ 300 (60/30/210). A pool smaller than the full total → scale all full counts down
-     proportionally, keeping the ratio; never exhaust one split's window to hit a quota.
-     Mind cost: each task costs replicates × rounds agent sessions, so full suites are for
-     one-shot measurement, not loop iteration. Build lite by `pick_evenly` over the FULL
-     suite's chosen instances (nested subset), never an independent draw.
+   - Sizes per suite honor the ratio at both scales: lite ≈ 30 tasks total (6/3/21); the
+     full build targets a size tier — **small ≈ 100 (20/10/70), medium ≈ 200 (40/20/140),
+     large ≈ 300 (60/30/210)**. Pick the largest tier the pool supports; ~100-instance
+     pools are fine (small tier — cipherbank shipped from a 262 pool). A pool smaller than
+     even the small total → scale counts down proportionally, keeping the ratio; never
+     exhaust one split's window to hit a quota. Mind cost: each task costs replicates ×
+     rounds agent sessions, so full suites are for one-shot measurement, not loop
+     iteration. Build lite by `pick_evenly` over the FULL suite's chosen instances (nested
+     subset), never an independent draw.
    - Difficulty quotas within each window, mid-heavy (headroom lives in medium problems);
      apply them when picking the full suite.
    - `model_files` = everything the agent sees (statement, samples); `grader_files` = answer

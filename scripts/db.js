@@ -175,6 +175,10 @@ export function openDb(dbPath) {
   // the higher cap (no second process) and a finished run is resumed toward it. NULL for legacy runs → the
   // loop falls back to its --rounds arg.
   try { db.exec(`ALTER TABLE runs ADD COLUMN rounds_target INTEGER`); } catch {}
+  // Migration: concurrency_override — live cells-in-flight override (the settings drawer), same seam as
+  // rounds_target: the loop re-reads it before every evaluation, so a change lands at the next evaluation
+  // (never mid-eval) and persists for resume. NULL = no override → the launch --concurrency/config value.
+  try { db.exec(`ALTER TABLE runs ADD COLUMN concurrency_override INTEGER`); } catch {}
   // v4 migration: strategy + strategy_opts + formula_json ride the run row so replay ("Add rounds") reproduces
   // both the search topology and the value function. NULL on legacy rows (greedy-composite default is implicit).
   try { db.exec(`ALTER TABLE runs ADD COLUMN strategy TEXT`); } catch {}
@@ -345,6 +349,16 @@ class Db {
   // the next round boundary — right before the next mutation. (bumpRoundsTarget only ever raises.)
   setRoundsTarget(id, target) {
     this.db.prepare(`UPDATE runs SET rounds_target = ? WHERE id = ?`).run(target, id);
+  }
+
+  // Live concurrency override (see the concurrency_override migration). NULL = no override.
+  concurrencyOverride(id) {
+    const r = this.db.prepare(`SELECT concurrency_override FROM runs WHERE id = ?`).get(id);
+    return r && r.concurrency_override != null ? r.concurrency_override : null;
+  }
+
+  setConcurrencyOverride(id, n) {
+    this.db.prepare(`UPDATE runs SET concurrency_override = ? WHERE id = ?`).run(n ?? null, id);
   }
 
   // The run's meta skill (pipeline §3). Re-written wholesale on each update — the lessons are

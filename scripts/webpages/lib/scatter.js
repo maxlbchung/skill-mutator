@@ -6,7 +6,7 @@
 // convex-hull outlines + centroid X marks. Rich hover tooltips for both points and centroids.
 //
 // renderScatter({ graph, side, caption? }, {
-//   points:   [{ group, series, label, sub, vals: { metricKey: number } }],
+//   points:   [{ group, series, label, sub, cluster?, vals: { metricKey: number } }],
 //   metrics:  [{ key, label, cat?, fmt?(v) }],
 //   seriesDefs: [{ key, label, color }],   // e.g. one per model; the "show" filter + cluster colours
 //   groupOrder: [groupKey…],               // stable order → stable colour/shape
@@ -15,6 +15,9 @@
 //   seriesLabel: "model",                  // label on the "show" filter toggle
 //   initial:  { x, y },
 // })
+// A point's `cluster` (when set) is the coarser identity the GROUP-facet clustering keys off, letting
+// several distinct groups (e.g. the same round across splits) collapse into one group-cluster. Defaults
+// to `group` when absent — colour/shape/legend still come from `group`.
 
 import { el } from "./util.js";
 import { dropdown, segToggle, markerShape, niceTicks, convexHull, colorAt, shapeAt } from "./charts.js";
@@ -90,7 +93,7 @@ function drawScatter({ cfg, area, cap, tip, legendBox, clusterLeg }) {
   const xDef = metrics.find((m) => m.key === state.x), yDef = metrics.find((m) => m.key === state.y);
 
   const allPts = points
-    .map((p) => ({ x: p.vals[state.x], y: p.vals[state.y], group: p.group, series: p.series, label: p.label, sub: p.sub, vals: p.vals }))
+    .map((p) => ({ x: p.vals[state.x], y: p.vals[state.y], group: p.group, series: p.series, cluster: p.cluster, label: p.label, sub: p.sub, vals: p.vals }))
     .filter((p) => p.x != null && Number.isFinite(p.x) && p.y != null && Number.isFinite(p.y));
   const setEmpty = (msg) => { area.innerHTML = `<div class="empty">${msg}</div>`; if (legendBox) legendBox.innerHTML = ""; if (clusterLeg) clusterLeg.innerHTML = ""; if (cap) cap.textContent = ""; };
   if (!allPts.length) return setEmpty("No cells have both metrics for this selection.");
@@ -180,7 +183,10 @@ function renderGroupLegend(box, groups, groupStyle, redraw) {
 function buildClusters(pts, xOf, yOf, { groupStyle, seriesColor, seriesDefs }) {
   const mode = state.cluster;
   const primary = seriesDefs[0]?.key;
-  const keyOf = mode === "group" ? (p) => p.group : mode === "series" ? (p) => p.series : (p) => `${p.group}|${p.series}`;
+  // The group facet clusters on `cluster` when a point supplies it (e.g. round, so a round's splits
+  // collapse into one cluster) and falls back to `group` otherwise.
+  const gkey = (p) => p.cluster ?? p.group;
+  const keyOf = mode === "group" ? gkey : mode === "series" ? (p) => p.series : (p) => `${gkey(p)}|${p.series}`;
   const groups = new Map();
   for (const p of pts) { if (!groups.has(keyOf(p))) groups.set(keyOf(p), []); groups.get(keyOf(p)).push(p); }
   const f = (v) => v.toFixed(1);
@@ -197,7 +203,7 @@ function buildClusters(pts, xOf, yOf, { groupStyle, seriesColor, seriesDefs }) {
     const meanX = mx / members.length, meanY = my / members.length, sx = xOf(meanX), sy = yOf(meanY), r = 6;
     const x = `<line x1="${f(sx - r)}" y1="${f(sy - r)}" x2="${f(sx + r)}" y2="${f(sy + r)}"/><line x1="${f(sx - r)}" y1="${f(sy + r)}" x2="${f(sx + r)}" y2="${f(sy - r)}"/>`;
     const ci = meta.length;
-    meta.push({ mode, color, group: sample.group, series: sample.series, count: members.length, meanX, meanY });
+    meta.push({ mode, color, group: gkey(sample), series: sample.series, count: members.length, meanX, meanY });
     centroids += `<g class="cluster-x" data-cidx="${ci}" stroke-linecap="round"><g stroke="#fff" stroke-width="4.6" stroke-opacity="0.7">${x}</g><g stroke="${color}" stroke-width="2.4">${x}</g><circle cx="${f(sx)}" cy="${f(sy)}" r="9" fill="transparent" stroke="none"/></g>`;
   }
   return { hulls, centroids, meta };
