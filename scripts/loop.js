@@ -5,8 +5,9 @@
 //             model's normalization reference.
 //   round r : a single agent (seeing the full change history + the per-model incumbent scores) makes
 //             ONE change -> a candidate genome. Reject if it breaks a reference (cheap, no eval).
-//             Otherwise evaluate it under EVERY selected model on the TRAINING suite (the mutator's
-//             evidence + the headline curve) and on the held-out VALIDATION suite. The composite is
+//             Otherwise evaluate it under EVERY selected model on the held-out VALIDATION suite.
+//             Validation ranks/gates every candidate; only selected candidates are then evaluated on
+//             TRAINING to produce the mutator's evidence + the headline curve. The composite is
 //             AVERAGED across the models (composite_m = eval_m - wCost·cost_m/seedCost_m -
 //             wSteps·steps_m/seedSteps_m, normalized per model). KEEP unless the AVERAGE composite is
 //             DECISIVELY worse — the lenient gate threshold is minImprovement − gateZ·SE of the PAIRED
@@ -125,6 +126,16 @@ const DIFF_MAX_LINES = 80;
 // EXCERPT_TASKS × that cap.
 const EXCERPT_TASKS = 3;
 
+// Validation decides which candidates are worth the training spend. Strategies return one keep entry
+// per validation-scored candidate; only entries marked `kept` need train scores/evidence. Exported as
+// a small policy seam so the cost-saving contract is directly testable without running real cells.
+export function trainingSelections(outcome, results) {
+  return (outcome?.keeps ?? [])
+    .filter((k) => k.kept)
+    .map((k) => ({ ...k, result: results[k.index] }))
+    .filter(({ result }) => result?.ok && !result.displayScored && !result.trainingError);
+}
+
 // Solve-phase demonstration budgets in the briefing: full evidence blobs (≤ SOLVE_EVIDENCE_MAX_CHARS
 // each, excerpt.js) inline for the SOLVE_EVIDENCE_TASKS tasks the incumbent loses the most points on;
 // every other task keeps a one-line ../solve/ pointer to the transcript copy mutate.js stages into
@@ -170,8 +181,7 @@ export function renderForAgent(attempts, incumbent, incumbentByModel, models, { 
   // Run mechanics in one info section: which model(s) score the skill, what the formula rewards,
   // the distillation frame (skipped for the authoring round — kept lean by user decision), the
   // lenient KEEP/REJECT gate, and — because the mutator only ever sees the validation SCALAR in
-  // each change's note — the train-vs-validation split, or it will misread a rejected-yet-train-up
-  // change as noise instead of overfitting.
+  // each change's note — the train-vs-validation split and why rejected candidates have no train score.
   L.push("");
   L.push("# Scoring and the KEEP/REJECT gate");
   L.push(
@@ -190,11 +200,11 @@ export function renderForAgent(attempts, incumbent, incumbentByModel, models, { 
   if (gatedOnValidation) {
     L.push("");
     L.push(
-      "The per-task evidence and the deltas in the change history below are measured on the TRAINING " +
-        "suite — that is your signal for WHERE points are lost and what to fix. But whether a change is " +
-        "KEPT or REJECTED is decided on a SEPARATE held-out VALIDATION suite you never see per-task; each " +
-        "change's note carries only its validation Δcomposite (how much it moved, not where). A change can " +
-        "raise the TRAINING composite yet be REJECTED because it did not carry over to validation — that is " +
+      "The per-task evidence and train deltas below come only from validation-selected skills; use them " +
+        "to see WHERE points are lost and what to fix. KEEP/REJECT is decided first on a SEPARATE held-out " +
+        "VALIDATION suite you never see per-task. Every scored change's note carries only its validation " +
+        "Δcomposite (how much it moved, not where). A rejected change normally has no train metrics because " +
+        "validation rejected it before that evaluation was purchased; treat rejection as a warning against " +
         "OVERFITTING to the specific training tasks. Prefer changes that encode transferable METHOD and " +
         "KNOWLEDGE — the reasoning steps, rules, and checks a competent solve demonstrates — over ones that " +
         "pattern-match the exact training cases. Memorized per-task answers, task-specific constants, and " +
@@ -985,16 +995,14 @@ export async function runLoop() {
       db.recordAttempt({ runId, round: r, sequence: i, candidateHash: committed.hash, parentHash: cand.parentHash, refHashes: cand.refHashes, summary: m.summary, reasoning: m.reasoning, siblingGroup: cand.siblingGroup, strategyRole: cand.role });
       if (m.summary) rSummaries.push(m.summary);
 
-      // TRAIN eval — the mutator's evidence + the dashboard headline (persisted, shown filling live).
-      // Deltas are vs the incumbent's TRAIN scores. VALIDATION eval — the ranking + KEEP/REJECT gate
-      // (three-way split: selection never reads train). Scored on the val suite, normalized to the
-      // seed's val refs, paired against the incumbent's val eval.
+      // VALIDATION runs first and is the only input to ranking + KEEP/REJECT. Training is deferred
+      // until after strategy integration, so rejected candidates do not consume train cells.
+      // Validation is normalized to the seed's val refs and paired against the incumbent's val eval.
       // A candidate whose eval settles below minEvalCompleteness (even after the evaluator's orphan
       // sweep + retry) is not scoreable: reject the ROUND — unlike a seed/baseline eval this must not
       // abort the run; the incumbent stands and the partial eval resumes if that genome is requested again.
-      let cs, vcs;
+      let vcs;
       try {
-        cs = await scoreAcrossModels(committed.hash, suite, refByModel);
         vcs = await scoreAcrossModels(committed.hash, val, valRefByModel);
       } catch (err) {
         if (!(err instanceof EvalIncompleteError)) throw err;
@@ -1003,47 +1011,90 @@ export async function runLoop() {
         results.push({ ok: false });
         continue;
       }
-      const s = cs.avg;
-      const trainDeltas = {
-        eval: s.eval - incumbent.scores.eval,
-        cost: s.cost - incumbent.scores.cost,
-        steps: s.steps - incumbent.scores.steps,
-        composite: s.composite - incumbent.scores.composite,
-      };
       const valDeltas = {
         eval: vcs.avg.eval - incumbentValScores.eval,
         cost: vcs.avg.cost - incumbentValScores.cost,
         steps: vcs.avg.steps - incumbentValScores.steps,
         composite: vcs.avg.composite - incumbentValScores.composite,
       };
-      // The strategy-facing fields (scored / deltas / paired) carry VALIDATION so greedy/branching/
-      // population select + gate on it with no per-strategy code. The display fields carry TRAIN for
-      // persistence (dashboard headline) + the mutator briefing.
+      // Strategy-facing fields carry VALIDATION. Train/display fields are attached only if the
+      // strategy selects this candidate below.
       // Paired per-task gate statistic (pipeline §2) — gateDecision reads .paired.se for the noise
       // threshold; the mean equals valDeltas.composite up to cell imbalance.
       const paired = pairedDeltas(vcs.byModel, incumbentValByModel, valRefByModel);
       console.log(`\n${label} (${committed.hash.slice(0, 12)}): ${m.summary ?? "(no summary)"}`);
-      logRound(r, null, cs, trainDeltas);
       console.log(`    validation composite ${f4(vcs.avg.composite)} (${sd(valDeltas.composite)}) ← ranking + KEEP/REJECT gate`);
       if (paired?.se != null && gateZ > 0) {
         console.log(`    paired Δcomposite (validation) over ${paired.n} task pair(s): mean ${sd(paired.mean)}  SE ${f4(paired.se)}  → gate threshold ${f4(minImprovement - gateZ * paired.se)}`);
       }
-      results.push({ ok: true, cand: committed, scored: vcs, deltas: valDeltas, paired, displayScored: cs, displayDeltas: trainDeltas, valScored: vcs, m });
+      results.push({
+        ok: true,
+        cand: committed,
+        scored: vcs,
+        deltas: valDeltas,
+        paired,
+        valScored: vcs,
+        m,
+        label,
+        trainingLabel: isMulti ? `c${i} training` : "training",
+      });
     }
 
-    // Strategy decides KEEP/REJECT + which candidate seeds the next round.
-    const outcome = strategy.integrateRound({ ...ctx, attempts: db.attemptsFor(runId) }, results);
-    // Apply the strategy's keeps and (population) pool snapshot.
-    const lastResultIdx = results.length - 1;
+    // Strategy decides KEEP/REJECT + which candidates merit the training evidence spend.
+    const strategyCtx = { ...ctx, attempts: db.attemptsFor(runId) };
+    let strategyResults = results;
+    let outcome;
+    while (true) {
+      // Validation is the only strategy input. Training follows selection and supplies evidence only.
+      outcome = strategy.integrateRound(strategyCtx, strategyResults);
+      const selected = trainingSelections(outcome, results);
+      if (!selected.length) break;
+
+      let retrySelection = false;
+      for (const { result: res } of selected) {
+        try {
+          console.log(`    ${res.label}: selected by validation; running training evidence`);
+          const cs = await scoreAcrossModels(res.cand.hash, suite, refByModel);
+          const s = cs.avg;
+          res.displayScored = cs;
+          res.displayDeltas = {
+            eval: s.eval - incumbent.scores.eval,
+            cost: s.cost - incumbent.scores.cost,
+            steps: s.steps - incumbent.scores.steps,
+            composite: s.composite - incumbent.scores.composite,
+          };
+          logRound(r, res.trainingLabel, cs, res.displayDeltas);
+        } catch (err) {
+          if (!(err instanceof EvalIncompleteError)) throw err;
+          res.trainingError = err;
+          retrySelection = true;
+          console.log(`    ${res.label}: training evidence incomplete; excluding candidate from selection (${err.info?.complete ?? "?"}/${err.info?.total ?? "?"} cells complete)`);
+        }
+      }
+      if (!retrySelection) break;
+      strategyResults = results.map((res) => res?.trainingError ? { ok: false } : res);
+    }
+
+    // Population integration is side-effect-free. Commit its final pool only after every survivor has
+    // a usable train evaluation.
+    if (strategy.id === "population" && outcome.poolSnapshot) {
+      ctxState.pool = outcome.poolSnapshot.map((e) => ({ ...e }));
+    }
+    // Apply the strategy's keeps and (population) pool snapshot. Rejected candidates intentionally
+    // keep validation notes only; their train score/deltas stay NULL.
+    const snapshotCarrier = [...outcome.keeps].reverse().find((k) => results[k.index]?.ok)?.index ?? null;
     for (const k of outcome.keeps) {
       const res = results[k.index];
       if (!res || !res.ok) continue;
-      const snap = k.index === lastResultIdx ? outcome.poolSnapshot : null; // one row per generation
+      const snap = k.index === snapshotCarrier ? outcome.poolSnapshot : null; // one row per generation
       // Persist the TRAIN scores/deltas (the dashboard headline + the mutator's change history). The gate
       // ran on VALIDATION, so lead the note with the validation Δcomposite scalar ("validation gives how
       // much, never where") then the gate's own teaching note (e.g. "kept as a statistical tie").
       const note = `validation Δcomposite ${sd(res.deltas.composite)}${k.note ? ` — ${k.note}` : ""}`;
-      db.setAttemptOutcome(runId, r, k.index, { scores: res.displayScored.avg, deltas: res.displayDeltas, accepted: k.kept, note, poolSnapshot: snap });
+      const outcomeNote = res.trainingError
+        ? `${note}; selected by validation, but training evidence was incomplete, so the candidate was excluded`
+        : note;
+      db.setAttemptOutcome(runId, r, k.index, { scores: res.displayScored?.avg, deltas: res.displayDeltas, accepted: k.kept, note: outcomeNote, poolSnapshot: snap });
     }
     // Update the incumbent from the strategy's chosen winner. For population the winner might be a
     // pool member from a prior generation — resolve its scores via attemptsFor lookup in that case.

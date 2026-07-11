@@ -42,14 +42,16 @@ function buildSkeleton(root, ctx) {
       titleCard(ctx),
       el("div", { class: "curve-col" },
         el("div", { id: "home-curve", class: "curve-host" }))),
-    el("div", { id: "home-launches" }),
     el("div", { class: "section-head" }, "Mutation timeline"),
     el("div", { id: "home-timeline" }),
     // The TEST timeline: on-demand "Run test" measurements of the then-champion, appended per click —
     // its own strip so test spend never reads as part of the mutation trajectory. Tests start from the
     // title card's "▶ Run test" button (openTestLaunchDrawer); the live bar rides in the title card.
     el("div", { class: "section-head" }, "Test timeline"),
-    el("div", { id: "test-timeline" })));
+    el("div", { id: "test-timeline" }),
+    // The live launch console (run.mjs stdout tail + failed-launch surfacing) sits at the BOTTOM of the
+    // page (user preference): the cards above carry the structured progress; this is the raw feed.
+    el("div", { id: "home-launches" })));
 }
 
 // The run/title card (left of the top row): a header with the skill name, a status pill and the two launch
@@ -276,36 +278,51 @@ function updateRoundBar(ctx) {
   const maxRound = attempts.reduce((mx, a) => Math.max(mx, a.round || 0), 0);
   const cap = run.rounds_target != null ? run.rounds_target : maxRound;
   const running = run.status === "running";
+  // A round is COMPLETED only when every candidate it holds has settled — scored (composite) or
+  // terminally rejected (accepted false). A row mid-mutate or mid-eval (accepted null; the seed's
+  // row-first accepted-true-but-unscored) keeps its round IN FLIGHT — so the bar can never read
+  // "7/7 rounds completed" while round 7 is still running (the bug this replaces: it counted every
+  // round with a row, including the one being worked on).
+  const settled = new Set(), open = new Set();
+  for (const a of attempts) (a.accepted === false || a.composite != null ? settled : open).add(a.round);
+  for (const r of open) settled.delete(r);
+  const doneRounds = settled.size;
+  // The in-flight round (display-named in the label): only meaningful while the loop actually runs —
+  // a killed run's stray unsettled tail round is unfinished work, not live work.
+  const liveRound = running && open.size ? Math.max(...open) : null;
   // runDetail doesn't compute `replayable`; the enriched runs list does — fall back to the run's own spec.
   const listed = (ctx.store.runs || []).find((r) => r.id === run.id);
   const replayable = listed ? !!listed.replayable : !!run.launch_json;
 
-  const sig = `${run.id}|${maxRound}|${cap}|${running}|${replayable}`;
+  const sig = `${run.id}|${maxRound}|${doneRounds}|${liveRound}|${cap}|${running}|${replayable}`;
   if (host.dataset.sig === sig) return; // unchanged — leave the DOM (and the live animation) alone
   host.dataset.sig = sig;
   host.innerHTML = "";
-  host.append(roundBar(ctx, { runId: run.id, maxRound, cap, running, replayable }));
+  host.append(roundBar(ctx, { runId: run.id, maxRound, cap, running, replayable, doneRounds, liveRound }));
 }
 
-function roundBar(ctx, { runId, maxRound, cap, running, replayable }) {
+function roundBar(ctx, { runId, maxRound, cap, running, replayable, doneRounds = null, liveRound = null }) {
   // Rounds display 1-based (seed = round 1): internal r = 0..cap inclusive ⇒ cap + 1 rounds, shown as
-  // rounds 1..cap+1. The bar fills one unit per completed round; the fill fraction is unchanged by the
-  // display shift — only the labels are +1 (dispRound).
+  // rounds 1..cap+1. The fill spans one unit per round with a row — INCLUDING the one being worked on
+  // (the animated stripes say "in progress") — but the LABEL counts only SETTLED rounds (doneRounds:
+  // scored or terminally rejected) and names the live round, so the bar can never read "7/7 completed"
+  // while round 7 is still running. Legacy callers without doneRounds fall back to the fill count.
   const total = Math.max(cap + 1, 1);
-  const doneUnits = Math.min(Math.max(maxRound + 1, 0), total);
-  const pct = Math.max(0, Math.min(100, (doneUnits / total) * 100));
-  const done = !running && maxRound >= cap;
+  const filledUnits = Math.min(Math.max((doneRounds ?? maxRound + 1) + (liveRound != null ? 1 : 0), 0), total);
+  const doneUnits = Math.min(Math.max(doneRounds ?? maxRound + 1, 0), total);
+  const pct = Math.max(0, Math.min(100, (filledUnits / total) * 100));
+  const done = !running && doneUnits >= total;
 
   const fill = el("div", { class: `rc-fill${running ? " running" : done ? " done" : ""}`, style: `width:${pct.toFixed(1)}%` });
   const line = el("div", { class: "rc-line", style: `left:${pct.toFixed(1)}%` });
   // ONE centered label (replaces the old leading-edge round label + right-end cap label, which overlapped
-  // as the fill neared the end): "X/Y rounds completed" while there's more to do, "Y rounds completed" once
-  // the run has finished all its rounds.
+  // as the fill neared the end): "X/Y rounds completed" while there's more to do — naming the round being
+  // worked on so a full-looking bar can't read as finished — and "Y rounds completed" once they all are.
   const label = done
     ? `${total} round${total === 1 ? "" : "s"} completed`
-    : `${doneUnits}/${total} rounds completed`;
+    : `${doneUnits}/${total} rounds completed${liveRound != null ? ` · round ${dispRound(liveRound)} running` : ""}`;
   const text = el("div", { class: "rc-label" }, label);
-  const bar = el("div", { class: "rc-bar", title: `${doneUnits} of ${total} rounds${running ? " · running" : ""}` }, fill, line, text);
+  const bar = el("div", { class: "rc-bar", title: `${doneUnits} of ${total} rounds completed${liveRound != null ? ` · round ${dispRound(liveRound)} in progress` : ""}` }, fill, line, text);
 
   const status = el("div", { class: "rc-status" });
   async function act(action) {

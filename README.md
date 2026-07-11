@@ -140,11 +140,11 @@ Options: `{"pool": 4, "children": 2, "crossoverRate": 0.5}`.
 
 ### Cost per round, at a glance
 
-| strategy | mutates/round | evaluates/round | keeps |
-|---|---|---|---|
-| `greedy` | 1 | 1 | candidate unless Δ composite ≤ `minImprovement − gateZ·SE` |
-| `branching` | K (`width`) | K | best sibling unless it fails the gate |
-| `population` | M (`children`) | M | children surviving pool truncation; incumbent = pool leader |
+| strategy | mutates/round | validation evals | train evals | keeps |
+|---|---|---|---|---|
+| `greedy` | 1 | 1 | 0 or 1 | candidate unless Δ composite ≤ `minImprovement − gateZ·SE` |
+| `branching` | K (`width`) | K | 0 or 1 | best sibling unless it fails the gate |
+| `population` | M (`children`) | M | pool-surviving children only | children surviving pool truncation; incumbent = pool leader |
 
 Strategies that merge (population's cross-children) hand the mutator extra parents via
 repeated `--ref <dir>` flags — an array seam, so a future strategy can merge from any number of
@@ -286,10 +286,10 @@ From `config.json`, overridable per run with the matching flag.
 | `solveMinScore` | `--solve-min-score` | the abort floor: if any task's BEST solve score is still below this after the attempts, the run ABORTS ("mutator model is not capable enough") before any seed-eval spend | set per suite — 0.7 (default) tolerates partial credit; 0.999 demands perfect demonstrations |
 
 `--val` (required, distinct from `--suite`) names the **validation suite — ranking + the KEEP/REJECT
-gate, evaluated every round** alongside train. Train drives the mutator's evidence; validation decides
-which candidate wins (branching/population) and whether each change is kept, so a change that raises
-the training composite but doesn't carry over to validation is rejected as overfitting. The mutator
-sees only validation's *scalar* Δcomposite per change, never its per-task detail.
+gate, evaluated first for every candidate**. Validation decides which candidate wins
+(branching/population) and whether each change is kept. Only validation-selected candidates are then
+evaluated on train to produce detailed evidence for the next mutation. Rejected candidates keep their
+validation *scalar* Δcomposite and diff, but have no train metrics because that spend was skipped.
 
 `--holdout` (optional) names the run's default **test suite — the loop never evaluates it**. Testing
 is on-demand: once you're done mutating, pick a suite on the dashboard and click **▶ Run test** (or
@@ -300,11 +300,12 @@ repeat click costs nothing. Test results never gate or steer the search — a he
 against just becomes a second training set — and testing never runs in parallel with mutating. A wide
 train-vs-test gap is your signal that the suite is too narrow / the gain didn't transfer.
 
-**Cost.** v2 runs **skill cells only** by default (`#tasks × replicates` per candidate, no control),
-plus one mutator-agent call per round. Every candidate is evaluated on BOTH train and validation each
-round, so budget `(#train + #val) × replicates` per candidate. A test run costs
-one evaluation of the champion per eval model, only when you click it. To gauge spend, do a first real
-run at `--rounds 2 --replicates 3`, read the per-cell token counts off the dashboard, then scale up.
+**Cost.** v2 runs **skill cells only** by default (`#tasks × replicates`, no control), plus one
+mutator-agent call per candidate. Every candidate pays for validation; only candidates selected by
+validation pay for train. Greedy therefore costs `#val + (kept ? #train : 0)` task cells per round;
+branching costs `K×#val + (winner-kept ? #train : 0)` instead of evaluating all K siblings on both
+suites. Multiply by replicates and eval models. A test run costs one evaluation of the champion per
+eval model, only when you click it.
 
 ## Evals — how they work and how to make them
 
@@ -322,8 +323,8 @@ the contamination rules differ per role:
 
 | role | which suite | who sees what |
 |---|---|---|
-| **train** | `--suite`, auto-run every round | the mutator's full-detail evidence (per-task failures, transcripts) + the dashboard headline curve — **never the gate** |
-| **validation** | `--val`, auto-run every round | **ranking + the KEEP/REJECT gate** — picks the winner among siblings (branching/population) and decides keep/reject; the mutator sees only the validation Δcomposite *scalar* per change (how much, never where), so a change that overfits train but doesn't transfer is rejected |
+| **train** | `--suite`, selected candidates only | the mutator's full-detail evidence (per-task failures, transcripts) + the dashboard headline curve — **never the gate** |
+| **validation** | `--val`, every candidate, first | **ranking + the KEEP/REJECT gate** — picks the winner among siblings (branching/population) and decides keep/reject; the mutator sees only the validation Δcomposite *scalar* per change (how much, never where) |
 | **test** | `--holdout` (or any suite), on demand | you, during development — champion score via **▶ Run test**; the final reported number, run once on the frozen system; never gates, never in the briefing |
 
 ### Anatomy of a suite
@@ -394,7 +395,8 @@ the objective and weights, the incumbent's current eval/cost/steps/composite, **
 **worst-rollout transcript excerpt** for the worst failing tasks so the agent sees *how* a build went
 wrong, not just that it did), **success evidence** (which tasks pass, via which tests — so load-bearing
 skill text isn't "cleaned up"), the run's **meta skill** — cross-round lessons (when `metaSkillEvery` is on), and **every
-prior attempt** — what changed, the reasoning, the per-metric deltas, KEPT/REJECTED, and (for the most
+prior attempt** — what changed, the reasoning, train per-metric deltas for selected candidates,
+validation scalar notes for every scored candidate, KEPT/REJECTED, and (for the most
 recent attempts) the **actual file diff vs its parent** from the genome store, so a rejected change
 can't be silently re-tried under a different description. It never sees the database itself (a one-way,
 orchestrator-curated projection — a contamination boundary). It makes one change and returns

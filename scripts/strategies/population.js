@@ -75,28 +75,31 @@ export default {
   integrateRound(ctx, results) {
     ensurePool(ctx);
     const N = Math.max(1, Number(ctx.strategyOpts?.pool ?? 4));
+    // Keep integration side-effect-free: validation selects the tentative pool before those children
+    // receive train evaluations, so the driver may need to recompute selection after a train failure.
+    const pool = ctx.state.pool.map((e) => ({ ...e }));
     // Insert each scored child into the pool; keep unique hashes only.
     for (const r of results) {
       if (!r?.cand?.hash || r.scored?.avg?.composite == null) continue;
-      if (ctx.state.pool.some((e) => e.hash === r.cand.hash)) continue;
-      ctx.state.pool.push({ hash: r.cand.hash, composite: r.scored.avg.composite });
+      if (pool.some((e) => e.hash === r.cand.hash)) continue;
+      pool.push({ hash: r.cand.hash, composite: r.scored.avg.composite });
     }
     // Truncate to the top N by composite.
-    ctx.state.pool.sort((a, b) => (b.composite ?? -Infinity) - (a.composite ?? -Infinity));
-    ctx.state.pool = ctx.state.pool.slice(0, N);
-    const leader = ctx.state.pool[0];
+    pool.sort((a, b) => (b.composite ?? -Infinity) - (a.composite ?? -Infinity));
+    const nextPool = pool.slice(0, N);
+    const leader = nextPool[0];
     // A child is "kept" in the DB sense if it survived the truncation.
     const kept = results.map((r, i) => ({
       index: i,
-      kept: !!r?.cand?.hash && ctx.state.pool.some((e) => e.hash === r.cand.hash),
+      kept: !!r?.cand?.hash && nextPool.some((e) => e.hash === r.cand.hash),
     }));
     return {
       keeps: kept,
       incumbentHash: leader?.hash ?? ctx.incumbent.candidateHash,
-      note: `pool[${ctx.state.pool.length}/${N}] leader ${leader?.hash?.slice(0, 12)} composite ${leader?.composite?.toFixed(4)}`,
+      note: `pool[${nextPool.length}/${N}] leader ${leader?.hash?.slice(0, 12)} composite ${leader?.composite?.toFixed(4)}`,
       // Snapshot of the pool at end of generation — sits on the LAST sibling row for the round so
       // resume can rehydrate the pool state without re-scoring genomes.
-      poolSnapshot: ctx.state.pool.map((e) => ({ hash: e.hash, composite: e.composite })),
+      poolSnapshot: nextPool.map((e) => ({ hash: e.hash, composite: e.composite })),
     };
   },
 };

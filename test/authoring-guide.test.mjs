@@ -4,23 +4,56 @@
 // instead of breaking the round. Pure file reads — no claude, no network, no spend.
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { loadAuthoringGuide, buildMutatePrompt } from "../agents/claude-mutator.mjs";
+import { fileURLToPath } from "node:url";
+import { loadAuthoringGuide, buildMutatePrompt, stageGuideFiles } from "../agents/claude-mutator.mjs";
 
-test("loadAuthoringGuide: default guide exists, frontmatter stripped, covers the advertised topics", () => {
+const GUIDE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "agents", "skill-authoring");
+
+test("loadAuthoringGuide: core guide exists, frontmatter stripped, carries the always-needed topics", () => {
   const g = loadAuthoringGuide();
   assert.ok(g.length > 500, "guide is non-trivial");
   assert.ok(!g.startsWith("---"), "frontmatter is stripped");
   assert.match(g, /^# Skill authoring guide/, "body starts at the H1, not the frontmatter");
-  // The topics the guide exists to teach — cost mechanics, scripts, references, structure, critic rules.
-  assert.match(g, /output ×5\.0/, "states the output-token weight");
-  assert.match(g, /cache/i, "covers cache vs output pricing");
-  assert.match(g, /When to ship a script/i);
-  assert.match(g, /References, examples, templates/i);
-  assert.match(g, /Hard rules the critic enforces/i);
-  // Generality: no harness file names anywhere (including scripts) — prompt-level steer only.
-  assert.match(g, /I\/O-agnostic/, "scripts must not hardcode the eval's files or formats");
-  assert.match(g, /Never hardcode an input filename/, "the stay-general rule covers every file");
+  // The always-embedded core: billing model, per-round process, generality, critic rules —
+  // detail topics live in ../guide/ files (next test), pointed to with when-to-read triggers.
+  assert.match(g, /pasted verbatim at the top of EVERY task\s+prompt/, "billing: SKILL.md always paid");
+  assert.match(g, /costs nothing until the solver chooses/, "billing: support files pay-per-use");
+  assert.match(g, /Never hardcode\s+an input filename/, "the stay-general rule stays inline");
+  assert.match(g, /Hard rules the critic enforces/);
+  for (const f of ["scoring.md", "scripts.md", "structure.md"]) {
+    assert.ok(g.includes(`../guide/${f}`), `core points to ../guide/${f}`);
+  }
+  assert.ok(!/When to ship a script/i.test(g), "script detail moved out of the core");
+});
+
+test("guide detail files exist and carry the moved topics", () => {
+  const read = (f) => fs.readFileSync(path.join(GUIDE_DIR, f), "utf-8");
+  const scoring = read("scoring.md");
+  assert.match(scoring, /output ×5\.0/, "states the output-token weight");
+  assert.match(scoring, /The briefing is\s+authoritative/, "defaults labeled, briefing wins");
+  const scripts = read("scripts.md");
+  assert.match(scripts, /When to ship a script/i);
+  assert.match(scripts, /I\/O-agnostic/, "scripts must not hardcode the eval's files or formats");
+  const structure = read("structure.md");
+  assert.match(structure, /References, examples, templates/i);
+  assert.match(structure, /One file or many/i, "the splitting rules live here");
+  assert.match(structure, /never both copies of the same example/, "example placement is a decision, not a mandate");
+});
+
+test("stageGuideFiles: detail files land in <container>/guide, resolvable as ../guide from the skill dir", () => {
+  const container = fs.mkdtempSync(path.join(os.tmpdir(), "guide-stage-"));
+  const skillDir = path.join(container, "skill");
+  fs.mkdirSync(skillDir, { recursive: true });
+  assert.equal(stageGuideFiles(skillDir), true);
+  for (const f of ["scoring.md", "scripts.md", "structure.md"]) {
+    assert.ok(fs.existsSync(path.join(skillDir, "..", "guide", f)), `../guide/${f} resolves`);
+  }
+  assert.ok(!fs.existsSync(path.join(container, "guide", "SKILL.md")), "the core itself is not staged (it is embedded)");
+  // non-fatal contract: an unreadable guide dir degrades to false, never throws
+  assert.equal(stageGuideFiles(skillDir, path.join(container, "nope", "SKILL.md")), false);
 });
 
 test("loadAuthoringGuide: a missing file yields '' (round never fails on the guide)", () => {

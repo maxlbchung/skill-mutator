@@ -145,6 +145,27 @@ export function loadAuthoringGuide(p = AUTHORING_SKILL) {
   return (fm ? text.slice(fm[0].length) : text).trim();
 }
 
+// Stage the guide's DETAIL files (every sibling of its SKILL.md) read-only into the container at
+// <container>/guide/, so the embedded core's `../guide/<file>` pointers resolve from the agent's
+// cwd (the skill dir) — the same relative convention refs/ and solve/ use. Staged here, not in
+// scripts/mutate.js: the guide is agent-side by design, and this process can read the guide dir
+// whenever it can read the guide at all. Failure is NON-FATAL — the core still embeds, its
+// pointers just dangle, and the round proceeds (same degradation as a missing guide).
+export function stageGuideFiles(outDir, guidePath = AUTHORING_SKILL) {
+  try {
+    const src = path.dirname(guidePath);
+    const entries = fs.readdirSync(src, { withFileTypes: true }).filter((e) => e.name !== "SKILL.md");
+    if (!entries.length) return false;
+    const dest = path.join(path.dirname(path.resolve(outDir)), "guide");
+    fs.rmSync(dest, { recursive: true, force: true });
+    fs.mkdirSync(dest, { recursive: true });
+    for (const e of entries) fs.cpSync(path.join(src, e.name), path.join(dest, e.name), { recursive: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // Assembles the full mutate prompt (exported for tests — what surrounds the briefing is contract,
 // not formatting). `fix` non-empty switches to the in-round retry frame; `crossover` is the
 // pre-rendered merge block ("" when there are no extra parents); `guide` is the skill-authoring
@@ -233,6 +254,7 @@ function mutate({ out: outDir, history, model, feedback, log, ref }) {
     } catch { crossover = ""; }
   }
 
+  stageGuideFiles(outDir); // ../guide/<file> pointers in the embedded core resolve inside the container
   const prompt = buildMutatePrompt({ fix, briefing, crossover, guide: loadAuthoringGuide() });
 
   // Live transcript: stream claude's stdout/stderr to the log AS IT ARRIVES (synchronous writes), so even
