@@ -179,6 +179,10 @@ export function openDb(dbPath) {
   // rounds_target: the loop re-reads it before every evaluation, so a change lands at the next evaluation
   // (never mid-eval) and persists for resume. NULL = no override → the launch --concurrency/config value.
   try { db.exec(`ALTER TABLE runs ADD COLUMN concurrency_override INTEGER`); } catch {}
+  // Migration: display_name — the run's user-given name (the dashboard's "run name"). Pure display
+  // metadata: never part of run identity (deriveRunId) or the genome; written by the server's name
+  // endpoint over the same tiny-control-write seam as rounds_target. NULL = unnamed.
+  try { db.exec(`ALTER TABLE runs ADD COLUMN display_name TEXT`); } catch {}
   // v4 migration: strategy + strategy_opts + formula_json ride the run row so replay ("Add rounds") reproduces
   // both the search topology and the value function. NULL on legacy rows (greedy-composite default is implicit).
   try { db.exec(`ALTER TABLE runs ADD COLUMN strategy TEXT`); } catch {}
@@ -359,6 +363,12 @@ class Db {
 
   setConcurrencyOverride(id, n) {
     this.db.prepare(`UPDATE runs SET concurrency_override = ? WHERE id = ?`).run(n ?? null, id);
+  }
+
+  // The run's user-given display name (see the display_name migration). Pure UI metadata — never part
+  // of run identity. NULL clears back to unnamed.
+  setDisplayName(id, name) {
+    this.db.prepare(`UPDATE runs SET display_name = ? WHERE id = ?`).run(name ?? null, id);
   }
 
   // The run's meta skill (pipeline §3). Re-written wholesale on each update — the lessons are

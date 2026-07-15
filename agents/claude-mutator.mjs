@@ -178,7 +178,7 @@ export function buildMutatePrompt({ fix = "", briefing = "", crossover = "", gui
     : "";
   const tail =
     "\n\nAfter making your change, output ONLY a single JSON object on the last line describing your change: " +
-    '{"summary": "<one line: what you changed>", "reasoning": "<why you expect the eval model to score higher with this change>"}';
+    '{"summary": "<one line: what you changed>", "reasoning": "<why you expect the composite score to rise with this change>"}';
   return fix
     ? "You are FIXING your previous edit to a skill in your current working directory — the files here ARE that " +
       "previous attempt, and it has a problem that MUST be fixed:\n\n" + fix + "\n\nFix it directly in this " +
@@ -186,11 +186,9 @@ export function buildMutatePrompt({ fix = "", briefing = "", crossover = "", gui
       "try to run, test, or evaluate the skill; a separate harness scores it. Never create a top-level file or " +
       "directory named eval, skill-building, .git, or node_modules — those names are reserved by the harness " +
       "and are SILENTLY DROPPED from the committed skill." + guideBlock + "\n\n" + briefing + tail
-    : "You are improving a skill in your current working directory by making ONE focused, coherent change. " +
+    : "You are improving a skill in your current working directory. " +
       "The skill is a FOLDER of files with SKILL.md as its entry point — you may EDIT existing files, CREATE " +
-      "new files and subdirectories, and DELETE files; multi-file skills are welcome (a worked-examples file, " +
-      "a reference sheet, a per-topic guide). Keep it ONE coherent change: a new file plus the SKILL.md " +
-      "reference that wires it in counts as one change. Hard rules: " +
+      "new files and subdirectories, and DELETE files; multi-file skills are welcome. Hard rules: " +
       "(1) SKILL.md must still exist when you finish; " +
       "(2) every file must be reachable from SKILL.md via a chain of references (`./skill/<path>` mentions or " +
       "markdown links — chains through other .md files are fine); " +
@@ -248,7 +246,7 @@ function mutate({ out: outDir, history, model, feedback, log, ref }) {
         `working directory (paths relative to it) at:\n${listing}\n` +
         `Read any of those files to see each parent's design — they are read-only copies, writes to them ` +
         `fail, and they never ship. Your goal is to COMBINE the strengths of parent 1 (this working ` +
-        `directory) and the other parent${many ? "s" : ""} in ONE focused change here. Cherry-pick, merge ` +
+        `directory) and the other parent${many ? "s" : ""} here. Cherry-pick, merge ` +
         `sections, adopt one parent's naming while keeping another's rules — whatever you expect will beat ` +
         `every parent on the score.`;
     } catch { crossover = ""; }

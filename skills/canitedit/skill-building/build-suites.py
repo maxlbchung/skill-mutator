@@ -22,14 +22,15 @@ asserts (`tests`). This build:
   - VERIFIES every pooled instance with the real grader: the gold `after` must score
     solved=1.0 and the unedited `before` must NOT (a before that already passes can't
     discriminate editing skill) — failures are dropped and reported;
-  - sorts by numeric `id` (the only stable key; the dataset has no chronology) and
-    splits 2:1:7 via suitegen.split_chrono. Pool ≈83 < the small tier's 100, so the
-    full suites are the whole windows (≈17/8/58) — proportional scale-down, ratio kept.
+  - splits 2:1:7 via suitegen.split_hashed — a deterministic sha256 shuffle of the
+    dataset `id` (the stable key), so split membership is uncorrelated with dataset
+    order. Pool ≈83 < the small tier's 100, so the full suites are the whole splits
+    (≈17/8/58) — proportional scale-down, ratio kept.
     Lite (6/3/21) is picked evenly from full: a nested subset, so lite predicts full.
 
 Contamination: the dataset has been public since Dec 2023 — before every candidate
 subject model's cutoff — so absolute scores may be inflated by memorization and the
-test window is NOT post-cutoff (no chronology exists to make it so). The loop's metric
+test split is NOT post-cutoff (no chronology exists to make it so). The loop's metric
 is the skill-induced DELTA on identical tasks, which memorization shifts for skill and
 baseline alike.
 
@@ -81,8 +82,9 @@ fixture's meta.json). Subset: stdlib-only instances (AST import scan; 83/105 sur
 pip installs), each verified at build time — the gold edit must grade solved=1.0 and the
 unedited module must not (non-discriminating instances dropped; see build log).
 
-Selection is deterministic: sort by numeric id (the dataset has no chronology), split
-2:1:7 train:val:test via contiguous windows ({counts}); the lite suite is a nested,
+Selection is deterministic: split 2:1:7 train:val:test ({counts}) via
+suitegen.split_hashed, a sha256 shuffle of the dataset id, so split membership is
+uncorrelated with dataset order; the lite suite is a nested,
 evenly-picked subset of full — iterate on lite, report on full. Contamination note: the
 dataset predates every candidate subject model's cutoff, so absolute scores may be
 memorization-inflated; the loop's metric is the skill-vs-baseline delta on identical
@@ -180,11 +182,11 @@ def add_task(writer, tid, r):
 def main():
     grader = load_grader()
     pool = verify_pool(load_pool(), grader)
-    windows = dict(zip(["train", "val", "test"], suitegen.split_chrono(pool, RATIO)))
+    windows = dict(zip(["train", "val", "test"], suitegen.split_hashed(pool, id_of=lambda r: r["id"], ratio=RATIO)))
     counts = ", ".join(f"{s}={len(windows[s])}" for s in ["train", "val", "test"])
-    print(f"windows: {counts}")
+    print(f"splits: {counts}")
 
-    for split, split_fm in [("train", "train"), ("val", "dev"), ("test", "test")]:
+    for split, split_fm in [("train", "train"), ("val", "val"), ("test", "test")]:
         full = windows[split]
         lite = suitegen.pick_evenly(full, min(LITE[split], len(full)))
         for size, chosen in [("full", full), ("lite", lite)]:

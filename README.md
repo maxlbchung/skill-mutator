@@ -13,7 +13,7 @@ watch it work live, or run it bare to browse an existing run:
 
 ```sh
 # Dashboard + a zero-spend dry run of the demo (no tokens):
-node run.mjs --serve --suite clean-train --val clean-dev --holdout clean-test
+node run.mjs --serve --suite clean-train --val clean-val --holdout clean-test
 
 # Just the dashboard over whatever runs already exist:
 node run.mjs --serve
@@ -212,10 +212,10 @@ to spend tokens.
 
 ```sh
 # Dry run of the demo (no tokens):
-node run.mjs --suite clean-train --val clean-dev --holdout clean-test --rounds 6 --replicates 4
+node run.mjs --suite clean-train --val clean-val --holdout clean-test --rounds 6 --replicates 4
 
 # Same, with the live dashboard up while it runs (and after):
-node run.mjs --serve --suite clean-train --val clean-dev --holdout clean-test
+node run.mjs --serve --suite clean-train --val clean-val --holdout clean-test
 
 # Just the dashboard over an existing run (no loop):
 node run.mjs --serve
@@ -323,15 +323,15 @@ the contamination rules differ per role:
 
 | role | which suite | who sees what |
 |---|---|---|
-| **train** | `--suite`, selected candidates only | the mutator's full-detail evidence (per-task failures, transcripts) + the dashboard headline curve — **never the gate** |
-| **validation** | `--val`, every candidate, first | **ranking + the KEEP/REJECT gate** — picks the winner among siblings (branching/population) and decides keep/reject; the mutator sees only the validation Δcomposite *scalar* per change (how much, never where) |
+| **train** | `--suite`, selected candidates (greedy: every candidate, rejected or not) | the mutator's full-detail evidence (per-task failures, transcripts) + the dashboard headline curve — **never the gate** |
+| **validation** | `--val`, every candidate, first | **ranking + the KEEP/REJECT gate** — picks the winner among siblings (branching/population) and decides keep/reject; the mutator sees only validation *aggregates* per change (Δcomposite decomposed into Δeval/Δcost/Δsteps — how much each metric moved, never which tasks) |
 | **test** | `--holdout` (or any suite), on demand | you, during development — champion score via **▶ Run test**; the final reported number, run once on the frozen system; never gates, never in the briefing |
 
 ### Anatomy of a suite
 
 ```
 my-suite/
-├── suite.md            # frontmatter: name, split (train|dev|test), runner, provision (optional)
+├── suite.md            # frontmatter: name, split (train|val|test), runner, provision (optional)
 │                       # body = prose for humans; NEVER sent to the model
 ├── tasks.jsonl         # one task per line: {"id","prompt","inputs":[...],"required":[...]}
 ├── run-eval(.py)       # the shared grader: scores a cell dir, one score per named test
@@ -389,18 +389,24 @@ Rules of thumb that fall out of the variance math:
 
 ## What the agent sees each round
 
-The mutator agent is handed a briefing (rendered from the `attempts` table, **scoped to its own run**):
-the objective and weights, the incumbent's current eval/cost/steps/composite, **failure evidence**
-(which tasks the incumbent loses points on, and on which grader tests — worst first, with a
-**worst-rollout transcript excerpt** for the worst failing tasks so the agent sees *how* a build went
-wrong, not just that it did), **success evidence** (which tasks pass, via which tests — so load-bearing
-skill text isn't "cleaned up"), the run's **meta skill** — cross-round lessons (when `metaSkillEvery` is on), and **every
-prior attempt** — what changed, the reasoning, train per-metric deltas for selected candidates,
-validation scalar notes for every scored candidate, KEPT/REJECTED, and (for the most
-recent attempts) the **actual file diff vs its parent** from the genome store, so a rejected change
-can't be silently re-tried under a different description. It never sees the database itself (a one-way,
-orchestrator-curated projection — a contamination boundary). It makes one change and returns
-`{summary, reasoning}`, both recorded in the history.
+The mutator agent is handed a small briefing (rendered from the `attempts` table, **scoped to its own
+run**) that holds only the always-needed anchors: the objective, the run's formula and gate, the
+incumbent's eval/cost/steps/composite, a **per-task score table** (worst composite first — failing
+tests and per-task cost/steps alike), the run's **meta skill** (when `metaSkillEvery` is on), and the
+**last 5 attempts** (verdict, summary, train deltas, validation deltas). Everything bulkier is staged
+read-only beside its working directory and pulled on demand:
+
+- `../evidence/current/` — every rollout of the incumbent (all tasks and replicates, passing tasks
+  included), as full compacted trajectories captured before artifact pruning
+- `../evidence/attempts/round-K/` — the rollouts of each trained past attempt
+- `../history/ledger.md` + `../history/round-K.diff` — every attempt and its actual file diff vs its
+  parent from the genome store, so a rejected change can't be silently re-tried under a different
+  description
+- `../tasks/` — the full train task statements
+- `../solve/` — the mutator model's own graded demonstrations (when the solve phase is on)
+
+It never sees the database itself (a one-way, orchestrator-curated projection — a contamination
+boundary). It makes one change and returns `{summary, reasoning}`, both recorded in the history.
 
 ## Platform
 

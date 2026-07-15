@@ -154,6 +154,19 @@ function championOf(attempts) {
   return a ? { round: a.round, hash: a.candidate_hash, eval: a.eval, composite: a.composite } : null;
 }
 
+// ── run display names ─────────────────────────────────────────────────────────
+// User-given run names, stored on the run row (runs.display_name — pure display metadata, never part
+// of run identity). Written over the same tiny-control-write seam as rounds_target, so a rename during
+// a live run is safe (WAL; the loop never reads it). Names ride on /api/runs (enrichRun) and
+// /api/run/<id> (runDetail) as `name`; set/rename/clear via POST /api/run/<id>/name.
+function setRunNameAction(db, runId, name) {
+  if (!db.runById(runId)) return { ok: false, error: "no such run" };
+  const val = String(name ?? "").trim();
+  if (val.length > 80) return { ok: false, error: "name too long (max 80 characters)" };
+  db.setDisplayName(runId, val || null); // empty name = clear back to unnamed
+  return { ok: true, runId, name: val || null };
+}
+
 // One run row enriched with everything the run/skill pickers need (skill name, round counts, champion).
 function enrichRun(db, run) {
   const attempts = db.attemptsFor(run.id);
@@ -161,6 +174,7 @@ function enrichRun(db, run) {
     ...run,
     launch_json: undefined, // don't ship the full replay spec; expose only whether it's replayable
     replayable: !!run.launch_json, // can "Add rounds" resume it? (false for runs predating the feature)
+    name: run.display_name ?? null,
     skill_name: skillNameOfRun(run),
     rounds_total: attempts.length,
     rounds_done: attempts.filter((a) => a.composite != null || a.note).length,
@@ -290,7 +304,7 @@ function runDetail(db, runId, cfg) {
     return { ...a, accepted: a.accepted == null ? null : !!a.accepted, evaluation, evaluations, val };
   });
   return {
-    run: { ...run, skill_name: skillNameOfRun(run), champion: championOf(attempts) },
+    run: { ...run, name: run.display_name ?? null, skill_name: skillNameOfRun(run), champion: championOf(attempts) },
     attempts,
     baseline: baselineOf(db, cfg, run, runModels, refByModel, formula),
     // The solve phase (scripts/solve.js): the mutator model's own graded rollouts on the train tasks,
@@ -421,7 +435,8 @@ function testSuiteOptions(run) {
   };
   if (spec.skillDir) {
     try {
-      for (const s of listSkillSuites(spec.skillDir)) add(s.dir, `${s.id} · ${s.split || "?"} · ${s.tasks} task${s.tasks === 1 ? "" : "s"}`, s.split);
+      // Show the "val" split as "validation" (the term the rest of the UI uses).
+      for (const s of listSkillSuites(spec.skillDir)) add(s.dir, `${s.id} · ${s.split === "val" ? "validation" : s.split || "?"} · ${s.tasks} task${s.tasks === 1 ? "" : "s"}`, s.split);
     } catch {}
   }
   if (!out.length) {
@@ -800,7 +815,7 @@ function aggregateTests(db, evalId) {
     .sort((x, y) => x.name.localeCompare(y.name));
 }
 
-function roundView(db, runId, roundArg, splitParam, seqParam = null) {
+function roundView(db, runId, roundArg, splitParam, seqParam = null, cfg = null) {
   const run = db.runById(runId);
   if (!run) return null;
   const attempts = db.attemptsFor(runId);
@@ -848,8 +863,11 @@ function roundView(db, runId, roundArg, splitParam, seqParam = null) {
   const anyEval = (hash, suiteId, reps) => hash && suiteId && runModels.length && reps.size
     ? db.db.prepare(`SELECT 1 FROM evaluations WHERE genome_hash = ? AND suite_id IS ? AND model IN (${modelInList}) AND replicates IN (${[...reps].map(() => "?").join(",")}) LIMIT 1`).get(hash, suiteId, ...runModels, ...reps)
     : null;
+  // The primary split is the TRAIN (optimization) suite; validation and test are surfaced ALONGSIDE it
+  // (valByModel / testByModel below), not as a toggle — so all three suites read consistently. (Test used
+  // to be a togglable primary split; it's now an always-alongside peer of validation.)
   const splits = [];
-  for (const sp of ["train", "test"]) if (anyEval(attempt.candidate_hash, splitMap[sp], repsFor(sp))) splits.push(sp);
+  for (const sp of ["train"]) if (anyEval(attempt.candidate_hash, splitMap[sp], repsFor(sp))) splits.push(sp);
   const split = splits.includes(splitParam) ? splitParam : (splits[0] || "train");
   const suiteId = splitMap[split];
   const allowedReps = repsFor(split);
@@ -908,6 +926,58 @@ function roundView(db, runId, roundArg, splitParam, seqParam = null) {
       baselineTests: baselineEval ? aggregateTests(db, baselineEval.evalId) : [],
     };
   });
+  // The TEST column set (the on-demand test timeline): the same per-model shape as byModel/valByModel, on
+  // the suite this genome was last TESTED on, ALWAYS surfaced alongside train + validation (never a
+  // toggle). Empty when this genome was never tested — the loop never evaluates a test suite, so test
+  // rollups exist only where a "Run test" measured this exact genome. Test may use a per-test replicate
+  // override, so match the last test's replicate count (not the run's own).
+  const testRunRows = db.testRunsFor(runId).filter((t) => t.genome_hash === attempt.candidate_hash && t.suite_id === splitMap.test);
+  const testSuiteId = testRunRows.length ? splitMap.test : null;
+  const testReps = Number(testRunRows[testRunRows.length - 1]?.replicates ?? run.replicates);
+  const testModelRows = (attempt.candidate_hash && testSuiteId
+    ? db.db.prepare(`SELECT DISTINCT model, replicates FROM evaluations WHERE genome_hash = ? AND suite_id IS ?`).all(attempt.candidate_hash, testSuiteId)
+    : []
+  ).filter((r) => Number(r.replicates) === testReps && runModels.includes(r.model));
+  testModelRows.sort((a, b) => a.model.localeCompare(b.model));
+  const testByModel = testModelRows.map(({ model, replicates }) => {
+    const candEval = rollupBy(attempt.candidate_hash, model, replicates, testSuiteId);
+    const baselineEval = seed ? rollupBy(seed.candidate_hash, model, replicates, testSuiteId) : null;
+    return {
+      model, replicates,
+      eval: candEval, baselineEval,
+      tests: candEval ? aggregateTests(db, candEval.evalId) : [],
+      baselineTests: baselineEval ? aggregateTests(db, baselineEval.evalId) : [],
+    };
+  });
+  // The test score block for the Score & verdict grid: averaged eval/cost/steps/composite over the run's
+  // models, each normalized to the seed's means on the TEST suite (its own ref, exactly like train/val
+  // normalize to their own seed means), with Δ vs the SEED genome. Test never gates — it has no incumbent
+  // — so the seed is the only meaningful reference (matching the eval-field table's "Δ vs seed"). Null
+  // when this genome was never tested. Needs cfg + the run's formula; both are available here.
+  let testScore = null;
+  if (testSuiteId && cfg) {
+    const formula = formulaOf(run, cfg);
+    const testRef = seedSuiteRef(db, cfg, run, runModels, testSuiteId);
+    const scoresOn = (hash) => {
+      if (!hash) return null;
+      const acc = { eval: [], cost: [], steps: [], composite: [] };
+      for (const mdl of runModels) {
+        const ev = db.evaluationFor({ genomeHash: hash, model: mdl, replicates: testReps, suiteId: testSuiteId });
+        if (!ev || ev.status !== "complete") continue; // partial evals would show noisy in-flight means
+        const sc = scoreEvaluation(db, cfg, ev.id, testRef[mdl] ?? { cost: 1, steps: 1 }, formula);
+        for (const k of Object.keys(acc)) if (sc[k] != null) acc[k].push(sc[k]);
+      }
+      const avg = (xs) => (xs.length ? xs.reduce((x, y) => x + y, 0) / xs.length : null);
+      return acc.eval.length ? { eval: avg(acc.eval), cost: avg(acc.cost), steps: avg(acc.steps), composite: avg(acc.composite) } : null;
+    };
+    const cand = scoresOn(attempt.candidate_hash);
+    const seedSc = seed ? scoresOn(seed.candidate_hash) : null;
+    if (cand) {
+      const d = (k) => (cand[k] != null && seedSc?.[k] != null ? cand[k] - seedSc[k] : null);
+      testScore = { suiteId: testSuiteId, eval: cand.eval, cost: cand.cost, steps: cand.steps, composite: cand.composite, d_eval: d("eval"), d_cost: d("cost"), d_steps: d("steps"), d_composite: d("composite") };
+    }
+  }
+
   const diff = attempt.candidate_hash ? diffVsParent(db, attempt.candidate_hash) : null;
 
   // ONE picker entry per round (its representative), not one per sibling — a 2-child round used to show
@@ -929,7 +999,8 @@ function roundView(db, runId, roundArg, splitParam, seqParam = null) {
     rounds: roundList,
     // Every sibling of the CURRENT round, so the detail page can render a c0/c1 switcher.
     siblings: roundSibs.map((a) => ({ round: a.round, sequence: a.sequence ?? 0, candidate_hash: a.candidate_hash, accepted: a.accepted == null ? null : !!a.accepted, note: a.note, strategy_role: a.strategy_role })),
-    split, splits, suiteId, suiteBySplit: splitMap, byModel, valSuiteId, valByModel, diff,
+    split, splits, suiteId, suiteBySplit: splitMap, byModel, valSuiteId, valByModel,
+    testSuiteId, testByModel, testScore, diff,
   };
 }
 
@@ -1353,8 +1424,10 @@ function roundControl(opts, cfg) {
   return { ok: false, error: `unknown action ${JSON.stringify(opts.action)}` };
 }
 
-// Available seed skills for the launcher dropdown: scan demo/ PLUS any configured `seedRoots`
-// (config.json) for folders with a SKILL.md. A root may itself be a skill, OR be a parent folder whose
+// Available seed skills for the launcher dropdown: scan the configured `seedRoots` (config.json) for
+// folders with a SKILL.md. (demo/ is deliberately NOT scanned — demo/seed-skill-clean is a test
+// fixture for the fake-mutator / eval-settle / solve harnesses, not a skill to launch real runs on; it
+// stays reachable via a free-typed Custom path.) A root may itself be a skill, OR be a parent folder whose
 // direct children are skills (e.g. a personal ~/.claude/skills directory) — both are picked up. Then add
 // the seed dirs of PRIOR runs (their launch_json.skillDir) so a skill you've optimized once is one click
 // away even when it lives outside the configured roots. Every entry carries a `source` ("discovered" vs
@@ -1373,7 +1446,7 @@ function listSeeds(cfg, db) {
     const meta = parseSkillFront(md);
     seeds.push({ dir: abs, name: meta.name || path.basename(abs), description: meta.description, source });
   };
-  const roots = [path.join(PROJECT_ROOT, "demo"), ...((cfg?.seedRoots) || []).map((r) => path.resolve(PROJECT_ROOT, r))];
+  const roots = ((cfg?.seedRoots) || []).map((r) => path.resolve(PROJECT_ROOT, r));
   for (const root of roots) {
     add(root, "discovered"); // a root may itself be a skill…
     let entries = [];
@@ -1426,7 +1499,7 @@ function listSkillSuites(skillDir) {
     try { entries = fs.readdirSync(evalRoot, { withFileTypes: true }); } catch { return out; }
     for (const e of entries) if (e.isDirectory() && isSuite(path.join(evalRoot, e.name))) add(path.join(evalRoot, e.name));
   }
-  const rank = (sp) => (sp === "train" ? 0 : sp === "test" ? 1 : sp === "dev" ? 2 : 3);
+  const rank = (sp) => (sp === "train" ? 0 : sp === "test" ? 1 : sp === "val" ? 2 : 3);
   out.sort((a, b) => rank(a.split) - rank(b.split) || a.id.localeCompare(b.id));
   return out;
 }
@@ -1599,7 +1672,7 @@ function handle(req, res, cfg) {
       return sendJson(res, 200, stopLaunch(m[1]));
     }
     if ((m = p.match(/^\/api\/round\/([^/]+)\/([^/]+)$/))) {
-      const out = roundView(db, m[1], m[2], url.searchParams.get("split"), url.searchParams.get("seq"));
+      const out = roundView(db, m[1], m[2], url.searchParams.get("split"), url.searchParams.get("seq"), cfg);
       return out ? sendJson(res, 200, out) : sendJson(res, 404, { error: "no such round" });
     }
     if ((m = p.match(/^\/api\/mutate-log\/([^/]+)$/))) {
@@ -1608,6 +1681,10 @@ function handle(req, res, cfg) {
     }
     if ((m = p.match(/^\/api\/run\/([^/]+)\/delete$/)) && req.method === "POST") {
       return sendJson(res, 200, deleteRunAction(db, m[1]));
+    }
+    if ((m = p.match(/^\/api\/run\/([^/]+)\/name$/)) && req.method === "POST") {
+      const runId = m[1];
+      return readBody(req).then((body) => sendJson(res, 200, setRunNameAction(db, runId, body.name)));
     }
     if ((m = p.match(/^\/api\/run\/(.+)$/))) {
       const out = runDetail(db, m[1], cfg);

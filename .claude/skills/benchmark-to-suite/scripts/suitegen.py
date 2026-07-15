@@ -8,12 +8,13 @@ Two roles:
        python suitegen.py scaffold skills/<name> [--prefix <name>] [--grader run-program|match-json]
      Creates SIX suites: {train,val,test} x {lite,full}, named <prefix>-<split>-<size>.
      Splits hold disjoint instances at a 2:1:7 train:val:test ratio; lite is a nested
-     subset of full (same split window, fewer tasks) so lite scores predict full.
+     subset of full (same split, fewer tasks) so lite scores predict full.
 
 Everything here is deterministic by construction: no RNG, no timestamps. Suite selection
 must be reproducible from the raw data alone.
 """
 
+import hashlib
 import io
 import json
 import os
@@ -62,15 +63,37 @@ def pick_evenly(bucket, n):
     return [bucket[int(i * step)] for i in range(n)]
 
 
-def split_chrono(items, ratio=(2, 1, 7)):
-    """Partition an ALREADY-SORTED list (oldest first) into contiguous (train, val, test)
-    windows at the given ratio. Test gets the NEWEST instances — the split where
-    contamination resistance matters most. Deterministic; windows are disjoint."""
+def _windows(items, ratio):
     total = sum(ratio)
     n = len(items)
     a = round(n * ratio[0] / total)
     b = a + round(n * ratio[1] / total)
     return items[:a], items[a:b], items[b:]
+
+
+def shuffle_hashed(items, id_of):
+    """Deterministic shuffle: order items by the sha256 of their STABLE id (an id carried by
+    the instance itself — never a list position). Reproducible from the raw data alone, no
+    RNG or seed, and uncorrelated with date, difficulty, topic, or dataset order."""
+    return sorted(items, key=lambda it: hashlib.sha256(str(id_of(it)).encode("utf-8")).hexdigest())
+
+
+def split_hashed(items, id_of, ratio=(2, 1, 7)):
+    """DEFAULT splitter. Partition into disjoint (train, val, test) at the given ratio,
+    assigning instances pseudo-randomly via shuffle_hashed. Contiguous windows over any
+    meaningful order (date, id, source section) turn drift along that order into a
+    systematic difficulty bias between splits; a hash order makes the splits exchangeable
+    draws of the same distribution. Deterministic; splits are disjoint."""
+    return _windows(shuffle_hashed(items, id_of), ratio)
+
+
+def split_chrono(items, ratio=(2, 1, 7)):
+    """Partition an ALREADY-SORTED list (oldest first) into contiguous (train, val, test)
+    windows at the given ratio; test gets the NEWEST instances. Only for still-live
+    benchmarks where the test split must isolate post-cutoff instances for contamination
+    resistance — otherwise use split_hashed, which balances difficulty across splits.
+    Deterministic; windows are disjoint."""
+    return _windows(items, ratio)
 
 
 def cap_tests(tests, max_tests=25, max_bytes=2_000_000, size_of=None):
@@ -136,9 +159,9 @@ class SuiteWriter:
 
 # ─── scaffold CLI ────────────────────────────────────────────────────────────────────────────────
 
-# Six suites per skill: {train,val,test} x {lite,full}. The harness only accepts
-# split: train|test|dev (scripts/eval/suite.js), so the validation suites carry "dev".
-SPLITS = [("train", "train"), ("val", "dev"), ("test", "test")]
+# Six suites per skill: {train,val,test} x {lite,full}. The harness accepts
+# split: train|test|val (scripts/eval/suite.js).
+SPLITS = [("train", "train"), ("val", "val"), ("test", "test")]
 SIZES = ["lite", "full"]
 
 SUITE_MD = """---
@@ -149,11 +172,12 @@ runner: ["python", "run-eval.py"]
 
 # @SUITE@ — TODO one-line description (@SPLITU@ split, @SIZE@ size)
 
-TODO provenance: source benchmark + version, subset filter, deterministic selection rule,
-contamination note (test split holds the newest / post-cutoff instances), and what the
-grader scores (name the continuous partial-credit test and the all-or-nothing one).
+TODO provenance: source benchmark + version, subset filter, deterministic selection rule
+(hash-shuffled split assignment via suitegen.split_hashed — or split_chrono with a
+contamination note if the test split must hold the newest / post-cutoff instances), and
+what the grader scores (name the continuous partial-credit test and the all-or-nothing one).
 Splits are disjoint at a 2:1:7 train:val:test ratio; the lite suite is a nested subset of
-the full one (same split window, fewer tasks) — use lite while iterating, full for final
+the full one (same split, fewer tasks) — use lite while iterating, full for final
 numbers.
 
 This prose is human-only — it is never sent to the model. The per-task build instruction lives
@@ -167,9 +191,12 @@ description: TODO one-line capability description (what the agent produces, not 
 
 # @NAME@
 
-TODO: 5-8 numbered method steps — a minimal but sane seed procedure for the mutator to evolve.
-State the task shape (what inputs arrive, what deliverable goes to output/) and a basic
-strategy including "verify against the provided samples/checks before finishing".
+TODO seed content — general capability only. No benchmark names, no task I/O specifics
+(deliverable paths/formats belong in the tasks.jsonl prompt), nothing the model would do
+anyway: seed only non-obvious leverage, in whatever form carries it best. A skill is a
+directory, not a list of steps — SKILL.md can stay tiny and lean on sibling files
+(scripts, references, examples) that ship with the skill; add a file only when it earns
+its tokens. The loop evolves whatever you seed.
 """
 
 ADAPTER = '''#!/usr/bin/env python3
@@ -190,23 +217,27 @@ DATA = os.path.join(HERE, "data")
 EVAL = os.path.normpath(os.path.join(HERE, "..", "eval"))
 
 # Tasks per suite, honoring the 2:1:7 train:val:test ratio at both sizes: lite ~30 tasks
-# total; the full build targets a size tier — small ~100, medium ~200, large ~300. Pick the
-# largest tier the pool supports (~100-instance pools are fine: use small). If the pool is
-# smaller than even the small total, scale ALL counts down proportionally (keep the ratio)
-# rather than exhausting one split's window.
+# total; the full build targets a size tier — small ~50, medium ~100, large ~200. Pick the
+# largest tier the pool supports (a ~50 pool covers small, a ~100 pool covers medium). If the
+# pool is smaller than even the small total, scale ALL counts down proportionally (keep the
+# ratio) rather than exhausting one split.
 TIERS = {
-    "small":  {"train": 20, "val": 10, "test": 70},
-    "medium": {"train": 40, "val": 20, "test": 140},
-    "large":  {"train": 60, "val": 30, "test": 210},
+    "small":  {"train": 10, "val": 5,  "test": 35},
+    "medium": {"train": 20, "val": 10, "test": 70},
+    "large":  {"train": 40, "val": 20, "test": 140},
 }
 FULL = TIERS["large"]  # TODO: pick the tier by pool size
 LITE = {"train": 6, "val": 3, "test": 21}
 
-# TODO: load raw data, filter to the uniform subset one grader can score, sort oldest→newest
-# by a stable key (e.g. (date, id)).
+# TODO: load raw data, filter to the uniform subset one grader can score, and make sure every
+# instance carries a STABLE id (dataset id, source path — never a list position).
 items = []  # TODO
 
-windows = dict(zip(["train", "val", "test"], suitegen.split_chrono(items)))
+# split_hashed assigns instances to splits by a deterministic hash shuffle of their stable
+# ids — difficulty-balanced across splits in expectation. Use suitegen.split_chrono (over a
+# date-sorted pool) ONLY for a still-live benchmark whose test split must isolate the
+# newest / post-cutoff instances.
+windows = dict(zip(["train", "val", "test"], suitegen.split_hashed(items, id_of=lambda it: it["id"])))  # TODO stable id
 
 for split in ["train", "val", "test"]:
     full = suitegen.pick_evenly(windows[split], FULL[split])   # apply difficulty quotas here

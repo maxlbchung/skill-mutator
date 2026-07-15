@@ -1,21 +1,15 @@
 # When to ship a script
 
-Ship an executable (e.g. `./skill/solve.py`) when part of the task is **deterministic**: parsing,
-enumeration/search, constraint propagation, arithmetic, validation, format conversion. One step
-replaces a pile of 5×-priced generated code or reasoning tokens, and a script never makes
-arithmetic slips.
+Ship an executable (e.g. `./skill/solve.py`) when part of the task is **deterministic** —
+parsing, search, arithmetic, validation. One step replaces many 5×-priced output tokens, and a
+script never slips on arithmetic.
 
-- Python stdlib only — no network, no installs. Deterministic, seconds-fast; input via argv/stdin,
-  output printed plainly.
-- **I/O-agnostic, like the rest of the skill**: a script takes its file paths from argv (no
-  defaults naming the eval's files), and any structured input format it parses must be one the
-  skill itself defines — the solver produces it from the task materials. A script that reads the
-  harness's own file names or parses the harness's own file formats is not part of a general
-  skill; it is an adapter for one benchmark.
-- In SKILL.md give the exact invocation, one input→output example, and the fallback procedure for
-  when the script can't decide.
-- A **checker/validator** is often the highest-value script: the solver answers, the script
-  verifies, the solver revises only on failure — silent wrong answers become caught ones for one
-  extra step.
-- Don't script judgment calls (open-ended prose, subjective transformation): a confidently wrong
-  script scores worse than guided reasoning.
+- Python stdlib only — no network, no installs. Input via argv/stdin, output printed plainly.
+- **I/O-agnostic, like the rest of the skill**: paths come from argv (no defaults naming the
+  eval's files), and any structured format it parses must be one the skill itself defines. A
+  script that reads the harness's file names or formats is an adapter for one benchmark, not
+  part of a general skill.
+- In SKILL.md give the invocation and what to do when the script cannot decide.
+- A **checker** is often the highest-value script: the solver answers, the script verifies, the
+  solver revises only on failure.
+- Don't script judgment calls: a confidently wrong script scores worse than guided reasoning.

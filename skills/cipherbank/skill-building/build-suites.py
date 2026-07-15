@@ -14,15 +14,15 @@
 # which caps the disjoint instance pool at 262 — below the 300 tasks the nominal 60/30/210
 # full sizes need. Lite (6/3/21, the standard 2:1:7 ratio) fits comfortably.
 #
-# Determinism: the dataset has no chronology, so the stable sort key is the shared dataset
-# row index (0-261); suitegen.split_chrono over it gives disjoint train/val/test windows
-# (rows 0-51 / 52-77 / 78-261) and pick_evenly selects targets inside each window. No RNG,
-# no timestamps.
+# Determinism: the stable id is the shared dataset row index (0-261); suitegen.split_hashed
+# over it (a sha256 shuffle of the index — deterministic, no RNG, no timestamps) assigns
+# disjoint 2:1:7 train/val/test splits uncorrelated with dataset order, and pick_evenly
+# selects targets inside each split.
 #
 # Task shape (mirrors the paper's 3-shot protocol): three demonstration plaintext/ciphertext
 # pairs under the SAME unnamed cipher, plus one target ciphertext to decrypt. The three demo
-# plaintexts are rows 0-2 (train window), reserved exclusively as demonstration material —
-# never a target in any split — so demos leak no answers.
+# plaintexts are rows 0-2, removed from the pool before splitting and reserved exclusively as
+# demonstration material — never a target in any split — so demos leak no answers.
 #
 # Algorithm coverage (difficulty tiers are editorial, informed by the paper's per-category
 # results: substitution/transposition easier than custom ciphers):
@@ -118,14 +118,13 @@ def load_rows():
 
 def main():
     rows = load_rows()
-    indices = list(range(len(rows)))
-    windows = dict(zip(["train", "val", "test"], suitegen.split_chrono(indices)))
-    assert set(DEMO_ROWS) <= set(windows["train"]), "demo rows must sit in the train window"
+    indices = [i for i in range(len(rows)) if i not in DEMO_ROWS]  # demo rows are never targets
+    windows = dict(zip(["train", "val", "test"], suitegen.split_hashed(indices, id_of=lambda i: i)))
     demos = [rows[i] for i in DEMO_ROWS]
 
     for split in ["train", "val", "test"]:
         quota = QUOTA[split]
-        eligible = [i for i in windows[split] if i not in DEMO_ROWS]
+        eligible = windows[split]
         chosen = suitegen.pick_evenly(eligible, len(quota))
         w = suitegen.SuiteWriter(os.path.join(EVAL, f"cipher-{split}-lite"))
         for i, (row_idx, algo) in enumerate(zip(chosen, quota), 1):

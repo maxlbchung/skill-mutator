@@ -22,6 +22,8 @@ test("loadAuthoringGuide: core guide exists, frontmatter stripped, carries the a
   assert.match(g, /pasted verbatim at the top of EVERY task\s+prompt/, "billing: SKILL.md always paid");
   assert.match(g, /costs nothing until the solver chooses/, "billing: support files pay-per-use");
   assert.match(g, /Never hardcode\s+an input filename/, "the stay-general rule stays inline");
+  assert.match(g, /Find WHY before choosing/, "each-round orders: where -> why -> change");
+  assert.match(g, /the history is gathered knowledge/, "past attempts' diffs+verdicts framed as knowledge");
   assert.match(g, /Hard rules the critic enforces/);
   for (const f of ["scoring.md", "scripts.md", "structure.md"]) {
     assert.ok(g.includes(`../guide/${f}`), `core points to ../guide/${f}`);
@@ -62,7 +64,7 @@ test("loadAuthoringGuide: a missing file yields '' (round never fails on the gui
 
 test("buildMutatePrompt: fresh shape embeds guide between the hard rules and the briefing", () => {
   const p = buildMutatePrompt({ briefing: "BRIEFING-SENTINEL", crossover: "", guide: "GUIDE-SENTINEL" });
-  const rules = p.indexOf("ONE focused, coherent change");
+  const rules = p.indexOf("Hard rules:");
   const guide = p.indexOf("GUIDE-SENTINEL");
   const brief = p.indexOf("BRIEFING-SENTINEL");
   assert.ok(rules >= 0 && guide > rules && brief > guide, "order: rules → guide → briefing");

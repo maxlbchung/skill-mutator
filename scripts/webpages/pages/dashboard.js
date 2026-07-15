@@ -3,7 +3,7 @@
 // timeline / curve regions repaint on the 1.5s poll. The "New run" launcher lives in lib/launcher.js.
 
 import { $, el, api, f4, apiPost, fmtWhen, shortModel, dispRound, switchToggle, helpIcon } from "../lib/util.js";
-import { nodeCard, clusterCard, baselineCard, solveCard, testCard, testStages, progressBar, curve, openNodeDrawer, openBaselineDrawer, openSolveDrawer, openTestDrawer } from "../lib/components.js";
+import { nodeCard, clusterCard, baselineCard, solveCard, testCard, testStages, progressBar, curve, openNodeDrawer, openBaselineDrawer, openSolveDrawer, openTestDrawer, runNameEditor } from "../lib/components.js";
 import { groupRounds } from "../lib/siblings.js";
 import { openLaunchDrawer } from "../lib/launcher.js";
 
@@ -62,7 +62,10 @@ function titleCard(ctx) {
   return el("div", { class: "title-card" },
     el("div", { class: "tc-head" },
       el("div", { class: "tc-id" },
-        el("h2", { id: "tc-title", class: "tc-title" }, "—"),
+        el("div", { class: "tc-titlerow" },
+          el("h2", { id: "tc-title", class: "tc-title" }, "—"),
+          // The rename ✎ sits next to the title — the name is shown there, so no separate meta row.
+          el("span", { id: "tc-nameedit" })),
         el("span", { id: "tc-status", class: "tc-status" })),
       el("div", { class: "tc-actions" },
         el("button", { class: "btn-ghost", onclick: () => openDetailsDrawer(ctx) }, "⚙ all settings"),
@@ -412,8 +415,10 @@ function strategySummary(run) {
 // actions live in the static header, so they never flicker on the live poll. Signature-gated: the grid
 // now holds a button (⚙ all settings), and an unconditional 1.5s rebuild could yank it mid-click.
 function updateBanner(ctx) {
-  const titleEl = $("#tc-title"), statusEl = $("#tc-status"), metaEl = $("#tc-meta");
+  const titleEl = $("#tc-title"), statusEl = $("#tc-status"), metaEl = $("#tc-meta"), nameEl = $("#tc-nameedit");
   if (!titleEl || !metaEl) return;
+  // the run name is being edited (in the title's ✎ or, historically, the meta grid) — don't yank the input
+  if (metaEl.querySelector(".rn-input") || nameEl?.querySelector(".rn-input")) return;
   const run = ctx.store.run?.run;
   if (!run) {
     const noneSig = `none|${ctx.store.skills.length ? "picker" : "empty"}`;
@@ -421,18 +426,21 @@ function updateBanner(ctx) {
     metaEl.dataset.sig = noneSig;
     titleEl.textContent = ctx.store.skills.length ? "No run selected" : "No runs yet";
     statusEl.textContent = ""; statusEl.className = "tc-status";
+    if (nameEl) nameEl.innerHTML = "";
     metaEl.innerHTML = "";
     metaEl.append(el("div", { class: "tc-empty" }, ctx.store.skills.length ? "Pick a run from the top-right, or start a fresh one with ▶ New run." : "Start one with ▶ New run."));
     return;
   }
   const champ = run.champion;
-  const sig = [run.id, run.skill_name, run.status, run.suite, run.val, run.holdout, run.models, run.model,
+  const sig = [run.id, run.name, run.skill_name, run.status, run.suite, run.val, run.holdout, run.models, run.model,
     run.mutator_model, run.strategy, run.strategy_opts, run.replicates,
     champ ? `${champ.round}|${champ.composite}` : ""].join("|");
   if (metaEl.dataset.sig === sig) return;
   metaEl.dataset.sig = sig;
 
-  titleEl.textContent = run.skill_name || "—";
+  titleEl.textContent = (run.skill_name || "—") + (run.name ? ` · ${run.name}` : "");
+  // The rename ✎ next to the title (pencilOnly — the name already rides in the title text above).
+  if (nameEl) { nameEl.innerHTML = ""; nameEl.append(runNameEditor(ctx, run, { pencilOnly: true })); }
   statusEl.textContent = run.status || "?";
   statusEl.className = `tc-status ${run.status === "complete" ? "complete" : run.status === "running" ? "running" : ""}`;
 
@@ -516,29 +524,63 @@ function updateTimeline(ctx) {
 }
 
 // ── the test timeline strip (under the mutation timeline) ──────────────────────
-// One card per test_runs entry, appended in click order (seq). The controls live in the title card
-// (updateTestControls). Signature-rebuilt like the round strip so an idle poll leaves the DOM (and any
-// scroll) alone.
+// One card per test_runs entry, in click order (seq). The controls live in the title card
+// (updateTestControls). Built as a PERSISTENT scroll container with click-and-drag panning and
+// reconciled per card — the same pattern as the mutation timeline — so a live poll never resets the
+// strip's scroll and dragging works identically.
 function updateTestTimeline(ctx) {
   const host = $("#test-timeline");
   if (!host) return;
   const detail = ctx.store.run;
   const run = detail?.run;
   const tests = detail?.testRuns ?? [];
-  const stripSig = `${run?.id ?? ""}|${JSON.stringify(tests)}`;
-  if (host.dataset.sig === stripSig) return;
-  host.dataset.sig = stripSig;
-  host.innerHTML = "";
+
   if (!tests.length) {
+    // No strip yet — the empty note, signature-gated so an idle poll leaves the DOM alone.
+    const emptySig = `empty|${run?.id ?? ""}`;
+    if (host.dataset.sig === emptySig) return;
+    host.dataset.sig = emptySig;
+    host.innerHTML = "";
     host.append(el("div", { class: "empty" }, run
       ? "no test runs yet — once you're done mutating, pick a test suite and click ▶ Run test (top card). Re-test after adding rounds and the new measurement is appended here."
       : "no run selected"));
     return;
   }
+
+  // Persistent scroll container, built ONCE and reused across live polls so its scrollLeft (and any
+  // in-flight drag) survive — same as the mutation timeline. Drag-to-pan is wired here once.
+  let strip = host.querySelector(".test-tree");
+  if (!strip) {
+    host.innerHTML = ""; host.dataset.sig = ""; // leaving empty mode — per-card sigs drive rebuilds now
+    strip = el("div", { class: "tree test-tree" });
+    wireDragScroll(strip);
+    host.append(strip);
+  }
   const modelCount = run?.models ? run.models.split(",").length : 1;
-  const strip = el("div", { class: "tree test-tree" });
-  for (const t of tests) strip.append(testCard(t, { onClick: () => openTestDrawer(ctx, t.seq), modelCount, valSuite: run?.val ?? null }));
-  host.append(strip);
+  if (!dragging) reconcileTestCards(strip, tests, ctx, run, modelCount); // mid-drag: leave cards as-is
+}
+
+// Diff the test cards against test_runs by seq: keep unchanged cards in place (so scrolling/dragging is
+// never interrupted), rebuild only those whose data changed, append new tests, drop vanished ones —
+// mirroring reconcileCards for the mutation strip.
+function reconcileTestCards(strip, tests, ctx, run, modelCount) {
+  const existing = new Map();
+  for (const child of Array.from(strip.children)) existing.set(child.dataset.seq, child);
+  tests.forEach((t, i) => {
+    const key = String(t.seq);
+    const sig = JSON.stringify(t);
+    let card = existing.get(key);
+    if (!card || card.dataset.sig !== sig) {
+      const fresh = testCard(t, { onClick: () => openTestDrawer(ctx, t.seq), modelCount, valSuite: run?.val ?? null });
+      fresh.dataset.seq = key; fresh.dataset.sig = sig;
+      if (card) strip.replaceChild(fresh, card); // swap the changed card in place
+      card = fresh; existing.set(key, fresh);
+    }
+    const at = strip.children[i];
+    if (at !== card) strip.insertBefore(card, at || null); // place/move into seq order
+  });
+  const wanted = new Set(tests.map((t) => String(t.seq)));
+  for (const child of Array.from(strip.children)) if (!wanted.has(child.dataset.seq)) child.remove();
 }
 
 // Diff the existing cards against the attempts by round: keep unchanged cards in place (so scrolling is

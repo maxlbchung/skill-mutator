@@ -1,18 +1,18 @@
-// History — the iteration chart, ported from skill-eval and adapted to the mutator. A skill's runs are
-// the comparable regimes (each its own panel + y-axis); within a run the X axis is the round. All three
-// splits plot: the TRAIN suite trajectory, the VALIDATION suite trajectory (the gate suite, auto-run
-// every round — dashed, purple in single-model), and TEST-suite data from the ON-DEMAND test timeline
-// ("Run test" clicks): each test run contributes points at the tested champion's round, a sparse series.
-// The chart compares along ONE dimension at a time — models OR suites (train/validation/test), chosen by
-// the "compare" toggle: each member of that dimension is a distinct COLOUR (the only per-series encoding),
-// while line texture is reserved for the stats. The non-compared dimension is held to a single value (a
-// "suite"/"model" picker appears when both dimensions offer a choice). Controls: no-skill floor · metric ·
-// stats · compare · models|suites · fixed suite/model. The
-// no-skill floor card (design v3 §4) overlays the bare-agent reference line ("floor") or plots the skill's
-// lift over it ("improvement"), per eval model — only when a run was launched with --floor (else the card
-// notes there's no data. /api/history returns the per-(run,model) control cells). Run navigation is by
-// clicking a faceted panel to pin it + the "‹ all runs" back button (the old run selector is gone).
-// Faceted overview or a pinned run with zoom (wheel) / pan (middle-drag) and click-to-analyze → Round Analysis.
+// History — the iteration chart, ported from skill-eval and adapted to the mutator. Shows ONE run: the
+// globally selected one (top-right run picker) — cross-run browsing lives on Home's "graphs" view, not
+// here. Within the run the X axis is the round. All three splits plot: the TRAIN suite trajectory, the
+// VALIDATION suite trajectory (the gate suite, auto-run every round — dashed, purple in single-model),
+// and TEST-suite data from the ON-DEMAND test timeline ("Run test" clicks): each test run contributes
+// points at the tested champion's round, a sparse series. The chart compares along ONE dimension at a
+// time — models OR suites (train/validation/test), chosen by the "compare" toggle: each member of that
+// dimension is a distinct COLOUR (the only per-series encoding), while line texture is reserved for the
+// stats. The non-compared dimension is held to a single value (a "suite"/"model" picker appears when
+// both dimensions offer a choice). Model/suite universes come from the run's OWN rows, so a single-model
+// run shows no model controls at all. Controls: no-skill floor · metric · stats · compare ·
+// models|suites · fixed suite/model. The no-skill floor card (design v3 §4) overlays the bare-agent
+// reference line ("floor") or plots the skill's lift over it ("improvement"), per eval model — only when
+// the run was launched with --floor (else the card notes there's no data. /api/history returns the
+// per-(run,model) control cells). Zoom (wheel) / pan (middle-drag) and click-to-analyze → Round Analysis.
 
 import { $, el, api, rowCost, fmtTokens, shortModel, dispRound } from "../lib/util.js";
 import {
@@ -23,9 +23,11 @@ import {
 export const live = false;
 
 let CTX = null, PRICING = null, DATA = null;
-// The no-skill floor (design v3 §4): control cells from each run's seed train eval, kept per (run, model)
-// — the bare agent (no skill) on the suite. Drawn as a flat reference line (floor="show") or subtracted
-// from the trajectory to show the skill's lift (floor="diff"). Empty when no run measured it (--floor off).
+let RUN = null;   // the selected run (row from DATA.runs)
+let ROWS = [];    // the selected run's cell rows (DATA.rows filtered to it)
+// The no-skill floor (design v3 §4): control cells from the run's seed train eval, kept per model — the
+// bare agent (no skill) on the suite. Drawn as a flat reference line (floor="show") or subtracted from
+// the trajectory to show the skill's lift (floor="diff"). Empty when the run didn't measure it (--floor off).
 let CONTROL = [];
 let sidebarCollapsed = false;
 // compareBy: "models" | "suites" — which dimension the colours encode (the "compare" toggle). Its members
@@ -35,13 +37,19 @@ let sidebarCollapsed = false;
 // comparing models; `fixedModel` the single model drawn when comparing suites (each defaults sensibly; a
 // picker appears only when that dimension has >1 member).
 // floor: "off" | "show" (overlay the no-skill floor line) | "diff" (plot skill − floor, the lift).
-const chartState = { metric: "score", stats: new Set(["mean"]), regimeSel: "all", models: null, floor: "off", conds: null, compareBy: "suites", fixedModel: null, fixedSuite: null };
+const chartState = { metric: "score", stats: new Set(["mean"]), models: null, floor: "off", conds: null, compareBy: "suites", fixedModel: null, fixedSuite: null };
 const floorDiff = () => chartState.floor === "diff";
 
-// Per-model identity (colour), indexed into the skill's model universe so a model keeps its colour across
-// redraws. Only the colour is used now — line texture is reserved for the stats, so the shape is dropped.
+// Per-model identity (colour), indexed into the SKILL's model universe (DATA.models) so a model keeps its
+// colour across runs and redraws. Only the colour is used now — line texture is reserved for the stats.
 const allModels = () => DATA?.models || [];
-const selectedModels = () => allModels().filter((m) => !chartState.models || chartState.models.has(m));
+// The models the selected run actually evaluated — the universe every model control offers (universe
+// order, so colours stay stable). A single-model run therefore shows no model controls at all.
+function runModels() {
+  const present = new Set(ROWS.map((r) => r.model));
+  return allModels().filter((m) => present.has(m));
+}
+const selectedModels = () => runModels().filter((m) => !chartState.models || chartState.models.has(m));
 function modelStyle(model) {
   const i = Math.max(0, allModels().indexOf(model));
   return baseModelStyle(model, i);
@@ -77,18 +85,20 @@ export async function render(root, ctx) {
   if (!ctx.store.skill) { root.append(el("div", { class: "empty" }, "no skill selected.")); return; }
   try { DATA = await api(`/api/history/${encodeURIComponent(ctx.store.skill)}`); }
   catch (e) { root.append(el("div", { class: "empty" }, `could not load history: ${e?.message || e}`)); return; }
-  chartState.models = new Set(DATA.models || []); // reset model selection to "all" on each skill load
-  chartState.conds = null; // reset the train/validation/test filter to "all available" on each skill load
-  chartState.compareBy = (DATA.models || []).length > 1 ? "models" : "suites"; // default: colour by whatever varies most naturally
+  RUN = DATA.runs.find((r) => r.id === ctx.store.runId) || null;
+  if (!RUN) { root.append(el("div", { class: "empty" }, "no run selected — pick one in the top-right run picker.")); return; }
+  ROWS = DATA.rows.filter((r) => r.run_id === RUN.id);
+  CONTROL = (DATA.control || []).filter((c) => c.run_id === RUN.id);
+  chartState.models = new Set(DATA.models || []); // reset model selection to "all" on each run load
+  chartState.conds = null; // reset the train/validation/test filter to "all available" on each run load
+  chartState.compareBy = runModels().length > 1 ? "models" : "suites"; // default: colour by whatever varies most naturally
   chartState.fixedModel = null; chartState.fixedSuite = null; // the fixed-dimension pickers fall back to their defaults
-  CONTROL = DATA.control || [];
   if (!CONTROL.length) chartState.floor = "off"; // no baseline data → the card is hidden; don't carry a stale mode in
 
   root.innerHTML = `
     <div class="chart-layout">
       <div class="chart-main">
         <div class="chart-header">
-          <button type="button" class="rg-back chart-back" id="chart-back" hidden>‹ all runs</button>
           <div class="chart-caption" id="chart-caption"></div>
           <div class="chart-toolbar" id="chart-toolbar">
             <button type="button" data-z="in" title="zoom in">+</button>
@@ -146,12 +156,13 @@ function buildControls() {
   const cmp = effectiveCompareBy();
   const avail = availableConds();
   if (cmp === "models") {
-    // which models to show — each a colour
+    // which models to show — each a colour (only the models this run actually evaluated)
+    const universe = runModels();
     host.append(dropdown({
-      label: "models", multi: true, groupsDefs: [{ items: allModels().map((m) => ({ key: m, label: shortModel(m) })) }],
+      label: "models", multi: true, groupsDefs: [{ items: universe.map((m) => ({ key: m, label: shortModel(m) })) }],
       isOn: (k) => chartState.models.has(k),
-      pick: (k) => { chartState.models.has(k) ? chartState.models.delete(k) : chartState.models.add(k); if (!chartState.models.size) chartState.models.add(k); },
-      summarize: () => { const n = chartState.models.size, t = allModels().length; return n === t ? "all models" : n === 1 ? shortModel([...chartState.models][0]) : `${n}/${t} models`; },
+      pick: (k) => { chartState.models.has(k) ? chartState.models.delete(k) : chartState.models.add(k); if (!universe.some((m) => chartState.models.has(m))) chartState.models.add(k); }, // never draw nothing (the Set may also hold out-of-run models)
+      summarize: () => { const on = universe.filter((m) => chartState.models.has(m)); return on.length === universe.length ? "all models" : on.length === 1 ? shortModel(on[0]) : `${on.length}/${universe.length} models`; },
       onChange: drawChart,
     }));
     // the single suite these models are compared on (control cells are train-only, so train is the default)
@@ -176,8 +187,8 @@ function buildControls() {
       onChange: drawChart,
     }));
     // the single model these suites are compared on
-    if (allModels().length > 1) host.append(dropdown({
-      label: "model", multi: false, groupsDefs: [{ items: allModels().map((m) => ({ key: m, label: shortModel(m) })) }],
+    if (runModels().length > 1) host.append(dropdown({
+      label: "model", multi: false, groupsDefs: [{ items: runModels().map((m) => ({ key: m, label: shortModel(m) })) }],
       isOn: (k) => effectiveFixedModel() === k,
       pick: (k) => { chartState.fixedModel = k; },
       summarize: () => shortModel(effectiveFixedModel()),
@@ -186,23 +197,14 @@ function buildControls() {
   }
 }
 
-// regime = run; iteration = round
-function computeRegimes() {
-  const byRun = new Map();
-  for (const r of DATA.rows) {
-    if (!byRun.has(r.run_id)) byRun.set(r.run_id, new Map());
-    const m = byRun.get(r.run_id);
-    if (!m.has(r.round)) m.set(r.round, []);
-    m.get(r.round).push(r);
+// iteration = round: the run's rows grouped by round, in round order.
+function computeIters() {
+  const byRound = new Map();
+  for (const r of ROWS) {
+    if (!byRound.has(r.round)) byRound.set(r.round, []);
+    byRound.get(r.round).push(r);
   }
-  const regimes = [];
-  for (const run of DATA.runs) {
-    const m = byRun.get(run.id);
-    if (!m) continue;
-    const iters = [...m.entries()].sort((a, b) => a[0] - b[0]).map(([round, rows]) => ({ round, rows }));
-    regimes.push({ key: run.id, n: regimes.length + 1, run, iters });
-  }
-  return regimes;
+  return [...byRound.entries()].sort((a, b) => a[0] - b[0]).map(([round, rows]) => ({ round, rows }));
 }
 
 // The three suite splits and their fixed colours (used whenever the chart compares suites). TRAIN and
@@ -215,14 +217,14 @@ const COND_DEFS = [
   { key: "val", label: "validation", dash: "6,3" },
   { key: "test", label: "test", dash: "2,3" },
 ];
-// The splits that actually have rows for this skill — the universe the "suites" comparison picks from.
-const availableConds = () => COND_DEFS.filter((d) => DATA?.rows?.some((r) => r.condition === d.key));
+// The splits that actually have rows in this run — the universe the "suites" comparison picks from.
+const availableConds = () => COND_DEFS.filter((d) => ROWS.some((r) => r.condition === d.key));
 const selectedConds = () => availableConds().filter((d) => !chartState.conds || chartState.conds.has(d.key));
 
-// The two comparison dimensions. A dimension is comparable only if it has ≥2 members; when both are, the
-// "compare" toggle chooses which one is coloured and a picker pins the other. effectiveCompareBy forces the
-// sole comparable dimension when only one qualifies.
-const canCompareModels = () => allModels().length >= 2;
+// The two comparison dimensions. A dimension is comparable only if it has ≥2 members in this run; when
+// both are, the "compare" toggle chooses which one is coloured and a picker pins the other.
+// effectiveCompareBy forces the sole comparable dimension when only one qualifies.
+const canCompareModels = () => runModels().length >= 2;
 const canCompareSuites = () => availableConds().length >= 2;
 function effectiveCompareBy() {
   if (canCompareModels() && canCompareSuites()) return chartState.compareBy;
@@ -236,7 +238,7 @@ function effectiveFixedSuite() {
   return suites.some((s) => s.key === "train") ? "train" : (suites[0]?.key || "train");
 }
 function effectiveFixedModel() {
-  const ms = allModels();
+  const ms = runModels();
   if (ms.length <= 1) return ms[0] || null;
   if (chartState.fixedModel && ms.includes(chartState.fixedModel)) return chartState.fixedModel;
   return ms[0];
@@ -262,16 +264,8 @@ function buildSeries() {
   return { statKeys, series, cmp };
 }
 
-function effectiveSel(regimes) {
-  const sel = chartState.regimeSel;
-  if (sel === "all") return "all";
-  if (sel && regimes.some((r) => r.key === sel)) return sel;
-  return regimes.length ? regimes[regimes.length - 1].key : "all";
-}
-
 // The no-skill floor card (skill-eval's skill/control/difference, adapted): off · floor (overlay the bare
-// agent's flat reference) · improvement (plot skill − floor, the lift the skill adds). Run navigation moved
-// to clicking a faceted panel + the "‹ all runs" back button, so this card replaces the old run selector.
+// agent's flat reference) · improvement (plot skill − floor, the lift the skill adds).
 const FLOOR_OPTS = [
   { key: "off", label: "off" },
   { key: "show", label: "baseline" },
@@ -289,11 +283,11 @@ function buildFloorControl() {
   }));
 }
 
-// The per-(run, model) floor value for the active metric: the mean of md.fn over that run+model's control
-// cells. model=null pools all of the run's control cells (the single-model case). null when none exist.
-function floorValue(runId, model, md) {
+// The per-model floor value for the active metric: the mean of md.fn over the run's control cells for
+// that model. model=null pools all of the run's control cells (the single-model case). null when none.
+function floorValue(model, md) {
   const vals = CONTROL
-    .filter((c) => c.run_id === runId && (!model || c.model === model))
+    .filter((c) => !model || c.model === model)
     .map((c) => md.fn(c))
     .filter((v) => v != null && Number.isFinite(v));
   return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
@@ -311,11 +305,9 @@ function shiftStats(s, d) {
 function drawChart() {
   const area = $("#chart-area"), caption = $("#chart-caption"), legendBox = $("#chart-legend"), toolbar = $("#chart-toolbar");
   const tip = $("#chart-tip"); if (tip) tip.hidden = true;
-  const setEmpty = (msg) => { area.classList.remove("faceted"); area.innerHTML = `<div class="empty">${msg}</div>`; caption.textContent = ""; legendBox.innerHTML = ""; };
-  if (!DATA.rows.length) return setEmpty("No completed evaluations yet for this skill.");
-  const regimes = computeRegimes();
-  if (!regimes.length) return setEmpty("No data for this selection.");
-  const sel = effectiveSel(regimes);
+  const setEmpty = (msg) => { area.innerHTML = `<div class="empty">${msg}</div>`; caption.textContent = ""; legendBox.innerHTML = ""; if (toolbar) toolbar.style.visibility = "hidden"; };
+  const iters = computeIters();
+  if (!iters.length) return setEmpty("No completed evaluations yet for this run.");
 
   const { series, statKeys, cmp } = buildSeries();
   const md = metricDef();
@@ -337,39 +329,17 @@ function drawChart() {
   else if (floorDiff()) { lg += `<div class="leg-h">reference</div><div class="leg-item">${swLine("4,3", "#64748b")}<span>0 = baseline</span></div>`; }
   legendBox.innerHTML = lg;
 
-  const backBtn = $("#chart-back");
-  if (sel === "all") {
-    caption.innerHTML = `${titleHtml} <span class="cap-detail">· ${regimes.length} run${regimes.length === 1 ? "" : "s"} (faceted)</span>`;
-    if (backBtn) backBtn.hidden = true;
-    if (toolbar) toolbar.style.visibility = "hidden";
-    area.classList.add("faceted");
-    area.innerHTML = "";
-    for (const r of regimes) {
-      const host = el("div", { class: "rg-panel" }, el("div", { class: "rg-label", html: regimeLabel(r) }), el("div", { class: "rg-svg" }));
-      host.onclick = () => { chartState.regimeSel = r.key; drawChart(); };
-      area.appendChild(host);
-      renderRegimePanel(host, r, { interactive: false });
-    }
-  } else {
-    const pinned = regimes.find((r) => r.key === sel) || regimes[regimes.length - 1];
-    caption.innerHTML = `${titleHtml} <span class="cap-detail">· run ${pinned.run.id.slice(0, 8)} · ${suitesLabel(pinned.run)}</span>`;
-    if (backBtn) { backBtn.hidden = false; backBtn.onclick = () => { chartState.regimeSel = "all"; drawChart(); }; }
-    if (toolbar) toolbar.style.visibility = "visible";
-    area.classList.remove("faceted");
-    area.innerHTML = "";
-    const host = el("div", { class: "rg-panel single" }, el("div", { class: "rg-svg" }));
-    area.appendChild(host);
-    renderRegimePanel(host, pinned, { interactive: true });
-  }
+  caption.innerHTML = `${titleHtml} <span class="cap-detail">· run ${RUN.id.slice(0, 8)} · ${suitesLabel(RUN)}</span>`;
+  if (toolbar) toolbar.style.visibility = "visible";
+  area.innerHTML = "";
+  const host = el("div", { class: "rg-panel single" }, el("div", { class: "rg-svg" }));
+  area.appendChild(host);
+  renderRunChart(host, iters);
 }
 
 // The run's suite triple, in split order: train / validation / test (absent parts skipped).
 function suitesLabel(run) {
   return [run.suite, run.val, run.holdout].filter(Boolean).join(" / ");
-}
-
-function regimeLabel(r) {
-  return `<strong>run ${r.run.id.slice(0, 8)}</strong> · ${suitesLabel(r.run)} · ${r.iters.length} round${r.iters.length === 1 ? "" : "s"}`;
 }
 
 function fmtYMag(v) {
@@ -403,19 +373,18 @@ function memberBlock(title, members, sk) {
   return `<div class="tip-sub">${n} ${title}</div><div class="tip-vals">${rows}</div>`;
 }
 
-function renderRegimePanel(host, regime, { interactive }) {
+function renderRunChart(host, iters) {
   const area = host.querySelector(".rg-svg");
-  const iters = regime.iters;
   const { series, statKeys, cmp } = buildSeries();
   const md = metricDef();
 
   const memberize = (rows, conds, model) => rows.filter((r) => conds.includes(r.condition) && (!model || r.model === model)).map((r) => ({ label: `${r.task} · rep ${r.replicate}`, value: md.fn(r) })).filter((m) => m.value != null && Number.isFinite(m.value));
 
-  // Per-series no-skill floor for THIS run (one per model). In "improvement" mode every value is the
-  // skill minus its model's floor (computeStats shifts by the constant); a series with no floor drops out.
+  // Per-series no-skill floor (one per model). In "improvement" mode every value is the skill minus its
+  // model's floor (computeStats shifts by the constant); a series with no floor drops out.
   const diff = floorDiff();
   const floorBySeries = {};
-  for (const s of series) floorBySeries[s.key] = floorValue(regime.run.id, s.model, md);
+  for (const s of series) floorBySeries[s.key] = floorValue(s.model, md);
 
   const perIter = iters.map((it) => {
     const out = {};
@@ -448,7 +417,7 @@ function renderRegimePanel(host, regime, { interactive }) {
 
   const arect = area.getBoundingClientRect();
   const W = arect.width > 50 ? Math.round(arect.width) : 900;
-  const H = arect.height > 50 ? Math.round(arect.height) : (interactive ? 460 : 220);
+  const H = arect.height > 50 ? Math.round(arect.height) : 460;
   const padL = 60, padR = 18, padT = 14, padB = 46;
   const plotW = W - padL - padR, plotH = H - padT - padB;
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -460,8 +429,8 @@ function renderRegimePanel(host, regime, { interactive }) {
 
   const clipPad = 8;
   area.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" class="iter-chart">` +
-    `<defs><clipPath id="clip-${regime.key}"><rect x="${padL}" y="${(padT - clipPad).toFixed(1)}" width="${plotW}" height="${(plotH + 2 * clipPad).toFixed(1)}"></rect></clipPath></defs>` +
-    `<g class="axes"></g><g class="plot" clip-path="url(#clip-${regime.key})"></g></svg>`;
+    `<defs><clipPath id="clip-hist"><rect x="${padL}" y="${(padT - clipPad).toFixed(1)}" width="${plotW}" height="${(plotH + 2 * clipPad).toFixed(1)}"></rect></clipPath></defs>` +
+    `<g class="axes"></g><g class="plot" clip-path="url(#clip-hist)"></g></svg>`;
   const svgEl = area.querySelector("svg");
   const axesG = svgEl.querySelector(".axes");
   const plotG = svgEl.querySelector(".plot");
@@ -535,94 +504,94 @@ function renderRegimePanel(host, regime, { interactive }) {
         for (const q of pts) {
           if (!inBox(q.x, q.y)) continue;
           p += markerShape(s.shape, q.x, q.y, isMean ? 3.2 : 2.4, fillAttr);
-          if (interactive) { hits += `<circle class="pt" cx="${q.x.toFixed(1)}" cy="${q.y.toFixed(1)}" r="9" fill="transparent"/>`; hitPoints.push({ x: q.x, y: q.y, ds: { g: s.key, i: q.i, sk } }); }
+          hits += `<circle class="pt" cx="${q.x.toFixed(1)}" cy="${q.y.toFixed(1)}" r="9" fill="transparent"/>`;
+          hitPoints.push({ x: q.x, y: q.y, ds: { g: s.key, i: q.i, sk } });
         }
       }
     }
     plotG.innerHTML = p + hits;
-    if (interactive) { const els = plotG.querySelectorAll(".pt"); hitPoints.forEach((hp, j) => { hp.el = els[j]; }); }
+    const els = plotG.querySelectorAll(".pt");
+    hitPoints.forEach((hp, j) => { hp.el = els[j]; });
   }
 
   const tip = $("#chart-tip");
   const renderView = () => { if (tip) tip.hidden = true; renderAxes(); renderPlot(); };
 
-  if (interactive) {
-    let rafPending = false;
-    const schedule = () => { if (rafPending) return; rafPending = true; requestAnimationFrame(() => { rafPending = false; renderView(); }); };
-    let svgRect = svgEl.getBoundingClientRect();
-    const onVP = () => { if (!svgEl.isConnected) { window.removeEventListener("scroll", onVP, true); window.removeEventListener("resize", onVP); return; } svgRect = svgEl.getBoundingClientRect(); };
-    window.addEventListener("scroll", onVP, true);
-    window.addEventListener("resize", onVP);
-    const minXW = (xBase[1] - xBase[0]) / 50, minYW = (yBase[1] - yBase[0]) / 50;
-    const zoomAt = (cx, cy, f) => {
-      const xw = clamp((dom.x1 - dom.x0) * f, minXW, xBase[1] - xBase[0]);
-      const yw = clamp((dom.y1 - dom.y0) * f, minYW, yBase[1] - yBase[0]);
-      const rx = (cx - dom.x0) / (dom.x1 - dom.x0), ry = (cy - dom.y0) / (dom.y1 - dom.y0);
-      const x0 = clamp(cx - rx * xw, xBase[0], xBase[1] - xw), y0 = clamp(cy - ry * yw, yBase[0], yBase[1] - yw);
+  let rafPending = false;
+  const schedule = () => { if (rafPending) return; rafPending = true; requestAnimationFrame(() => { rafPending = false; renderView(); }); };
+  let svgRect = svgEl.getBoundingClientRect();
+  const onVP = () => { if (!svgEl.isConnected) { window.removeEventListener("scroll", onVP, true); window.removeEventListener("resize", onVP); return; } svgRect = svgEl.getBoundingClientRect(); };
+  window.addEventListener("scroll", onVP, true);
+  window.addEventListener("resize", onVP);
+  const minXW = (xBase[1] - xBase[0]) / 50, minYW = (yBase[1] - yBase[0]) / 50;
+  const zoomAt = (cx, cy, f) => {
+    const xw = clamp((dom.x1 - dom.x0) * f, minXW, xBase[1] - xBase[0]);
+    const yw = clamp((dom.y1 - dom.y0) * f, minYW, yBase[1] - yBase[0]);
+    const rx = (cx - dom.x0) / (dom.x1 - dom.x0), ry = (cy - dom.y0) / (dom.y1 - dom.y0);
+    const x0 = clamp(cx - rx * xw, xBase[0], xBase[1] - xw), y0 = clamp(cy - ry * yw, yBase[0], yBase[1] - yw);
+    dom.x0 = x0; dom.x1 = x0 + xw; dom.y0 = y0; dom.y1 = y0 + yw; schedule();
+  };
+  svgEl.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const pxX = clamp((e.clientX - svgRect.left) / svgRect.width * W, padL, padL + plotW);
+    const pxY = clamp((e.clientY - svgRect.top) / svgRect.height * H, padT, padT + plotH);
+    zoomAt(ix(pxX), iv(pxY), e.deltaY < 0 ? 0.85 : 1 / 0.85);
+  }, { passive: false });
+  svgEl.addEventListener("mousedown", (e) => {
+    if (e.button !== 1) return;
+    e.preventDefault();
+    const startX = e.clientX, startY = e.clientY, d0 = { ...dom }, xw = d0.x1 - d0.x0, yw = d0.y1 - d0.y0;
+    svgEl.classList.add("panning");
+    const mv = (ev) => {
+      const ddx = ((ev.clientX - startX) / svgRect.width * W) / plotW * xw, ddy = ((ev.clientY - startY) / svgRect.height * H) / plotH * yw;
+      const x0 = clamp(d0.x0 - ddx, xBase[0], xBase[1] - xw), y0 = clamp(d0.y0 + ddy, yBase[0], yBase[1] - yw);
       dom.x0 = x0; dom.x1 = x0 + xw; dom.y0 = y0; dom.y1 = y0 + yw; schedule();
     };
-    svgEl.addEventListener("wheel", (e) => {
-      e.preventDefault();
-      const pxX = clamp((e.clientX - svgRect.left) / svgRect.width * W, padL, padL + plotW);
-      const pxY = clamp((e.clientY - svgRect.top) / svgRect.height * H, padT, padT + plotH);
-      zoomAt(ix(pxX), iv(pxY), e.deltaY < 0 ? 0.85 : 1 / 0.85);
-    }, { passive: false });
-    svgEl.addEventListener("mousedown", (e) => {
-      if (e.button !== 1) return;
-      e.preventDefault();
-      const startX = e.clientX, startY = e.clientY, d0 = { ...dom }, xw = d0.x1 - d0.x0, yw = d0.y1 - d0.y0;
-      svgEl.classList.add("panning");
-      const mv = (ev) => {
-        const ddx = ((ev.clientX - startX) / svgRect.width * W) / plotW * xw, ddy = ((ev.clientY - startY) / svgRect.height * H) / plotH * yw;
-        const x0 = clamp(d0.x0 - ddx, xBase[0], xBase[1] - xw), y0 = clamp(d0.y0 + ddy, yBase[0], yBase[1] - yw);
-        dom.x0 = x0; dom.x1 = x0 + xw; dom.y0 = y0; dom.y1 = y0 + yw; schedule();
-      };
-      const up = () => { svgEl.classList.remove("panning"); window.removeEventListener("mousemove", mv); window.removeEventListener("mouseup", up); };
-      window.addEventListener("mousemove", mv); window.addEventListener("mouseup", up);
-    });
-    svgEl.addEventListener("auxclick", (e) => { if (e.button === 1) e.preventDefault(); });
-    const tb = $("#chart-toolbar");
-    if (tb) for (const b of tb.querySelectorAll("button")) b.onclick = (e) => {
-      e.stopPropagation();
-      const cx = (dom.x0 + dom.x1) / 2, cy = (dom.y0 + dom.y1) / 2;
-      if (b.dataset.z === "in") zoomAt(cx, cy, 0.8);
-      else if (b.dataset.z === "out") zoomAt(cx, cy, 1.25);
-      else { dom.x0 = xBase[0]; dom.x1 = xBase[1]; dom.y0 = yBase[0]; dom.y1 = yBase[1]; renderView(); }
-    };
+    const up = () => { svgEl.classList.remove("panning"); window.removeEventListener("mousemove", mv); window.removeEventListener("mouseup", up); };
+    window.addEventListener("mousemove", mv); window.addEventListener("mouseup", up);
+  });
+  svgEl.addEventListener("auxclick", (e) => { if (e.button === 1) e.preventDefault(); });
+  const tb = $("#chart-toolbar");
+  if (tb) for (const b of tb.querySelectorAll("button")) b.onclick = (e) => {
+    e.stopPropagation();
+    const cx = (dom.x0 + dom.x1) / 2, cy = (dom.y0 + dom.y1) / 2;
+    if (b.dataset.z === "in") zoomAt(cx, cy, 0.8);
+    else if (b.dataset.z === "out") zoomAt(cx, cy, 1.25);
+    else { dom.x0 = xBase[0]; dom.x1 = xBase[1]; dom.y0 = yBase[0]; dom.y1 = yBase[1]; renderView(); }
+  };
 
-    // click-to-analyze
-    if (tip) tip.onclick = (e) => e.stopPropagation();
-    const PICK = 14;
-    const nearest = (e) => { const cx = (e.clientX - svgRect.left) / svgRect.width * W, cy = (e.clientY - svgRect.top) / svgRect.height * H; let best = null, bd = PICK * PICK; for (const hp of hitPoints) { const dx = hp.x - cx, dy = hp.y - cy, d = dx * dx + dy * dy; if (d <= bd) { bd = d; best = hp; } } return best; };
-    let hov = null;
-    svgEl.addEventListener("mousemove", (e) => { if (svgEl.classList.contains("panning")) return; const el2 = nearest(e)?.el || null; if (el2 === hov) return; if (hov) hov.classList.remove("hov"); hov = el2; if (hov) hov.classList.add("hov"); svgEl.style.cursor = el2 ? "pointer" : ""; });
-    svgEl.addEventListener("mouseleave", () => { if (hov) { hov.classList.remove("hov"); hov = null; } svgEl.style.cursor = ""; });
-    svgEl.addEventListener("click", (e) => {
-      const hp = nearest(e); if (!hp) return;
-      e.stopPropagation();
-      plotG.querySelectorAll(".pt.sel").forEach((el2) => el2.classList.remove("sel"));
-      if (hp.el) hp.el.classList.add("sel");
-      const rich = perIter[hp.ds.i]?.[hp.ds.g];
-      const it = iters[hp.ds.i];
-      const g = series.find((x) => x.key === hp.ds.g);
-      const sk = hp.ds.sk;
-      const statLabel = STAT_DEFS.find((s) => s.key === sk).label;
-      const f = diff ? floorBySeries[hp.ds.g] : null;
-      const body = `<div class="tip-row"><b>${statLabel}${diff ? " Δ" : ""}</b>: ${fmtStat(rich?.stats?.[sk])}</div>`
-        + (diff && f != null ? `<div class="tip-sub">skill − baseline (${fmtStat(f)})</div>` : "")
-        + memberBlock("cells", rich?.members, sk);
-      tip.innerHTML = `<div class="tip-h">${md.label}${diff ? " · Δ vs baseline" : ""} · ${g?.label || hp.ds.g}</div><div class="tip-sub">run ${regime.run.id.slice(0, 8)} · round ${dispRound(it.round)}</div>${body}<button type="button" class="tip-open">open round ${dispRound(it.round)} in Round Analysis →</button>`;
-      tip.hidden = false;
-      const cr = hp.el.getBoundingClientRect(), mr = $(".chart-main").getBoundingClientRect();
-      let left = cr.right - mr.left + 12; if (left + tip.offsetWidth > mr.width) left = cr.left - mr.left - tip.offsetWidth - 12;
-      let top = clamp(cr.top - mr.top + cr.height / 2 - tip.offsetHeight / 2, 4, Math.max(4, mr.height - tip.offsetHeight - 4));
-      tip.style.left = Math.max(4, left) + "px"; tip.style.top = top + "px";
-      const ob = tip.querySelector(".tip-open");
-      // Round Analysis has train/test panes; validation data shows alongside train there, so a
-      // validation point opens the round's train pane.
-      if (ob) ob.onclick = (ev) => { ev.stopPropagation(); tip.hidden = true; CTX.go("run", { run: regime.run.id, round: it.round, split: g.conds[0] === "val" ? "train" : g.conds[0] }); };
-    });
-  }
+  // click-to-analyze
+  if (tip) tip.onclick = (e) => e.stopPropagation();
+  const PICK = 14;
+  const nearest = (e) => { const cx = (e.clientX - svgRect.left) / svgRect.width * W, cy = (e.clientY - svgRect.top) / svgRect.height * H; let best = null, bd = PICK * PICK; for (const hp of hitPoints) { const dx = hp.x - cx, dy = hp.y - cy, d = dx * dx + dy * dy; if (d <= bd) { bd = d; best = hp; } } return best; };
+  let hov = null;
+  svgEl.addEventListener("mousemove", (e) => { if (svgEl.classList.contains("panning")) return; const el2 = nearest(e)?.el || null; if (el2 === hov) return; if (hov) hov.classList.remove("hov"); hov = el2; if (hov) hov.classList.add("hov"); svgEl.style.cursor = el2 ? "pointer" : ""; });
+  svgEl.addEventListener("mouseleave", () => { if (hov) { hov.classList.remove("hov"); hov = null; } svgEl.style.cursor = ""; });
+  svgEl.addEventListener("click", (e) => {
+    const hp = nearest(e); if (!hp) return;
+    e.stopPropagation();
+    plotG.querySelectorAll(".pt.sel").forEach((el2) => el2.classList.remove("sel"));
+    if (hp.el) hp.el.classList.add("sel");
+    const rich = perIter[hp.ds.i]?.[hp.ds.g];
+    const it = iters[hp.ds.i];
+    const g = series.find((x) => x.key === hp.ds.g);
+    const sk = hp.ds.sk;
+    const statLabel = STAT_DEFS.find((s) => s.key === sk).label;
+    const f = diff ? floorBySeries[hp.ds.g] : null;
+    const body = `<div class="tip-row"><b>${statLabel}${diff ? " Δ" : ""}</b>: ${fmtStat(rich?.stats?.[sk])}</div>`
+      + (diff && f != null ? `<div class="tip-sub">skill − baseline (${fmtStat(f)})</div>` : "")
+      + memberBlock("cells", rich?.members, sk);
+    tip.innerHTML = `<div class="tip-h">${md.label}${diff ? " · Δ vs baseline" : ""} · ${g?.label || hp.ds.g}</div><div class="tip-sub">run ${RUN.id.slice(0, 8)} · round ${dispRound(it.round)}</div>${body}<button type="button" class="tip-open">open round ${dispRound(it.round)} in Round Analysis →</button>`;
+    tip.hidden = false;
+    const cr = hp.el.getBoundingClientRect(), mr = $(".chart-main").getBoundingClientRect();
+    let left = cr.right - mr.left + 12; if (left + tip.offsetWidth > mr.width) left = cr.left - mr.left - tip.offsetWidth - 12;
+    let top = clamp(cr.top - mr.top + cr.height / 2 - tip.offsetHeight / 2, 4, Math.max(4, mr.height - tip.offsetHeight - 4));
+    tip.style.left = Math.max(4, left) + "px"; tip.style.top = top + "px";
+    const ob = tip.querySelector(".tip-open");
+    // Round Analysis has train/test panes; validation data shows alongside train there, so a
+    // validation point opens the round's train pane.
+    if (ob) ob.onclick = (ev) => { ev.stopPropagation(); tip.hidden = true; CTX.go("run", { run: RUN.id, round: it.round, split: g.conds[0] === "val" ? "train" : g.conds[0] }); };
+  });
 
   renderView();
 }

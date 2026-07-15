@@ -15,9 +15,15 @@
 //     skill/                  the base parent genome, copied in — the agent's cwd; what commits
 //     refs/parent-N/          read-only copies of additional merge parents (population crossover)
 //     solve/task-<t>.jsonl    read-only copies of the solve-phase transcripts named in the briefing
+//     evidence/current/…      read-only rollouts of the genome this candidate mutates (all tasks/reps)
+//     evidence/attempts/…     read-only rollouts of each trained past attempt (round-K/)
+//     history/ledger.md       the full compact attempt log; history/round-K.diff — per-round diffs
+//     tasks/<id>.md           the full training task statements
 //     briefing.md             the rendered change history (--history)
 //     feedback.md             the critic's complaint on an in-round retry (--feedback)
 //     mutate.log              the live transcript a streaming mutator writes (--log)
+// evidence/, history/, and tasks/ are ambient container content the loop assembles and passes as
+// `opts.staged` — the briefing points the agent at these paths on demand; they are not bin flags.
 //
 //   <bin> mutate --out <container>/skill --history <container>/briefing.md --log <container>/mutate.log
 //         [--model <id>] [--feedback <container>/feedback.md] [--ref <container>/refs/parent-N ...]
@@ -82,7 +88,7 @@ function rmStaged(p) {
   fs.rmSync(p, { recursive: true, force: true });
 }
 
-export async function mutate(baseSkillDir, containerDir, { historyFile = null, model = null, timeoutMs = DEFAULT_TIMEOUT_MS, heartbeatMs = DEFAULT_HEARTBEAT_MS, launcher, feedback = null, refs = [], solveTranscripts = [] } = {}) {
+export async function mutate(baseSkillDir, containerDir, { historyFile = null, model = null, timeoutMs = DEFAULT_TIMEOUT_MS, heartbeatMs = DEFAULT_HEARTBEAT_MS, launcher, feedback = null, refs = [], solveTranscripts = [], staged = [] } = {}) {
   if (!launcher) throw new Error("mutate(): opts.launcher is required");
 
   // ---- Stage the container (host-side, BEFORE the agent spawns — under a sandbox the agent's box
@@ -141,6 +147,26 @@ export async function mutate(baseSkillDir, containerDir, { historyFile = null, m
     } catch {}
   }
   if (stagedSolve) markReadOnly(solveDir);
+
+  // Ambient container material the loop assembles ({rel, content} specs — evidence/, history/,
+  // tasks/): the briefing points the agent at these paths on demand. Staged read-only like refs/solve.
+  // A spec whose rel is absolute, escapes with "..", or targets the skill/ tree is dropped silently —
+  // staged evidence must never be able to land in the committed genome.
+  const stagedRoots = new Set();
+  for (const s of staged) {
+    const rel = s?.rel;
+    if (typeof rel !== "string" || !rel) continue;
+    if (path.isAbsolute(rel)) continue;
+    const parts = rel.split(/[\\/]+/).filter(Boolean);
+    if (!parts.length || parts.includes("..") || parts[0] === "skill") continue;
+    const dst = path.join(containerDir, ...parts);
+    try {
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.writeFileSync(dst, String(s.content ?? ""));
+      stagedRoots.add(parts[0]);
+    } catch {}
+  }
+  for (const root of stagedRoots) markReadOnly(path.join(containerDir, root));
 
   // Critic feedback for an in-round RETRY: the loop re-invokes mutate on the agent's own previous
   // (broken) output with this complaint; absent on the first try.

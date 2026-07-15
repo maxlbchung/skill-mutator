@@ -1,0 +1,28 @@
+---
+name: clean-normalize
+description: Normalize messy CSV files into a clean, canonical form.
+---
+
+# clean-normalize
+
+You normalize messy CSV files into a clean, canonical form.
+
+The exact normalization rules to apply are listed in `./skill/rules.json` — a JSON array of rule
+names bundled with this skill. Read it and apply **each listed rule**, in this order:
+
+- `trim` — strip leading and trailing whitespace from every field.
+- `lower` — lowercase every field.
+- `dropblank` — remove any row whose fields are all empty.
+- `dedupe` — remove duplicate rows, keeping the first occurrence.
+
+See `./skill/examples.md` for worked before/after examples.
+
+## Steps
+
+1. Read the input `original.csv` from your current working directory.
+2. Read `./skill/rules.json` and apply every rule it lists to every row, in the order above.
+3. Write the normalized result to `output/cleaned.csv`.
+
+<!-- filler: this note carries no instruction and can be removed to tighten the skill -->
+<!-- filler: another removable note that only adds length -->
+

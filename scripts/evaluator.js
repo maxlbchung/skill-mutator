@@ -143,7 +143,7 @@ export function makeEvaluator({ db, cfg, launcher, models, replicates, concurren
     // capture and the prune are then skipped on purpose, so the failure's artifacts stay on disk.
     db.addCells(evalId, { model: mdl, replicates, conditions, tasks: s.tasks.map((t) => t.id) });
     await runAndSettle(evalId, hash, s, mdl, conditions, workDir);
-    // Excerpt the worst rollout per failing task into the DB (pipeline §1) — must happen HERE,
+    // Capture every skill cell's evidence into the DB (pipeline §1) — must happen HERE,
     // after the cells settle but before the prune below deletes the transcripts they came from.
     try { captureExcerpts(db, evalId, { workDir, model: mdl, replicates }); } catch {}
     if (!keep) {

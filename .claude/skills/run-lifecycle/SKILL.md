@@ -33,7 +33,7 @@ Default is a **zero-spend dry run** (fakes); `--real` spends tokens:
 
 ```sh
 # Dry end-to-end smoke of the demo (no tokens, ~seconds):
-node run.mjs --suite clean-train --val clean-dev --holdout clean-test --rounds 6 --replicates 4
+node run.mjs --suite clean-train --val clean-val --holdout clean-test --rounds 6 --replicates 4
 
 # Real run (SPENDS TOKENS — gauge first, see Cost below):
 node run.mjs --real --skill-dir <seed> --suite <train> --val <val> --holdout <test> \

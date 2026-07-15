@@ -86,8 +86,10 @@ export function loadSuite(evalDir, { promptOverride = null, maxTasks = null } = 
     throw new Error(`suite.md "provision" must be a non-empty string array (or omitted), e.g. provision: ["python","provision.py"]`);
   }
   const split = meta.split ?? null;
-  if (split != null && !["train", "test", "dev"].includes(split)) {
-    throw new Error(`suite.md "split" must be one of "train", "test", "dev"`);
+  // LOCAL DIVERGENCE from upstream skill-eval (which allows train/test/dev): this project's
+  // vocabulary is train/val/test. Keep "val" here when re-syncing suite.js from upstream.
+  if (split != null && !["train", "test", "val"].includes(split)) {
+    throw new Error(`suite.md "split" must be one of "train", "test", "val"`);
   }
   const suiteId = typeof meta.name === "string" && meta.name.trim() ? meta.name.trim() : null;
 

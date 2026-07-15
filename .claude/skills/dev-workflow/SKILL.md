@@ -21,9 +21,9 @@ description: Editing, testing, and debugging the skill-mutator codebase - server
    `fake-mutator` makes scripted improving-then-regressing edits, including a KEPT multi-file
    guide.md split):
    ```sh
-   node run.mjs --suite clean-train --val clean-dev --holdout clean-test --rounds 6 --replicates 4
+   node run.mjs --suite clean-train --val clean-val --holdout clean-test --rounds 6 --replicates 4
    # + the solve phase (off by default for fakes; --solve turns it on):
-   node run.mjs --suite clean-train --val clean-dev --holdout clean-test --rounds 6 --replicates 4 --solve
+   node run.mjs --suite clean-train --val clean-val --holdout clean-test --rounds 6 --replicates 4 --solve
    ```
    (`--val` is REQUIRED and must differ from `--suite` — the three-way split train/validation/test
    is the only supported layout; validation ranks + gates, test is on-demand only.)

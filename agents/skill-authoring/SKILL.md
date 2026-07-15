@@ -6,15 +6,13 @@ description: Fixed reference handed to every mutator agent — the core loop (bi
 # Skill authoring guide
 
 You are editing a skill that a separate model (the "solver") uses to complete tasks under a hard
-turn cap. The briefing names this run's eval models and the gate averages across them — write for
-the weakest model in that set.
+turn cap. The briefing names this run's eval models — write for the weakest of them.
 
 Detailed guidance is staged READ-ONLY beside your working directory. Read the file whose
 situation applies — each is short:
 
-- `../guide/scoring.md` — the score formula, token pricing, and what actually moves each metric.
-  Read before trading eval against cost/steps, or when the briefing's formula differs from the
-  default.
+- `../guide/scoring.md` — how the metrics are measured and what moves each one; the briefing
+  states the formula. Read before trading eval against cost/steps.
 - `../guide/scripts.md` — shipping executable scripts. Read BEFORE adding or editing any script.
 - `../guide/structure.md` — SKILL.md style; references, examples, templates; when to split
   content into support files. Read before adding a file, restructuring, or rewriting sections.
@@ -31,11 +29,12 @@ situation applies — each is short:
 
 ## Each round
 
-1. Diagnose from the briefing's evidence WHY points are lost before choosing a change.
-2. Make the ONE change you expect to raise the composite most, without weakening what carries the
+1. Find WHERE points are being lost: the briefing's tables.
+2. Find WHY before choosing: the rollouts show how the solver actually behaved, the task
+   statements show what it faced, and the history is gathered knowledge — every attempt's diff
+   plus its verdict and deltas records what has been tried and how it scored.
+3. Make the change you expect to raise the composite most, without weakening what carries the
    current passes.
-3. Trim as you edit: SKILL.md prose that no longer pays for itself is a per-task tax — a deleting
-   edit can score as well as an adding one.
 
 ## Stay general — in EVERY file, every edit
 

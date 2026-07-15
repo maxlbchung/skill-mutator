@@ -6,12 +6,12 @@ description: Convert an external benchmark into a skill folder with train/test e
 # benchmark-to-suite
 
 Turn an external benchmark (HuggingFace dataset, published eval, generated task family) into
-`skills/<name>/` with a seed `SKILL.md` and SIX eval suites the mutation loop can run:
+`skills/<name>/` with a seed skill and SIX eval suites the mutation loop can run:
 three disjoint splits — train (optimize on), val (holdout during evolution), test (touch only
 for final reporting) — at a **2:1:7 task-count ratio**, each in two sizes — **lite** (fewer
 tasks, cheap iteration) and **full** (final numbers), with lite a nested subset of full so
 lite scores predict full. Naming: `<name>-<split>-<size>`, e.g. `lcb-train-lite`. The harness
-accepts only `split: train|test|dev` in suite.md, so val suites carry `split: "dev"`.
+accepts `split: train|test|val` in suite.md.
 The reference implementation of the pipeline is `skills/livecodebench/` — read its
 `skill-building/build-suites.py` when in doubt.
 
@@ -49,31 +49,39 @@ validation.
    use `suitegen.decode_b64_zlib_pickle_json` / `safe_unpickle_primitives` — never raw
    `pickle.loads`, the permission sandbox will (rightly) block it.
 3. **Write the adapter** by filling the scaffolded `build-suites.py` TODOs, using from
-   `suitegen`: `SuiteWriter` (fixtures + tasks.jsonl), `split_chrono` (2:1:7 disjoint
-   windows, newest → test), `pick_evenly` (deterministic selection), `cap_tests` (bound
-   grading time; log kept/total). Rules:
-   - Deterministic end to end: no RNG, no timestamps; sort oldest→newest by a stable key,
-     then `split_chrono` — the test window gets the newest / post-cutoff instances, where
-     contamination resistance matters most.
+   `suitegen`: `SuiteWriter` (fixtures + tasks.jsonl), `split_hashed` (2:1:7 disjoint
+   splits assigned by a deterministic hash shuffle of stable ids), `pick_evenly`
+   (deterministic selection), `cap_tests` (bound grading time; log kept/total). Rules:
+   - Deterministic end to end: no RNG, no timestamps; give every instance a stable id
+     (dataset id, source path — never a list position) and split with `split_hashed`. The
+     sha256 order is a reproducible shuffle, so splits are difficulty-balanced draws of
+     the same distribution instead of contiguous windows of whatever order the dataset
+     ships in. Reserve `split_chrono` (over a date-sorted pool) for still-live benchmarks
+     where the test split must isolate the newest / post-cutoff instances for
+     contamination resistance.
    - Sizes per suite honor the ratio at both scales: lite ≈ 30 tasks total (6/3/21); the
-     full build targets a size tier — **small ≈ 100 (20/10/70), medium ≈ 200 (40/20/140),
-     large ≈ 300 (60/30/210)**. Pick the largest tier the pool supports; ~100-instance
-     pools are fine (small tier — cipherbank shipped from a 262 pool). A pool smaller than
-     even the small total → scale counts down proportionally, keeping the ratio; never
-     exhaust one split's window to hit a quota. Mind cost: each task costs replicates ×
-     rounds agent sessions, so full suites are for one-shot measurement, not loop
+     full build targets a size tier — **small ≈ 50 (10/5/35), medium ≈ 100 (20/10/70),
+     large ≈ 200 (40/20/140)**. Pick the largest tier the pool supports; a ~50-instance
+     pool covers small and a ~100 pool covers medium, so modest benchmarks still ship full.
+     A pool smaller than even the small total → scale counts down proportionally, keeping
+     the ratio; never exhaust one split to hit a quota. Mind cost: each task costs
+     replicates × rounds agent sessions, so full suites are for one-shot measurement, not loop
      iteration. Build lite by `pick_evenly` over the FULL suite's chosen instances (nested
      subset), never an independent draw.
-   - Difficulty quotas within each window, mid-heavy (headroom lives in medium problems);
+   - Difficulty quotas within each split, mid-heavy (headroom lives in medium problems);
      apply them when picking the full suite.
    - `model_files` = everything the agent sees (statement, samples); `grader_files` = answer
      key (`tests.json`/`expected.json`) — never listed as inputs.
    - The prompt row states the deliverable path/format, mentions provided sample files, and
      discloses grading conditions the agent must plan for (time limits, hidden edge cases).
-     Capability guidance belongs in the seed SKILL.md, not the prompt.
+     Capability guidance belongs in the seed skill, not the prompt.
 4. **Write prose**: fill the suite.md TODOs (provenance, selection rule, what the grader
-   scores — human-only text) and the seed `skills/<name>/SKILL.md` (minimal sane method,
-   5-8 steps, ends with "verify before finishing"; the loop evolves it from there).
+   scores — human-only text) and seed the skill. Seed rules: general capability only — no
+   benchmark names, no task I/O specifics (those live in the prompt row), nothing the
+   model would do anyway; keep it minimal and let the loop evolve it. A skill is a
+   directory, not a list of steps: SKILL.md can stay tiny and lean on sibling files
+   (scripts, references, examples) when a file carries the leverage better than prose —
+   everything in the skill dir except eval/ and skill-building/ ships in the genome.
 5. **Wire** `config.json`: add all six suites under `"suites"` as
    `"<prefix>-<split>-<size>": "skills/<name>/eval/<prefix>-<split>-<size>"`.
 6. **Verify** (all three must pass before declaring done):

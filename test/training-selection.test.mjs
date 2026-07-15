@@ -20,11 +20,11 @@ const ctx = {
   state: {},
 };
 
-test("greedy: a validation rejection buys no training evaluation", () => {
+test("greedy: a rejected candidate is still trained — the serial lineage needs the delta", () => {
   const results = [scored("worse", 0.4, -0.1)];
   const outcome = greedy.integrateRound(ctx, results);
   assert.equal(outcome.keeps[0].kept, false);
-  assert.deepEqual(trainingSelections(outcome, results), []);
+  assert.deepEqual(trainingSelections(outcome, results).map((x) => x.index), [0]);
 });
 
 test("branching: validation ranks all siblings, but only its winner is trained", () => {

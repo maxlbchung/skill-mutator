@@ -1,12 +1,12 @@
-// excerpt.js (pipeline §1): stream.jsonl → compact trajectory tail, and captureExcerpts persisting
-// the worst-scoring replicate's excerpt per non-perfect task BEFORE the cell artifacts are pruned.
+// excerpt.js (pipeline §1): stream.jsonl → compact trajectory, and captureExcerpts persisting a
+// full-trajectory evidence blob for EVERY skill cell BEFORE the cell artifacts are pruned.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { openDb } from "../scripts/db.js";
-import { excerptStream, buildEvidence, buildSolveEvidence, captureExcerpts } from "../scripts/eval/excerpt.js";
+import { excerptStream, buildEvidence, buildSolveEvidence, captureExcerpts, FULL_EVIDENCE_MAX_CHARS } from "../scripts/eval/excerpt.js";
 import { cellDirName } from "../scripts/eval/cells.js";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "excerpt-test-"));
@@ -121,7 +121,7 @@ test("buildEvidence assembles task block, workspace files, deliverable, grader v
   assert.match(ev, /pass_rate: 0\.5/);
   assert.match(ev, /timeout \(12s\)/);
   assert.equal(ev.indexOf("timeout (12s)"), ev.lastIndexOf("timeout (12s)")); // repeated detail deduped
-  assert.match(ev, /\[assistant\]/); // trajectory tail still present
+  assert.match(ev, /\[assistant\]/); // trajectory still present
   assert.ok(!ev.includes("HARNESS-NOISE")); // logs/plumbing excluded
 
   // artifacts partially missing → still yields what exists (trajectory-only cell)
@@ -130,6 +130,23 @@ test("buildEvidence assembles task block, workspace files, deliverable, grader v
   const onlyTail = buildEvidence({ cellDir: bare, promptFile: path.join(workDir, "nope.md") });
   assert.match(onlyTail, /\[assistant\]/);
   assert.equal(buildEvidence({ cellDir: path.join(workDir, "cells", "empty"), promptFile: path.join(workDir, "nope.md") }), null);
+});
+
+test("buildEvidence honors trajectoryMaxChars, maxChars, and elide options", () => {
+  const dir = tmp();
+  const cellDir = path.join(dir, "cells", "c1");
+  const many = Array.from({ length: 50 }, (_, i) => ({
+    type: "assistant", message: { id: `m${i}`, content: [{ type: "text", text: `step ${i} ${"z".repeat(80)}` }] },
+  }));
+  writeStream(path.join(cellDir, "stream.jsonl"), [...many, { type: "result", result: "THE-END" }]);
+  // full-capture mode: middle elide keeps both the approach (head) and the conclusion (tail)
+  const full = buildEvidence({ cellDir, promptFile: path.join(dir, "nope.md"), trajectoryMaxChars: 600, elide: "middle" });
+  assert.match(full, /step 0 /);
+  assert.match(full, /THE-END/);
+  assert.match(full, /chars elided/);
+  // whole-blob maxChars caps the assembled blob regardless of trajectory budget
+  const capped = buildEvidence({ cellDir, promptFile: path.join(dir, "nope.md"), trajectoryMaxChars: 5000, maxChars: 300 });
+  assert.ok(capped.length <= 301); // 300 + "…"
 });
 
 test("buildSolveEvidence: task + deliverable + grader + thinking-preserving demonstration; control prompt = whole task block", () => {
@@ -156,7 +173,7 @@ test("buildSolveEvidence: task + deliverable + grader + thinking-preserving demo
   assert.equal(buildSolveEvidence({ cellDir: path.join(workDir, "cells", "empty"), promptFile: path.join(workDir, "nope.md") }), null);
 });
 
-test("captureExcerpts stores the worst replicate of failing tasks only; run meta roundtrips", () => {
+test("captureExcerpts stores every skill cell — all tasks (incl. perfect), all replicates; run meta roundtrips", () => {
   const dir = tmp();
   const db = openDb(path.join(dir, "mutator.db"));
   const workDir = path.join(dir, "eval");
@@ -169,19 +186,26 @@ test("captureExcerpts stores the worst replicate of failing tasks only; run meta
     db.writeCellBuild(evalId, { condition: "skill", task, replicate: rep }, tokens, "grading");
     db.ingestCellTests(evalId, { condition: "skill", task, replicate: rep }, { scoreSum, total: 2, tests: [{ name: "a", score: scoreSum / 2 }, { name: "b", score: scoreSum / 2 }] });
   };
-  settle("t1", 0, 2); settle("t1", 1, 2);      // perfect — no excerpt expected
-  settle("t2", 0, 1); settle("t2", 1, 0);      // failing — worst is replicate 1
+  settle("t1", 0, 2); settle("t1", 1, 2);      // perfect — captured anyway
+  settle("t2", 0, 1); settle("t2", 1, 0);      // imperfect — both replicates captured
   db.finishEvaluation(evalId);
-  // transcripts for both t2 replicates; only the worst one should be excerpted
-  for (const rep of [0, 1]) {
-    writeStream(path.join(workDir, "cells", cellDirName({ model: "m1", condition: "skill", task: "t2", replicate: rep }, 2), "stream.jsonl"));
+  // transcripts + grader results for every cell — every skill cell should be excerpted
+  for (const task of ["t1", "t2"]) {
+    for (const rep of [0, 1]) {
+      const cellDir = path.join(workDir, "cells", cellDirName({ model: "m1", condition: "skill", task, replicate: rep }, 2));
+      writeStream(path.join(cellDir, "stream.jsonl"));
+      fs.writeFileSync(path.join(cellDir, "result.json"), JSON.stringify({ schemaVersion: 1, tests: [{ name: "a", score: 1, detail: "ok" }] }));
+    }
   }
   captureExcerpts(db, evalId, { workDir, model: "m1", replicates: 2 });
   const rows = db.excerptsFor(evalId);
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].task, "t2");
-  assert.equal(rows[0].replicate, 1);
-  assert.match(rows[0].excerpt, /\[assistant\]/);
+  assert.equal(rows.length, 4); // 2 tasks × 2 replicates, the perfect task included
+  assert.deepEqual(rows.map((r) => `${r.task}:${r.replicate}`).sort(), ["t1:0", "t1:1", "t2:0", "t2:1"]);
+  for (const r of rows) {
+    assert.match(r.excerpt, /grader result/);   // grader verdict captured
+    assert.match(r.excerpt, /\[tool\] Bash/);    // [tool] trajectory line captured
+    assert.ok(r.excerpt.length <= FULL_EVIDENCE_MAX_CHARS); // whole-blob cap respected
+  }
 
   // runs.meta_md / meta_round (pipeline §3) roundtrip
   db.startRun({ id: "r1", status: "running" });

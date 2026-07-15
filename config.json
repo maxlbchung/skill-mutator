@@ -26,7 +26,7 @@
   },
   "suites": {
     "clean-train": "demo/suites/clean-train",
-    "clean-dev": "demo/suites/clean-dev",
+    "clean-val": "demo/suites/clean-val",
     "clean-test": "demo/suites/clean-test",
     "logic-train": "skills/logic-grid/eval/logic-train",
     "logic-test": "skills/logic-grid/eval/logic-test",
@@ -50,6 +50,18 @@
     "bw-val-lite": "skills/blocksworld/eval/bw-val-lite",
     "bw-val-full": "skills/blocksworld/eval/bw-val-full",
     "bw-test-lite": "skills/blocksworld/eval/bw-test-lite",
-    "bw-test-full": "skills/blocksworld/eval/bw-test-full"
+    "bw-test-full": "skills/blocksworld/eval/bw-test-full",
+    "cie-train-lite": "skills/canitedit/eval/cie-train-lite",
+    "cie-train-full": "skills/canitedit/eval/cie-train-full",
+    "cie-val-lite": "skills/canitedit/eval/cie-val-lite",
+    "cie-val-full": "skills/canitedit/eval/cie-val-full",
+    "cie-test-lite": "skills/canitedit/eval/cie-test-lite",
+    "cie-test-full": "skills/canitedit/eval/cie-test-full",
+    "wtq-train-small": "skills/wikitablequestions/eval/wtq-train-small",
+    "wtq-train-medium": "skills/wikitablequestions/eval/wtq-train-medium",
+    "wtq-val-small": "skills/wikitablequestions/eval/wtq-val-small",
+    "wtq-val-medium": "skills/wikitablequestions/eval/wtq-val-medium",
+    "wtq-test-small": "skills/wikitablequestions/eval/wtq-test-small",
+    "wtq-test-medium": "skills/wikitablequestions/eval/wtq-test-medium"
   }
 }

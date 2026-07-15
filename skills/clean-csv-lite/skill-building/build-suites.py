@@ -14,9 +14,9 @@ optimized against carries over.
 
 Pool & splits (deterministic; the only randomness is random.Random(seed) per task,
 which is reproducible by construction): POOL task specs with seeds SEED0..SEED0+POOL-1,
-sorted by seed (the stable key — no chronology exists for generated tasks, but the
-2:1:7 windows from suitegen.split_chrono are still disjoint). FULL suites take their
-window whole (60/30/210); LITE suites (6/3/21) are picked evenly from the full suite's
+assigned to disjoint 2:1:7 splits by suitegen.split_hashed (a deterministic sha256
+shuffle of the seed — the stable id — so split membership is uncorrelated with seed
+order). FULL suites take their split whole (60/30/210); LITE suites (6/3/21) are picked evenly from the full suite's
 tasks — a nested subset, so lite scores predict full. No difficulty quotas: every task
 has the SAME structure — all five cleaning dimensions plus the full trap set, at >=75%
 already-clean rows — but DIFFERENT values drawn from its seed, so a skill can only
@@ -102,11 +102,12 @@ dimensions (dedup, nulls, encoding, numeral, format) plus the full trap set, at 
 already-clean rows — but DIFFERENT values drawn deterministically from its seed, so a skill
 can only score well by generalizing the cleaning rules, never by memorizing answers.
 
-Selection rule: pool seeds 1000-1299 sorted by seed, split disjointly 2:1:7 via
-suitegen.split_chrono (train 1000-1059, val 1060-1089, test 1090-1299). This suite holds
-{n} tasks: {rule}. Contamination note: the data is synthetic and the truth is derived, not
-looked up, so disjoint seeds (no seed appears in two splits) do the work that post-cutoff
-freshness does for scraped benchmarks. Use lite while iterating, full for final numbers.
+Selection rule: pool seeds 1000-1299, assigned disjointly 2:1:7 (60/30/210) via
+suitegen.split_hashed — a deterministic sha256 shuffle of the seed, so split membership is
+uncorrelated with seed order. This suite holds {n} tasks: {rule}. Contamination note: the
+data is synthetic and the truth is derived, not looked up, so disjoint seeds (no seed
+appears in two splits) do the work that post-cutoff freshness does for scraped benchmarks.
+Use lite while iterating, full for final numbers.
 
 Grading (`run-eval.py`, self-contained): each task's deliverable output/cleaned.csv is
 scored against the HELD-OUT `fixtures/<id>/truth.csv` + `manifest.json`. Two
@@ -128,7 +129,7 @@ the harness never provisions them into the agent's cell.
 SPLIT_FM = {"train": "train", "val": "dev", "test": "test"}
 LITE_RULE = ("picked evenly from csv-{split}-full's tasks — a nested subset, so lite "
              "scores predict full")
-FULL_RULE = "the whole {split} window"
+FULL_RULE = "the whole {split} split"
 
 # ----- variation pools (the per-task seed picks from these) ----------------
 VENDORS = ["northwind", "contoso", "fabrikam", "tailspin", "adventureworks",
@@ -440,8 +441,8 @@ def main():
                     help="after writing, grade every task's truth (==1.0) and original (low)")
     a = ap.parse_args()
 
-    pool = list(range(SEED0, SEED0 + POOL))     # already sorted — seed is the stable key
-    windows = dict(zip(["train", "val", "test"], suitegen.split_chrono(pool, RATIO)))
+    pool = list(range(SEED0, SEED0 + POOL))     # seed is the stable id
+    windows = dict(zip(["train", "val", "test"], suitegen.split_hashed(pool, id_of=lambda s: s, ratio=RATIO)))
 
     built = []
     for split in ["train", "val", "test"]:

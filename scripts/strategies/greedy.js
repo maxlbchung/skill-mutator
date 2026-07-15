@@ -33,8 +33,11 @@ export default {
     const g = gateDecision(r, ctx);
     // note rides on the keep entry so loop.js persists it to attempts.note — the change history
     // must show the mutator "kept as a statistical tie", not "won" (round-level note is console-only).
+    // train: true — greedy trains its candidate even when rejected. One serial lineage means the
+    // next round's mutator is the one that made this attempt; the train delta tells it whether the
+    // idea worked on the failing tasks (val alone can't say — see the cipherbank rounds 8-13 loop).
     return {
-      keeps: [{ index: 0, kept: g.kept, note: g.note }],
+      keeps: [{ index: 0, kept: g.kept, train: true, note: g.note }],
       incumbentHash: g.kept ? r.cand.hash : ctx.incumbent.candidateHash,
       note: g.note,
       poolSnapshot: null,

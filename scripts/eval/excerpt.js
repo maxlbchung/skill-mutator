@@ -1,13 +1,14 @@
-// Failure evidence (pipeline §1: full-trajectory evidence, not score aggregates). A cell's artifacts
-// hold everything about how a rollout went — the task it was given, the deliverable it wrote, the
-// grader's verdict, and the transcript — but they are PRUNED once the evaluation settles. The
-// briefing wants the worst rollout per failing task diagnosable after the fact, so at eval-end we
-// assemble a compact evidence blob per worst cell and persist it (db.saveExcerpt) before the prune:
+// Skill-cell evidence (pipeline §1: full-trajectory evidence, not score aggregates). A cell's
+// artifacts hold everything about how a rollout went — the task it was given, the deliverable it
+// wrote, the grader's verdict, and the transcript — but they are PRUNED once the evaluation
+// settles. So at eval-end we assemble a compact evidence blob for EVERY skill cell (all tasks, all
+// replicates, any status) and persist it (db.saveExcerpt) before the prune; a mutator reads them on
+// demand:
 //
-//   excerptStream(file)          — reduce one stream.jsonl to a compact "[assistant]/[tool]/…" tail
-//   buildEvidence({cellDir,…})   — task + deliverable + grader verdict + trajectory tail, one blob
-//   captureExcerpts(db, evalId…) — at eval-end, pick the worst-scoring skill cell per non-perfect
-//                                  task and persist its evidence — that blob is what survives pruning.
+//   excerptStream(file)          — reduce one stream.jsonl to a compact "[assistant]/[tool]/…" trajectory
+//   buildEvidence({cellDir,…})   — task + deliverable + grader verdict + full trajectory, one blob
+//   captureExcerpts(db, evalId…) — at eval-end, persist every skill cell's evidence blob — those
+//                                  blobs are what survive pruning.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -19,6 +20,11 @@ import { cellDirName, replicateWidth } from "./cells.js";
 export const EXCERPT_MAX_CHARS = 2600;
 // Guardrail on one assembled evidence blob (per-section caps keep normal blobs under this).
 export const EVIDENCE_MAX_CHARS = 12000;
+// Full-capture budgets (captureExcerpts): the pull-based mutator reads the COMPLETE compacted
+// trajectory of every cell, so the trajectory section and whole blob get far larger windows than a
+// tail excerpt — enough to hold a full rollout, still bounded against a runaway transcript.
+export const FULL_EXCERPT_MAX_CHARS = 50_000;
+export const FULL_EVIDENCE_MAX_CHARS = 60_000;
 // Solve-phase demonstration budgets (buildSolveEvidence): the mutator model's OWN rollout is the
 // distillation source, so its trajectory gets a much larger window than a failure excerpt.
 export const SOLVE_EXCERPT_MAX_CHARS = 6000;
@@ -148,9 +154,11 @@ function graderVerdict(cellDir) {
 }
 
 // Assemble ONE cell's evidence blob: what the agent was asked, the task files it saw, what it
-// delivered, how the grader judged it, and how the rollout went. Every section is best-effort —
-// a cell with only a transcript still yields the old tail-only evidence.
-export function buildEvidence({ cellDir, promptFile, keepThinking = false }) {
+// delivered, how the grader judged it, and how the rollout went. Every section is best-effort — a
+// cell with only a transcript still yields trajectory-only evidence. trajectoryMaxChars/maxChars/
+// elide size the trajectory section and whole blob: tail-clipped at the defaults, full-capture
+// (FULL_* + middle elide) for captureExcerpts.
+export function buildEvidence({ cellDir, promptFile, keepThinking = false, trajectoryMaxChars = EXCERPT_MAX_CHARS, maxChars = EVIDENCE_MAX_CHARS, elide = "tail" }) {
   const S = [];
   const push = (title, body) => { if (body && String(body).trim()) S.push(`═══ ${title} ═══\n${String(body).trim()}`); };
   push("task given to the agent", taskBlock(promptFile, 1200));
@@ -159,10 +167,10 @@ export function buildEvidence({ cellDir, promptFile, keepThinking = false }) {
   }));
   push("agent's deliverable (output/)", filesSection(path.join(cellDir, "output"), { cap: 3000, perFile: 2400 }));
   push("grader result", graderVerdict(cellDir));
-  push("trajectory tail (how the rollout ended)", excerptStream(path.join(cellDir, "stream.jsonl"), { keepThinking }));
+  push("trajectory (how the rollout went)", excerptStream(path.join(cellDir, "stream.jsonl"), { keepThinking, maxChars: trajectoryMaxChars, elide }));
   if (!S.length) return null;
   const out = S.join("\n\n");
-  return out.length > EVIDENCE_MAX_CHARS ? out.slice(0, EVIDENCE_MAX_CHARS) + "…" : out;
+  return out.length > maxChars ? out.slice(0, maxChars) + "…" : out;
 }
 
 // A solve-phase DEMONSTRATION blob (pipeline: the mutator model solved this task itself; the
@@ -184,25 +192,25 @@ export function buildSolveEvidence({ cellDir, promptFile }) {
   return out.length > SOLVE_EVIDENCE_MAX_CHARS ? out.slice(0, SOLVE_EVIDENCE_MAX_CHARS) + "…" : out;
 }
 
-// At eval-end (cells settled, artifacts not yet pruned): for every task that did NOT score full
-// marks, persist the worst-scoring replicate's evidence blob into the DB. Perfect tasks store
-// nothing — the briefing's failure evidence is the only consumer. Failures here must never fail
-// the round, so each cell's evidence is best-effort.
+// At eval-end (cells settled, artifacts not yet pruned): persist an evidence blob for EVERY skill
+// cell — all tasks, all replicates, any status (a failed/crashed cell's partial artifacts are
+// evidence too, especially for cost blowups). Each blob carries the complete compacted trajectory,
+// FULL_*-budgeted and middle-elided. Capture must never fail the round, so each cell is best-effort.
 export function captureExcerpts(db, evalId, { workDir, model, replicates }) {
   const width = replicateWidth(replicates);
-  const byTask = new Map();
   for (const c of db.cellsFor(evalId)) {
     if (c.condition !== "skill") continue;
-    (byTask.get(c.task) ?? byTask.set(c.task, []).get(c.task)).push(c);
-  }
-  const cellScore = (c) => (c.status === "complete" && c.total ? c.score_sum / c.total : 0);
-  for (const [task, cells] of byTask) {
-    if (cells.every((c) => cellScore(c) >= 0.999)) continue;
-    const worst = [...cells].sort((a, b) => cellScore(a) - cellScore(b) || a.replicate - b.replicate)[0];
-    const dir = path.join(workDir, "cells", cellDirName({ model, condition: "skill", task, replicate: worst.replicate }, width));
+    const dir = path.join(workDir, "cells", cellDirName({ model, condition: "skill", task: c.task, replicate: c.replicate }, width));
     try {
-      const ex = buildEvidence({ cellDir: dir, promptFile: path.join(workDir, "prompts", task, "skill.md"), keepThinking: true });
-      if (ex) db.saveExcerpt(evalId, { condition: "skill", task, replicate: worst.replicate }, ex);
+      const ex = buildEvidence({
+        cellDir: dir,
+        promptFile: path.join(workDir, "prompts", c.task, "skill.md"),
+        keepThinking: true,
+        trajectoryMaxChars: FULL_EXCERPT_MAX_CHARS,
+        maxChars: FULL_EVIDENCE_MAX_CHARS,
+        elide: "middle",
+      });
+      if (ex) db.saveExcerpt(evalId, { condition: "skill", task: c.task, replicate: c.replicate }, ex);
     } catch { /* best-effort — missing/corrupt artifacts just mean thinner evidence */ }
   }
 }

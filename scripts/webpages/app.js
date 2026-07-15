@@ -203,7 +203,7 @@ function paintNav() {
 function navSignature() {
   return [
     store.skills.map((s) => s.name).join("|"),
-    store.runs.map((r) => `${r.id}:${r.status}:${r.rounds_total}`).join("|"),
+    store.runs.map((r) => `${r.id}:${r.status}:${r.rounds_total}:${r.name ?? ""}`).join("|"),
     store.stores.map((s) => `${s.label}:${s.running}`).join("|"),
     store.skill, store.runId,
   ].join("##");
@@ -217,13 +217,15 @@ function paintNavIfChanged() {
 function runLabel(r) {
   const when = r.created_at ? fmtWhen(r.created_at) : "—";
   const score = r.champion ? `comp ${Number(r.champion.composite).toFixed(3)}` : "—";
-  return `${when} · ${r.rounds_total} round${r.rounds_total === 1 ? "" : "s"} · ${score}`;
+  // The user-given name (runs.display_name) leads when set, so a named run is findable in the picker.
+  return `${r.name ? r.name + " · " : ""}${when} · ${r.rounds_total} round${r.rounds_total === 1 ? "" : "s"} · ${score}`;
 }
 
-// Params to carry when clicking a top nav link (keep run context where the page uses it).
+// Params to carry when clicking a top nav link (keep run context where the page uses it — History,
+// like the others, always shows the selected run).
 function navParams(page) {
   if (page === "run") return { run: store.runId, round: store.params.round, split: store.params.split };
-  if (page === "lineage" || page === "dashboard" || page === "comparison") return { run: store.runId };
+  if (["lineage", "dashboard", "comparison", "history"].includes(page)) return { run: store.runId };
   return {};
 }
 

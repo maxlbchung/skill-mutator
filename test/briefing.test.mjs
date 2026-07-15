@@ -55,10 +55,17 @@ test("no solve → no demonstrations section; wording markers hold", () => {
 });
 
 test("validation-gate steer prefers transferable method over memorized answers", () => {
-  const out = renderForAgent([], incumbent, {}, MODELS, { gatedOnValidation: true });
+  // note-delta list derives from the formula: eval+cost here, so Δsteps is never named
+  const formula = { terms: [
+    { metric: "eval", coefficient: 1, normalize: "none" },
+    { metric: "cost", coefficient: -0.1, normalize: "seed" },
+  ] };
+  const out = renderForAgent([], incumbent, {}, MODELS, { gatedOnValidation: true, formula });
   assert.match(out, /transferable METHOD and KNOWLEDGE/);
   assert.match(out, /Memorized per-task answers/);
-  assert.match(out, /OVERFITTING to the specific training tasks/);
+  assert.match(out, /\(Δcomposite, Δeval, Δcost\) — how much, never which tasks/);
+  assert.ok(!out.includes("Δsteps"), "metrics outside the formula are never named");
+  assert.ok(!out.includes("OVERFITTING"), "no canned rejection diagnosis in the briefing");
 });
 
 test("the standing tail steers generality: no harness file names/formats/conditions in the skill", () => {
@@ -97,16 +104,53 @@ test("run mechanics live in the Scoring section, never in the objective", () => 
   assert.match(out, /The skill is scored by the eval model \(claude-haiku-4-5-20251001\)\./);
   assert.match(out, /A change is KEPT unless the composite is DECISIVELY worse/);
   // the validation split rides the same section as a second paragraph
-  assert.match(out, /OVERFITTING to the specific training tasks/);
+  assert.match(out, /held-out VALIDATION suite you never see per-task/);
   assert.ok(!out.includes("# The KEEP/REJECT gate is a held-out VALIDATION suite"));
 });
 
 test("population parent framing: evidence is labeled as the pool parent, not the incumbent", () => {
   const out = renderForAgent([], incumbent, {}, MODELS, { failures, subjectIsParent: true });
   assert.match(out, /# Current skill scores \(the pool parent you are mutating — created round 2; NOT the pool leader\)/);
-  assert.match(out, /# Failure evidence for the skill you are mutating \(training suite, worst tasks first\)/);
-  assert.match(out, /Per-task mean test scores for the skill you are mutating/);
+  assert.match(out, /# Failure evidence for the skill you are mutating \(training suite, worst composite first\)/);
+  assert.match(out, /Per-task scores for the skill you are mutating/);
   assert.ok(!out.includes("Incumbent failure evidence"));
+});
+
+test("failure evidence ranks by composite: full-score-but-expensive tasks render with cost/steps", () => {
+  const formula = { terms: [
+    { metric: "eval", coefficient: 1, normalize: "none" },
+    { metric: "cost", coefficient: -0.1, normalize: "seed" },
+    { metric: "steps", coefficient: -0.02, normalize: "seed" },
+  ] };
+  // pre-sorted worst-composite first (failureEvidence sorts): t7 passes every test but is the
+  // most expensive task; t3 fails a test yet loses less composite
+  const scored = [
+    { task: "t7", mean: 1, scores: { eval: 1, cost: 0.31, steps: 9, composite: 0.55 }, failing: [], passing: [{ name: "solved", mean: 1 }], excerpt: null },
+    { task: "t3", mean: 0.6, scores: { eval: 0.6, cost: 0.1, steps: 4, composite: 0.58 }, failing: [{ name: "solved", mean: 0.6 }], passing: [], excerpt: null },
+  ];
+  const out = renderForAgent([], incumbent, {}, MODELS, { failures: scored, formula });
+  assert.match(out, /# Incumbent failure evidence \(training suite, worst composite first\)/);
+  assert.match(out, /A task can lose composite by failing tests or by costing too much even at full marks:/);
+  assert.match(out, /- task t7: composite 0\.5500, eval 1\.0000, cost 0\.3100, steps 9\.0000 — all tests pass/);
+  assert.match(out, /- task t3: composite 0\.5800, eval 0\.6000, cost 0\.1000, steps 4\.0000 — failing tests: solved 0\.6000/);
+  // renderer preserves the given (composite) order — the expensive full-score task leads
+  assert.ok(out.indexOf("- task t7:") < out.indexOf("- task t3:"));
+  // full-score tasks live in the per-task table only now — no separate success-evidence block
+  assert.ok(!out.includes("- task t7 — passing tests:"), "the standalone passing-tests block is gone");
+});
+
+test("all-passing evidence renders the per-task table plainly — no special redirect prose", () => {
+  const perfect = [
+    { task: "t1", mean: 1, scores: { eval: 1, cost: 0.2, steps: 7, composite: 0.7 }, failing: [], passing: [{ name: "solved", mean: 1 }], excerpt: null },
+  ];
+  const out = renderForAgent([], incumbent, {}, MODELS, { failures: perfect });
+  assert.match(out, /- task t1: composite 0\.7000, eval 1\.0000 — all tests pass/);
+  assert.ok(!out.includes("full marks —"), "the dead full-marks redirect line is gone");
+});
+
+test("failures without per-task scores (legacy shape) still render eval + failing tests", () => {
+  const out = renderForAgent([], incumbent, {}, MODELS, { failures });
+  assert.match(out, /- task t2: eval 0\.2000 — failing tests: solved 0\.2000/);
 });
 
 test("crossover merge parents: each ref parent's scores + pass/fail tables render, no excerpts", () => {
@@ -118,9 +162,18 @@ test("crossover merge parents: each ref parent's scores + pass/fail tables rende
       { task: "t1", mean: 1, failing: [], passing: [{ name: "solved", mean: 1 }], excerpt: null },
     ],
   }];
-  const out = renderForAgent([], incumbent, {}, MODELS, { failures, refEvidence });
+  // scores line derives from the formula, like every other score line in the briefing
+  const formula = { terms: [
+    { metric: "eval", coefficient: 1, normalize: "none" },
+    { metric: "cost", coefficient: -0.1, normalize: "seed" },
+    { metric: "steps", coefficient: -0.02, normalize: "seed" },
+  ] };
+  const out = renderForAgent([], incumbent, {}, MODELS, { failures, refEvidence, formula });
   assert.match(out, /# Merge parent abcdef012345 — its own evaluation \(the read-only second parent\)/);
   assert.match(out, /Scores: eval 0\.8000, cost 0\.2000, steps 4\.0000, composite 0\.7500\./);
+  // a pure-eval formula hides the unused metrics from the same line
+  const pureEval = renderForAgent([], incumbent, {}, MODELS, { failures, refEvidence, formula: { terms: [{ metric: "eval", coefficient: 1, normalize: "none" }] } });
+  assert.match(pureEval, /Scores: eval 0\.8000, composite 0\.7500\./);
   assert.match(out, /- task t9 \(mean 0\.5000\) — failing tests: solved 0\.5000/);
   assert.match(out, /Tasks it already solves at full score: t1\./);
   assert.ok(!out.includes("SHOULD-NOT-RENDER"), "merge parents carry tables only, never transcripts");
@@ -152,8 +205,9 @@ test("authorFromScratch: same objective, lean scoring section, instruction is ju
   assert.match(out, /Create the initial skill\. You have full file authority/);
   assert.ok(!out.includes("Make ONE coherent, focused change"));
   assert.ok(!out.includes("complete first method"));
-  // full-score tasks are stated as fact (pass with no skill), not as skill-text to preserve
-  assert.match(out, /the eval model already solves these with no skill:/);
+  // full-score tasks appear only in the per-task table (all tests pass) — the separate block is gone
+  assert.match(out, /- task t1: eval 1\.0000 — all tests pass/);
+  assert.ok(!out.includes("already solves these with no skill"));
   assert.ok(!out.includes("load-bearing"));
   assert.ok(!out.includes("Preserve what already works"));
   // the standing structural contract is unchanged
@@ -165,6 +219,69 @@ test("authorFromScratch=false (default) keeps the improve-mode instruction and d
   const out = renderForAgent([], incumbent, {}, MODELS, { failures });
   assert.match(out, /Make ONE coherent, focused change/);
   assert.match(out, /DISTILL a working solving method/);
-  assert.match(out, /Preserve what already works/);
+  assert.ok(!out.includes("Preserve what already works"), "the vague preserve admonition is gone — the full-score list carries it");
   assert.ok(!out.includes("Create the initial skill."));
+});
+
+test("Recent rounds: only the last RECENT_ATTEMPTS render; older summaries drop, ledger pointer stays", () => {
+  const attempts = Array.from({ length: 8 }, (_, i) => ({
+    round: i,
+    accepted: i % 2 === 0,
+    summary: `SUMMARY-r${i}`,
+    reasoning: `REASONING-r${i}`,
+    d_eval: 0.01, d_cost: 0, d_steps: 0, d_composite: 0.01,
+    note: null,
+    candidate_hash: `cand${i}`,
+    parent_hash: i ? `cand${i - 1}` : null,
+  }));
+  const out = renderForAgent(attempts, incumbent, {}, MODELS, {});
+  assert.match(out, /# Recent rounds \(last 5 of 8 — full log: \.\.\/history\/ledger\.md, per-round diffs: \.\.\/history\/round-K\.diff\)/);
+  // last 5 (rounds 3..7) render; the older ones (0..2) are dropped from the briefing
+  for (const i of [3, 4, 5, 6, 7]) assert.match(out, new RegExp(`SUMMARY-r${i}`));
+  for (const i of [0, 1, 2]) assert.ok(!out.includes(`SUMMARY-r${i}`), `round ${i} summary must be dropped`);
+  // reasoning is no longer part of the briefing history
+  assert.ok(!out.includes("REASONING-r7"), "the reasoning line is dropped from Recent rounds");
+  // the pointer to the full log survives even though the older rounds do not
+  assert.match(out, /full log: \.\.\/history\/ledger\.md/);
+});
+
+test("On demand: the section points at the five staged pull files, descriptions only", () => {
+  const out = renderForAgent([], incumbent, {}, MODELS, { failures });
+  assert.match(out, /# On demand \(read-only, beside your working directory\)/);
+  assert.match(out, /\.\.\/evidence\/current\//);
+  assert.match(out, /\.\.\/evidence\/attempts\//);
+  assert.match(out, /\.\.\/history\/ledger\.md/);
+  assert.match(out, /\.\.\/history\/round-K\.diff/);
+  assert.match(out, /\.\.\/tasks\//);
+  // no conditional read-triggers: explore-before-deciding lives in the guide's Each round step 1,
+  // and post-decision triggers ("any task you target") would undercut it
+  assert.ok(!out.includes("any task you target"), "post-decision rollout trigger removed");
+  assert.ok(!out.includes("resembles an earlier round"), "post-decision diff trigger removed");
+  // single-model runs use the flat evidence path (no model subdirectory)
+  assert.match(out, /\.\.\/evidence\/current\/<task>-rep<i>\.md/);
+  // multi-model runs gain the per-model subdirectory
+  const multiOut = renderForAgent([], incumbent, {}, ["m1", "m2"], { failures });
+  assert.match(multiOut, /\.\.\/evidence\/current\/<model>\/<task>-rep<i>\.md/);
+});
+
+test("worst-rollout excerpts never inline into the briefing anymore", () => {
+  const withExcerpt = [
+    { task: "t2", mean: 0.2, scores: { eval: 0.2, cost: 0.1, steps: 3, composite: 0.2 }, failing: [{ name: "solved", mean: 0.2 }], passing: [], excerpt: "EXCERPT-SHOULD-NOT-RENDER" },
+  ];
+  const out = renderForAgent([], incumbent, {}, MODELS, { failures: withExcerpt });
+  assert.ok(!out.includes("EXCERPT-SHOULD-NOT-RENDER"), "excerpt text must not appear in the briefing");
+  assert.ok(!out.includes("Worst rollout for task"), "the inline worst-rollout header is gone");
+});
+
+test("no inline diff fence — per-round diffs live only in the staged pull files", () => {
+  const attempts = [
+    { round: 0, accepted: true, summary: "seed", reasoning: null, candidate_hash: "seedhash", parent_hash: null },
+    { round: 1, accepted: true, summary: "first change", reasoning: "why", d_eval: 0.02, d_cost: 0, d_steps: 0, d_composite: 0.02, note: null, candidate_hash: "candhash", parent_hash: "seedhash" },
+  ];
+  const out = renderForAgent(attempts, incumbent, {}, MODELS, {});
+  assert.ok(!out.includes("````diff"), "no diff fence renders in the briefing");
+  assert.ok(!out.includes("diff vs parent:"), "no per-attempt diff block renders");
+  // the summary still shows in Recent rounds
+  assert.match(out, /## round 1 — KEPT/);
+  assert.match(out, /change: first change/);
 });

@@ -61,7 +61,7 @@ export function openLaunchDrawer(ctx) {
         seedInfo.textContent = `✓ ${r.name}${r.description ? " — " + r.description : ""}`; seedInfo.className = "lf-status ok";
         // Suites come from THIS skill's eval/ folder (its grader defines the eval fields); fall back to
         // config.suites only when the skill ships none (e.g. the demo, whose suites live in demo/suites/).
-        const list = (r.suites || []).map((s) => ({ value: s.dir, label: `${s.id} · ${s.split || "?"} · ${s.tasks} task${s.tasks === 1 ? "" : "s"}`, split: s.split }));
+        const list = (r.suites || []).map((s) => ({ value: s.dir, label: `${s.id} · ${s.tasks} task${s.tasks === 1 ? "" : "s"}`, split: s.split }));
         setSuiteOptions(list.length ? list : configSuiteList());
       } else {
         seedInfo.textContent = "✗ " + r.error; seedInfo.className = "lf-status err";
@@ -79,36 +79,50 @@ export function openLaunchDrawer(ctx) {
   const lbl = (text, help) => el("span", { class: "lf-label" }, text, help ? helpIcon(help) : null);
   const field = (label, control, help) => el("label", { class: "lf-field" }, lbl(label, help), control);
 
-  // ── training + validation suites — both AUTO-RUN every round; both REQUIRED and must differ
-  // (three-way split: train = the mutator's evidence + the headline curve; validation = ranking + the
-  // KEEP/REJECT gate; test = on-demand only, so test-split suites are excluded from BOTH pickers here —
-  // they live in the dashboard's "Run test" picker). Suites are DRAWN FROM THE SELECTED SKILL's eval/
-  // folder (its grader defines the eval fields). validateSeed() repopulates these as the seed resolves;
-  // config.suites is the fallback for a skill that ships no eval/ suites (e.g. the demo, whose suites live
-  // in demo/suites/). Option VALUE is the suite DIR (a path the loop resolves directly) for skill suites,
-  // or the config NAME for fallbacks. ──
+  // Optional display name for the new run, stored on the run row (runs.display_name). Set AFTER launch —
+  // the child derives the run id, so the name is posted once the new run row appears.
+  const runName = el("input", { type: "text", maxlength: "80", placeholder: "optional — e.g. “haiku, 2× replicates”" });
+
+  // ── training + validation suites — both AUTO-RUN every round; both REQUIRED. Each picker is FILTERED
+  // to the split it selects: the training picker offers only train-split suites, the validation picker
+  // only val-split suites (three-way split: train = the mutator's evidence + the headline curve;
+  // validation = ranking + the KEEP/REJECT gate; test = on-demand only, in the dashboard's "Run test"
+  // picker — never here). Because the two pickers draw from disjoint splits, they can never collide.
+  // Suites are DRAWN FROM THE SELECTED SKILL's eval/ folder (its grader defines the eval fields);
+  // validateSeed() repopulates them as the seed resolves. config.suites is the fallback for a skill that
+  // ships no eval/ suites (e.g. the demo) — those carry only a name, so the split is inferred from the
+  // `<prefix>-<split>-<size>` convention. Option VALUE is the suite DIR for skill suites, or the config
+  // NAME for fallbacks. ──
   const suiteSel = el("select", {});
   const valSel = el("select", {});
-  const configSuiteList = () => suites.map((s) => ({ value: s, label: s, split: null }));
-  let pickable = []; // current non-test suite list; valSel re-filters against the train pick
+  const inferSplit = (name) => (/(^|[-_])train([-_]|$)/.test(name) ? "train" : /(^|[-_])(val|dev)([-_]|$)/.test(name) ? "val" : /(^|[-_])test([-_]|$)/.test(name) ? "test" : null);
+  const configSuiteList = () => suites.map((s) => ({ value: s, label: s, split: inferSplit(s) }));
+  let pickable = []; // current non-test suite list; each picker filters it to its own split
+
+  // Suites for one picker: those of the wanted split, plus any with no split at all (so an unknown-split
+  // fallback suite is never hidden from both pickers).
+  const ofSplit = (want) => pickable.filter((s) => !s.split || s.split === want);
+  const fill = (sel, items, selectedValue) => {
+    sel.innerHTML = "";
+    for (const s of items) sel.append(opt(s.value, s.label, s.value === selectedValue));
+  };
+
   function rebuildValOptions() {
     const prev = valSel.value;
-    valSel.innerHTML = "";
-    const avail = pickable.filter((s) => s.value !== suiteSel.value);
+    const avail = ofSplit("val").filter((s) => s.value !== suiteSel.value); // val-split suites, never the train pick
     if (!avail.length) {
-      valSel.append(opt("", pickable.length ? "(needs a second suite — add eval/<name>/ with split: dev)" : "(none available)", true));
+      valSel.innerHTML = "";
+      valSel.append(opt("", pickable.length ? "(no validation suite — add eval/<name>/ with split: val)" : "(none available)", true));
       return;
     }
-    // Keep the user's pick across train changes when still valid; else default to the dev split.
-    const pick = avail.find((s) => s.value === prev) || avail.find((s) => s.split === "dev") || avail[0];
-    for (const s of avail) valSel.append(opt(s.value, s.label, s.value === pick.value));
+    const pick = avail.find((s) => s.value === prev) || avail[0]; // keep the user's pick when still valid
+    fill(valSel, avail, pick.value);
   }
   function setSuiteOptions(list) {
     pickable = list.filter((s) => s.split !== "test");
-    suiteSel.innerHTML = "";
-    if (!pickable.length) { suiteSel.append(opt("", "(skill ships no eval/ suites)", true)); rebuildValOptions(); return; }
-    const train = pickable.find((s) => s.split === "train") || pickable[0];
-    for (const s of pickable) suiteSel.append(opt(s.value, s.label, s.value === train.value));
+    const trainList = ofSplit("train");
+    if (!trainList.length) { suiteSel.innerHTML = ""; suiteSel.append(opt("", "(no training suite in this skill)", true)); rebuildValOptions(); return; }
+    fill(suiteSel, trainList, trainList[0].value);
     rebuildValOptions();
   }
   suiteSel.addEventListener("change", rebuildValOptions);
@@ -216,7 +230,7 @@ export function openLaunchDrawer(ctx) {
     const chosen = selectedModels();
     if (!chosen.length) { status.textContent = "✗ select at least one eval model"; status.className = "lf-status err"; return; }
     if (!suiteSel.value) { status.textContent = "✗ no suite — this skill ships none in eval/; add eval/<name>/suite.md"; status.className = "lf-status err"; return; }
-    if (!valSel.value) { status.textContent = "✗ pick a validation suite — ranking/gating needs its own suite, distinct from train (add a second eval/ suite, e.g. split: dev)"; status.className = "lf-status err"; return; }
+    if (!valSel.value) { status.textContent = "✗ pick a validation suite — ranking/gating needs its own suite, distinct from train (add a second eval/ suite, e.g. split: val)"; status.className = "lf-status err"; return; }
     if (!fb.isValid()) { status.textContent = "✗ formula must have at least one non-zero term"; status.className = "lf-status err"; return; }
     const body = {
       real: true, fresh: true, skillDir: seedPath.value.trim() || null, suite: suiteSel.value, val: valSel.value,
@@ -250,6 +264,9 @@ export function openLaunchDrawer(ctx) {
       // A fresh run derives its id in the child process, so it isn't in the launch response — poll the runs
       // list until the new row appears, then select it so the timeline (with live cells) opens on this run.
       const newId = await waitForNewRun(before);
+      // Name the new run (server-memory cache). Best-effort: a name is a nicety — never block opening the run.
+      const nm = runName.value.trim();
+      if (newId && nm) { try { await apiPost(`/api/run/${encodeURIComponent(newId)}/name`, { name: nm }); } catch {} }
       ctx.closeDrawer();
       if (newId) ctx.go("dashboard", { run: newId }); else ctx.reload();
     } catch (e) { status.textContent = "✗ " + (e?.message || e); status.className = "lf-status err"; }
@@ -352,10 +369,11 @@ export function openLaunchDrawer(ctx) {
     el("h3", {}, "New run"),
     el("div", { class: "sub" }, "Configure and start a FRESH mutation run (run.mjs) — a new run id even if the settings match an existing run. This spends tokens."),
     el("div", { class: "lf-drawer" },
+      field("run name", runName, "A display name for this run, shown on Home, the Dashboard and the run picker. Display-only — never part of the run's identity. Editable later via the ✎ next to the name."),
       el("label", { class: "lf-field" }, lbl("seed skill", "Any directory containing a SKILL.md. The typed path is authoritative; the dropdown lists discovered skills and previously-run seeds. The ✓/✗ line below confirms it resolves and pulls that skill's eval/ suites."), seedSel, seedPath, seedInfo),
       el("div", { class: "lf-row2" },
         field("training suite", suiteSel, "Auto-run every round — the mutator's evidence and the headline score curve. Drawn from the selected skill's eval/ folder."),
-        field("validation suite", valSel, "Auto-run every round for ranking and the KEEP/REJECT gate. Must be a different suite from training (e.g. an eval/ suite with split: dev).")),
+        field("validation suite", valSel, "Auto-run every round for ranking and the KEEP/REJECT gate. Must be a different suite from training (e.g. an eval/ suite with split: val).")),
       el("div", { class: "lf-row2" },
         field("mutation mode", modeSel, "The search topology. Greedy: one change per round, kept only if the composite improves. Branching: K attempts at one objective, keep the best. Population: a lightweight GA pool."),
         el("div", { class: "lf-field" }, el("span", { class: "lf-label" }, " "), modeHint)),

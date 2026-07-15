@@ -1,15 +1,18 @@
 // The mutate container (containment, design §7): staging is HOST-SIDE and everything the bin is
 // handed lives inside ONE per-mutate container — skill/ (the only writable tree, what commits),
-// read-only copies of merge parents (refs/) and solve transcripts (solve/), the briefing and the
-// critic feedback. Guards the allowlist property (no path outside the container ever reaches the
-// bin), the read-only marks (a weak mutator's misdirected write must fail loudly), re-staging over
-// a previous read-only container, and the failure contract. Stub launcher — no claude, no spend.
+// read-only copies of merge parents (refs/) and solve transcripts (solve/), the ambient evidence/
+// history/ tasks/ material (opts.staged), the briefing and the critic feedback. Guards the allowlist
+// property (no path outside the container ever reaches the bin), the read-only marks (a weak mutator's
+// misdirected write must fail loudly), the staged-path guard (nothing escapes into skill/ or the
+// genome), re-staging over a previous read-only container, and the failure contract. Stub launcher —
+// no claude, no spend.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { mutate, solveStageName } from "../scripts/mutate.js";
+import { assembleStagedFiles } from "../scripts/loop.js";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "mutate-container-"));
 
@@ -148,4 +151,129 @@ test("a bin that deletes SKILL.md → ok:false, reason points at <container>/mut
 test("solveStageName: filesystem-safe, deterministic, shared with the briefing renderer", () => {
   assert.equal(solveStageName("t1"), "task-t1.jsonl");
   assert.equal(solveStageName("a/b c:d"), "task-a_b_c_d.jsonl");
+});
+
+// ---- opts.staged: the ambient evidence/history/tasks material ---------------
+
+test("staged specs land at their container-relative paths, read-only and sibling to skill/", async () => {
+  const root = tmp();
+  const base = makeSkill(root, "base");
+  const container = path.join(root, "round-1");
+
+  await mutate(base, container, {
+    launcher: stubLauncher({}),
+    staged: [
+      { rel: "tasks/t1.md", content: "solve t1" },
+      { rel: "evidence/current/t1-rep0.md", content: "ROLLOUT" },
+      { rel: "evidence/attempts/round-0/t1-rep0.md", content: "PAST ROLLOUT" },
+      { rel: "history/ledger.md", content: "# log" },
+      { rel: "history/round-1.diff", content: "@@ -1 +1 @@" },
+    ],
+  });
+
+  const at = (rel) => path.join(container, ...rel.split("/"));
+  for (const rel of ["tasks/t1.md", "evidence/current/t1-rep0.md", "evidence/attempts/round-0/t1-rep0.md", "history/ledger.md", "history/round-1.diff"]) {
+    assert.ok(fs.existsSync(at(rel)), `${rel} staged`);
+    assert.ok(!writable(at(rel)), `${rel} is read-only`);
+    assert.throws(() => fs.writeFileSync(at(rel), "scribble"), `writing ${rel} fails loudly`);
+    // never inside the writable skill/ tree
+    assert.ok(!fs.existsSync(path.join(container, "skill", ...rel.split("/"))), `${rel} is NOT inside skill/`);
+  }
+  assert.equal(fs.readFileSync(at("tasks/t1.md"), "utf-8"), "solve t1");
+  // the staged roots are siblings of skill/, not children of it
+  for (const rootName of ["tasks", "evidence", "history"]) assert.ok(fs.existsSync(path.join(container, rootName)));
+});
+
+test("staged rels that are absolute, escape with .., or target skill/ are dropped (never land in the genome)", async () => {
+  const root = tmp();
+  const base = makeSkill(root, "base");
+  const container = path.join(root, "round-1");
+
+  await mutate(base, container, {
+    launcher: stubLauncher({}),
+    staged: [
+      { rel: path.join(root, "escape.md"), content: "ABS" },            // absolute
+      { rel: "../escape.md", content: "PARENT" },                        // escapes the container
+      { rel: "evidence/../../escape.md", content: "MIDDLE" },            // ".." mid-path
+      { rel: "skill/SNEAK.md", content: "GENOME" },                      // targets the writable genome
+      { rel: "skill", content: "GENOME2" },                              // the skill root itself
+      { rel: "tasks/ok.md", content: "KEPT" },                           // the one legal spec
+    ],
+  });
+
+  assert.ok(!fs.existsSync(path.join(root, "escape.md")), "absolute rel not written");
+  assert.ok(!fs.existsSync(path.join(path.dirname(container), "escape.md")), "parent-escaping rel not written");
+  assert.ok(!fs.existsSync(path.join(container, "skill", "SNEAK.md")), "skill/-targeted rel never lands in the genome");
+  assert.equal(fs.readFileSync(path.join(container, "skill", "SKILL.md"), "utf-8"), "# base\n", "the skill genome is untouched by staging");
+  assert.equal(fs.readFileSync(path.join(container, "tasks", "ok.md"), "utf-8"), "KEPT", "the legal spec still stages");
+});
+
+test("omitting staged stages no evidence/history/tasks dirs (back-compat)", async () => {
+  const root = tmp();
+  const base = makeSkill(root, "base");
+  const container = path.join(root, "round-1");
+  await mutate(base, container, { launcher: stubLauncher({}) });
+  for (const d of ["evidence", "history", "tasks"]) {
+    assert.ok(!fs.existsSync(path.join(container, d)), `${d}/ is absent when staged is omitted`);
+  }
+});
+
+// A minimal in-memory db exposing only what assembleStagedFiles reads — the loop-side rules
+// (task statements, per-model evidence naming, ledger) without a full run.
+function fakeDb({ attempts = [], excerpts = {}, evals = [] } = {}) {
+  return {
+    attemptsFor: () => attempts,
+    excerptsFor: (evalId) => excerpts[evalId] ?? [],
+    evaluationFor: ({ genomeHash, model }) => evals.find((e) => e.genome_hash === genomeHash && e.model === model) ?? null,
+  };
+}
+
+test("assembleStagedFiles → mutate stages tasks/ and history/ledger.md into the container", async () => {
+  const db = fakeDb({
+    attempts: [{ round: 0, sequence: 0, candidate_hash: "seed", parent_hash: null, accepted: 1, summary: "seed", note: null }],
+    excerpts: { 7: [{ task: "t1", replicate: 0, excerpt: "ROLLOUT ONE" }] },
+  });
+  const suite = { suiteId: "train", split: "train", tasks: [{ id: "t1", prompt: "solve t1" }] };
+  const basis = { byModel: { "model-x": { evalId: 7 } } };
+  const staged = assembleStagedFiles({ db, suite, runId: "r", basis, models: ["model-x"], replicates: 1 });
+
+  // single-model → flat evidence name; ledger + task statement present
+  assert.ok(staged.some((s) => s.rel === "tasks/t1.md" && s.content === "solve t1"));
+  assert.ok(staged.some((s) => s.rel === "evidence/current/t1-rep0.md" && s.content === "ROLLOUT ONE"));
+  assert.ok(staged.some((s) => s.rel === "history/ledger.md"));
+
+  const root = tmp();
+  const base = makeSkill(root, "base");
+  const container = path.join(root, "round-0");
+  await mutate(base, container, { launcher: stubLauncher({}), staged });
+  assert.equal(fs.readFileSync(path.join(container, "tasks", "t1.md"), "utf-8"), "solve t1");
+  assert.ok(fs.existsSync(path.join(container, "history", "ledger.md")));
+  assert.equal(fs.readFileSync(path.join(container, "evidence", "current", "t1-rep0.md"), "utf-8"), "ROLLOUT ONE");
+});
+
+test("assembleStagedFiles: multi-model evidence gets a <model>/ subdir; attempts keyed by trained eval", () => {
+  const db = fakeDb({
+    attempts: [
+      { round: 0, sequence: 0, candidate_hash: "seed", parent_hash: null, note: null },
+      { round: 1, sequence: 0, candidate_hash: "cand", parent_hash: "seed", note: null },
+      { round: 2, sequence: 0, candidate_hash: null, parent_hash: "seed", note: "mutating" }, // placeholder → skipped
+    ],
+    excerpts: {
+      11: [{ task: "t1", replicate: 0, excerpt: "SEED A" }],
+      12: [{ task: "t1", replicate: 0, excerpt: "SEED B" }],
+    },
+    evals: [
+      { id: 11, genome_hash: "seed", model: "a" },
+      { id: 12, genome_hash: "seed", model: "b" },
+      // "cand" has NO train eval → no attempts dir for round-1
+    ],
+  });
+  const suite = { suiteId: "train", split: "train", tasks: [] };
+  const basis = { byModel: {} }; // no current evidence for this check
+  const staged = assembleStagedFiles({ db, suite, runId: "r", basis, models: ["a", "b"], replicates: 1 });
+
+  assert.ok(staged.some((s) => s.rel === "evidence/attempts/round-0/a/t1-rep0.md" && s.content === "SEED A"));
+  assert.ok(staged.some((s) => s.rel === "evidence/attempts/round-0/b/t1-rep0.md" && s.content === "SEED B"));
+  assert.ok(!staged.some((s) => s.rel.startsWith("evidence/attempts/round-1/")), "an untrained attempt has no directory");
+  assert.ok(!staged.some((s) => s.rel.startsWith("evidence/attempts/round-2/")), "the 'mutating' placeholder is skipped");
 });

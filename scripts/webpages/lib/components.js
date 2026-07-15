@@ -2,8 +2,62 @@
 // optimization curve, the task×replicate cell grid, the cell drill-down drawer, and the score table.
 // Pure view code — data comes from /api/run/:id (attempts, each with an embedded evaluation rollup).
 
-import { el, svg, api, f4, f2, sd, pct, fmtTokens, fmtUsd, rowCost, scoreColor, shortModel, dispRound, helpIcon } from "./util.js";
+import { el, svg, api, apiPost, f4, f2, sd, pct, fmtTokens, fmtUsd, rowCost, scoreColor, shortModel, dispRound, helpIcon } from "./util.js";
 import { representative } from "./siblings.js";
+
+// ── inline run-name editor (Home rows/cards + Dashboard title card) ───────────
+// The run's user-given display name plus a pencil toggle that swaps in a text input (Enter saves,
+// Esc cancels, empty clears back to unnamed). Names persist on the run row (runs.display_name — pure
+// display metadata, never part of run identity). Rendered inside clickable rows/cards, so every
+// interaction stops propagation; ctx.reload() after a save repaints every surface the name rides on
+// (rows, pickers, title). opts.pencilOnly drops the name span (for surfaces that already show the
+// name, e.g. the Dashboard title) — leaving just the ✎ to rename.
+export function runNameEditor(ctx, run, opts = {}) {
+  const wrap = el("span", { class: "rn", onclick: (e) => e.stopPropagation() });
+  const view = () => {
+    wrap.innerHTML = "";
+    // pencilOnly: the name is already shown elsewhere (e.g. the Dashboard title), so render just the ✎.
+    // Append only real nodes — native .append(null) stringifies to a literal "null" text node.
+    if (!opts.pencilOnly && run.name) wrap.append(el("span", { class: "rn-name", title: "run name" }, run.name));
+    wrap.append(el("button", {
+      class: "rn-btn",
+      title: run.name ? "rename this run" : "name this run",
+      onclick: (e) => { e.stopPropagation(); edit(); },
+    }, "✎"));
+  };
+  const edit = () => {
+    wrap.innerHTML = "";
+    const input = el("input", { class: "rn-input", type: "text", maxlength: "80", placeholder: "run name", value: run.name || "" });
+    const status = el("span", { class: "rn-status" });
+    const save = async () => {
+      const name = input.value.trim();
+      if (name === (run.name || "")) return view(); // unchanged — just close
+      status.textContent = "…"; status.title = "";
+      try {
+        const res = await apiPost(`/api/run/${encodeURIComponent(run.id)}/name`, { name });
+        if (!res.ok) throw new Error(res.error || "failed");
+        run.name = res.name; // keep this card's copy fresh until the reload repaints
+        view();
+        ctx.reload();
+      } catch (err) {
+        // Most likely a stale server (this SPA is fresh from disk; the endpoint needs a restart).
+        status.textContent = "✗"; status.title = String(err?.message || err);
+        input.focus();
+      }
+    };
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") save();
+      else if (e.key === "Escape") view();
+    });
+    wrap.append(input,
+      el("button", { class: "rn-btn", title: "save", onclick: (e) => { e.stopPropagation(); save(); } }, "✓"),
+      el("button", { class: "rn-btn", title: "cancel", onclick: (e) => { e.stopPropagation(); view(); } }, "✕"),
+      status);
+    input.focus(); input.select();
+  };
+  view();
+  return wrap;
+}
 
 // ── verdict + stage derivation ──────────────────────────────────────────────
 export function verdict(a) {
@@ -440,8 +494,9 @@ export function testStages(g, modelCount = 1) {
 }
 
 // One card of the test timeline: test #seq — the then-champion (round R) measured on a chosen suite.
-// Mirrors nodeCard's three states: failed → error line; scored → test eval/comp beside the champion's
-// train scores; measuring → live progress bar. Appended left-to-right in click order (seq).
+// Mirrors nodeCard's three states: failed → error line; scored → the test's eval/comp (just those two —
+// the champion's train scores live in the drawer's test-vs-train grid); measuring → live progress bar.
+// Appended left-to-right in click order (seq).
 export function testCard(t, { onClick, modelCount = 1, valSuite = null } = {}) {
   const st = testStages(t, modelCount);
   const failed = t.status === "failed";
@@ -460,9 +515,8 @@ export function testCard(t, { onClick, modelCount = 1, valSuite = null } = {}) {
   } else if (scored) {
     const cell = (k, val) => [el("span", { class: "ns-k" }, k), el("span", { class: "ns-v" }, val)];
     node.append(el("div", { class: "node-score standalone" },
-      ...cell("t·eval", f4(t.test.eval)),
-      ...cell("t·comp", f4(t.test.composite)),
-      ...(t.train ? [...cell("eval", f4(t.train.eval)), ...cell("comp", f4(t.train.composite))] : [])));
+      ...cell("eval", f4(t.test.eval)),
+      ...cell("comp", f4(t.test.composite))));
   } else {
     node.append(progressBar(st, "test"));
   }
@@ -546,7 +600,7 @@ export function curve(attempts, onPick, { suite, valSuite, tests, baseline } = {
   // a.val.composite, so train-vs-validation divergence (overfitting to train) is visible at a glance.
   // Empty on val-less runs / old servers → nothing extra is drawn.
   const valPts = pts.filter((p) => p.val?.composite != null).map((p) => ({ round: p.round, composite: p.val.composite, accepted: p.accepted }));
-  // One diamond per (round, suite, replicates) with a settled composite — two test runs of the same
+  // One point per (round, suite, replicates) with a settled composite — two test runs of the same
   // champion+suite+reps share one evaluation, so duplicates collapse; a re-test at a DIFFERENT replicate
   // count is a distinct measurement and keeps its own point.
   const testMap = new Map();
@@ -608,13 +662,21 @@ export function curve(attempts, onPick, { suite, valSuite, tests, baseline } = {
     if (onPick) { c.style.cursor = "pointer"; c.addEventListener("click", () => onPick(p.round)); }
     gTrain.append(c);
   }
-  // Test-run composite scatter: points only (no path), a diamond in the test colour so it never reads as
-  // part of the train composite line. Clickable to open the same round drawer.
+  // Test-run composite series: drawn exactly like train/validation — a line joining each suite's
+  // measurements (round-sorted) plus a circle marker per point, differing only in colour. testPts are
+  // in click order and can span several test suites, so join per suite (points measured on different
+  // suites are never connected) after sorting by round. Paths first so the markers read on top.
+  for (const st of testSuites) {
+    const sp = testPts.filter((p) => p.suite === st).sort((a, b) => a.round - b.round);
+    if (sp.length < 2) continue;
+    const tpath = sp.map((p, i) => `${i ? "L" : "M"}${X(p.round)},${Y(p.composite)}`).join(" ");
+    gTest.append(svg("path", { d: tpath, fill: "none", stroke: TEST, "stroke-width": 1.8, opacity: 0.85 }));
+  }
   for (const p of testPts) {
-    const d = svg("path", { class: "pt pt-test", d: diamond(X(p.round), Y(p.composite), 4.4), fill: TEST, stroke: "#0f172a", "stroke-width": 1 });
-    const title = svg("title"); title.textContent = `round ${dispRound(p.round)} — ${p.suite || "test"} composite ${f4(p.composite)}`; d.append(title);
-    if (onPick) { d.style.cursor = "pointer"; d.addEventListener("click", () => onPick(p.round)); }
-    gTest.append(d);
+    const c = svg("circle", { class: "pt pt-test", cx: X(p.round), cy: Y(p.composite), r: 3.2, fill: TEST, stroke: TEST, "stroke-width": 1.4 });
+    const title = svg("title"); title.textContent = `round ${dispRound(p.round)} — ${p.suite || "test"} composite ${f4(p.composite)}`; c.append(title);
+    if (onPick) { c.style.cursor = "pointer"; c.addEventListener("click", () => onPick(p.round)); }
+    gTest.append(c);
   }
   // Legend items are toggle buttons: clicking one shows/hides its whole series and remembers the choice
   // in `hiddenSeries` so it sticks across live-poll rebuilds. Built after the groups so it can bind to them.
@@ -632,7 +694,7 @@ export function curve(attempts, onPick, { suite, valSuite, tests, baseline } = {
   const legend = el("div", { class: "curve-legend" },
     legendItem("train", lineSwatch(COLOR), suite || "train", gTrain),
     valPts.length ? legendItem("val", lineSwatch(VAL), `${valSuite || "validation"} (gate)`, gVal) : null,
-    testPts.length ? legendItem("test", diamondSwatch(TEST), `test (${testSuites.join(", ")})`, gTest) : null,
+    testPts.length ? legendItem("test", lineSwatch(TEST), `test (${testSuites.join(", ")})`, gTest) : null,
     floor != null ? legendItem("floor", dashSwatch(FLOOR), "no skill", gFloor) : null);
   card.append(legend, s);
   return card;
@@ -651,18 +713,6 @@ function dashSwatch(color) {
   const s = svg("svg", { width: 22, height: 10, style: "overflow:visible" });
   s.append(svg("line", { x1: 0, y1: 5, x2: 22, y2: 5, stroke: color, "stroke-width": 1.5, "stroke-dasharray": "2 5", "stroke-linecap": "round" }));
   return s;
-}
-
-// Legend swatch for the test-eval series: a diamond, mirroring its scatter marker on the curve.
-function diamondSwatch(color) {
-  const s = svg("svg", { width: 12, height: 12, style: "overflow:visible" });
-  s.append(svg("path", { d: diamond(6, 6, 4.4), fill: color, stroke: "#0f172a", "stroke-width": 1 }));
-  return s;
-}
-
-// SVG path for a diamond (rotated square) centred at (cx, cy) with half-diagonal r — the test-point marker.
-function diamond(cx, cy, r) {
-  return `M${cx},${cy - r} L${cx + r},${cy} L${cx},${cy + r} L${cx - r},${cy} Z`;
 }
 
 // cost & steps are "lower is better", so a DECREASE (negative Δ) is the improvement and must read green.
@@ -700,6 +750,24 @@ export function scoreGridBoth(a) {
     grid.append(el("span", {}, k),
       el("span", { class: "mono" }, f4(a[k])), dcell(k, a["d_" + k]),
       el("span", { class: "mono" }, f4(a.val?.[k])), dcell(k, a.val?.["d_" + k]));
+  }
+  return grid;
+}
+
+// The score & verdict grid across ONE OR MORE suites (train / validation / test), each column a value +
+// Δ pair. `columns` = [{ label, title?, data, round }] where `data` carries eval/cost/steps/composite and
+// d_eval/d_cost/d_steps/d_composite. Generalizes scoreGrid (1 col) / scoreGridBoth (2 cols) to N columns
+// so the test suite reads exactly like the others. grid-template-columns is set inline for the column
+// count; the round-0 dash (seed has no prior reference) applies per column.
+export function scoreGridSplits(columns) {
+  const grid = el("div", { class: "score-grid multi", style: `grid-template-columns: auto repeat(${columns.length * 2}, minmax(0, 1fr))` },
+    el("span", { class: "h" }, ""));
+  for (const c of columns) grid.append(el("span", { class: "h", title: c.title || "" }, c.label), el("span", { class: "h", title: c.title || "" }, "Δ"));
+  for (const k of ["eval", "cost", "steps", "composite"]) {
+    grid.append(el("span", {}, k));
+    for (const c of columns) grid.append(
+      el("span", { class: "mono" }, f4(c.data?.[k])),
+      el("span", { class: `mono ${deltaCls(k, c.data?.["d_" + k])}` }, c.round === 0 ? "—" : sd(c.data?.["d_" + k])));
   }
   return grid;
 }

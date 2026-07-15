@@ -1,10 +1,11 @@
-// Round Analysis — the detail view for ONE round of a run, on a chosen split (train / holdout), modelled
-// on skill-eval's Report page and able to show MULTIPLE models. The server returns byModel[] (every
-// model that produced a complete eval of the candidate genome on the split); the page renders the
-// metrics bars and per-test grid as one column group per model and a labelled cell matrix per model.
-// Runs gated on a --val suite ALSO return valByModel[] — the validation side renders alongside every
-// section (score grid columns, extra metric bars, a second per-field table, a second cell block), so
-// train and validation are always visible together rather than behind the split toggle.
+// Round Analysis — the detail view for ONE round of a run, modelled on skill-eval's Report page and able
+// to show MULTIPLE models. The server returns byModel[] (every model that produced a complete eval of the
+// candidate genome on the TRAIN suite); the page renders the metrics bars and per-test grid as one column
+// group per model and a labelled cell matrix per model. Validation (valByModel[], --val runs) AND test
+// (testByModel[]/testScore, the on-demand test timeline) render ALONGSIDE train in every section — score
+// grid columns, extra metric bars, extra per-field columns, extra cell blocks — so all three suites are
+// always visible together rather than behind a split toggle. Test appears only on rounds a "Run test"
+// measured (report-only, so its Δ is vs the seed, not the gate incumbent); its sections are omitted otherwise.
 // Top to bottom: Score & verdict · Mutation (summary + reasoning + diff) · Metrics (THIS round's cells
 // only — no other rounds) · Per-test · Cells. The no-skill baseline is NEVER shown with a round: it is
 // its own entry in the round picker (round=baseline) rendering its own standalone view (scores · metrics
@@ -12,7 +13,7 @@
 
 import { el, api, f4, f2, fmtUsd, rowCost, shortModel, dispRound } from "../lib/util.js";
 import { dropdown, segToggle, computeStats } from "../lib/charts.js";
-import { verdict, scoreGrid, scoreGridBoth, cellGrid, openCellDrawer, failNote, partialWarn } from "../lib/components.js";
+import { verdict, scoreGrid, scoreGridSplits, cellGrid, openCellDrawer, failNote, partialWarn } from "../lib/components.js";
 
 export const live = false;
 
@@ -85,6 +86,13 @@ function buildPage(root, ctx, view) {
   // absent on val-less runs / an old (pre-restart) server, hiding every validation section below.
   const valByModel = view.valByModel || [];
   const valSuiteId = view.valSuiteId || null;
+  // The TEST side (the on-demand test timeline): per-model rollups + the averaged test score block, both
+  // from the round view. Always rendered alongside train + validation when this genome was tested (a
+  // "Run test" measured it), consistent with validation — never a split toggle. Absent (empty / null) on
+  // rounds that were never tested, or against an old (pre-restart) server that doesn't send these fields.
+  const testByModel = view.testByModel || [];
+  const testSuiteId = view.testSuiteId || null;
+  const testScore = view.testScore || null;
   const storeA = (ctx.store.run?.attempts || []).find((x) => x.round === a.round && (x.sequence ?? 0) === (a.sequence ?? 0));
   const aVal = storeA?.val ?? null;
 
@@ -129,12 +137,20 @@ function buildPage(root, ctx, view) {
   // score exists — a val-only reject is scored, not "not scored".
   root.append(el("div", { class: "section-head" }, "Score & verdict"));
   const hasVal = aVal && aVal.eval != null;
-  if (a.composite != null || hasVal) {
-    root.append(el("div", { class: "ra-card", style: hasVal ? "max-width:720px" : "max-width:560px" },
-      el("h4", {}, hasVal
-        ? `Δ vs incumbent — train (${view.suiteBySplit?.train || "?"}) and validation (${valSuiteId || aVal.suiteId || "?"}); the KEEP / REJECT gate runs on validation`
+  const hasTest = testScore && testScore.eval != null;
+  if (a.composite != null || hasVal || hasTest) {
+    // One column per suite that has a score: train (Δ vs the incumbent it was gated against), then
+    // validation (also Δ vs incumbent — the KEEP/REJECT gate), then test (report-only, never gates, so
+    // its Δ is vs the seed — the same reference the eval-field table uses).
+    const cols = [{ label: `train (${view.suiteBySplit?.train || "?"})`, title: "Δ vs the incumbent this candidate was gated against", data: a, round: a.round }];
+    if (hasVal) cols.push({ label: `validation (${valSuiteId || aVal.suiteId || "?"})`, title: `the KEEP / REJECT gate${valSuiteId || aVal.suiteId ? ` (${valSuiteId || aVal.suiteId})` : ""} — Δ vs incumbent`, data: aVal, round: a.round });
+    if (hasTest) cols.push({ label: `test (${testSuiteId || testScore.suiteId || "?"})`, title: "on-demand · report-only — Δ vs the seed genome", data: testScore, round: a.round });
+    const multi = cols.length > 1;
+    root.append(el("div", { class: "ra-card", style: cols.length >= 3 ? "max-width:960px" : multi ? "max-width:720px" : "max-width:560px" },
+      el("h4", {}, multi
+        ? `Δ per suite — ${cols.map((c) => c.label).join(", ")}; the KEEP / REJECT gate runs on validation${hasTest ? ", test is report-only (Δ vs seed)" : ""}`
         : `Δ vs incumbent on ${view.suiteBySplit?.train || "the train suite"} — the KEEP / REJECT gate`),
-      hasVal ? scoreGridBoth({ ...a, val: aVal }) : scoreGrid(a)));
+      multi ? scoreGridSplits(cols) : scoreGrid(a)));
   } else root.append(el("div", { class: "empty" }, a.round === 0 ? "seed genome (round 1) — the starting point, no verdict." : "round not scored (mutation/critic failed before evaluation)."));
 
   // ── Mutator solve phase (run-scoped, measured once before round 0 — shown on the seed view) ──
@@ -177,10 +193,14 @@ function buildPage(root, ctx, view) {
   // suites read side by side in every chart.
   const suiteLabel = view.suiteId ? `${view.suiteId} (${view.split})` : view.split;
   const valLabel = valSuiteId ? `${valSuiteId} (validation)` : "validation";
+  const testLabel = testSuiteId ? `${testSuiteId} (test)` : "test";
+  const multiSuite = valByModel.length || testByModel.length;
   const metricRows = [];
-  for (const bm of byModel) metricRows.push({ label: multiModel || valByModel.length ? `${shortModel(bm.model)} · ${view.split}` : view.split, stats: metricStats(bm.eval, pricing), cls: "bar-skill" });
+  for (const bm of byModel) metricRows.push({ label: multiModel || multiSuite ? `${shortModel(bm.model)} · ${view.split}` : view.split, stats: metricStats(bm.eval, pricing), cls: "bar-skill" });
   for (const bm of valByModel) metricRows.push({ label: `${shortModel(bm.model)} · val`, stats: metricStats(bm.eval, pricing), cls: "bar-val" });
-  root.append(el("div", { class: "section-head" }, valByModel.length ? `Metrics — ${suiteLabel} vs ${valLabel}` : `Metrics — ${suiteLabel}`));
+  for (const bm of testByModel) metricRows.push({ label: `${shortModel(bm.model)} · test`, stats: metricStats(bm.eval, pricing), cls: "bar-test" });
+  const metricSuites = [suiteLabel, ...(valByModel.length ? [valLabel] : []), ...(testByModel.length ? [testLabel] : [])];
+  root.append(el("div", { class: "section-head" }, `Metrics — ${metricSuites.join(" vs ")}`));
   if (!metricRows.some((r) => r.stats)) root.append(el("div", { class: "empty" }, byModel.some((bm) => evalState(bm.eval) === "failed") ? `evaluation failed on ${suiteLabel} — no cells scored.` : `no completed cells for this round on ${suiteLabel}.`));
   else {
     root.append(el("div", { class: "ra-legend" },
@@ -193,6 +213,7 @@ function buildPage(root, ctx, view) {
   // are each model, and every cell carries the round's score with its Δ vs the seed genome inline. ──
   const evalDatasets = [{ label: suiteLabel, byModel }];
   if (valByModel.length) evalDatasets.push({ label: valLabel, byModel: valByModel });
+  if (testByModel.length) evalDatasets.push({ label: testLabel, byModel: testByModel });
   root.append(el("div", { class: "section-head" }, "Eval field scores — score · Δ vs seed"));
   root.append(renderTests(evalDatasets));
 
@@ -217,6 +238,11 @@ function buildPage(root, ctx, view) {
   if (valByModel.length || (valSuiteId && a.candidate_hash)) {
     root.append(el("div", { class: "section-head" }, `Cells (task × replicate) — ${valLabel}`));
     root.append(cellsBlock(valByModel, `no evaluation for this round on ${valLabel}.`));
+  }
+  // Test cells only when this genome was actually tested (on-demand) — no empty test section otherwise.
+  if (testByModel.length) {
+    root.append(el("div", { class: "section-head" }, `Cells (task × replicate) — ${testLabel}`));
+    root.append(cellsBlock(testByModel, `no evaluation for this round on ${testLabel}.`));
   }
 }
 

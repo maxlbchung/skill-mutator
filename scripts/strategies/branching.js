@@ -29,7 +29,7 @@ export default {
         refHashes: [],
         briefingHint: i === 0
           ? `You are attempt 1 of ${width} this round. A branching search makes ${width} attempts at ONE improvement and keeps the best. First DECIDE the single most valuable improvement this round should pursue — the ROUND OBJECTIVE: which failure or part of the skill to fix, and what outcome you expect — then implement your best attempt at it. State the objective plainly in your returned summary; the other attempts will implement the SAME objective in different ways.`
-          : `You are attempt ${i + 1} of ${width} this round. Every attempt pursues the SAME round objective — decided by the first attempt and shown below with the implementations so far. Produce a DIFFERENT IMPLEMENTATION of that objective: same target problem and intended outcome, a different way of achieving it (structure, wording, placement, or technique). Do NOT switch to a different problem. If no objective is shown below (earlier attempts failed to build), decide it yourself as attempt 1 would.`,
+          : `You are attempt ${i + 1} of ${width} this round. Every attempt pursues the SAME round objective — decided by the first attempt and shown below with the implementations so far. Produce a DIFFERENT IMPLEMENTATION of that objective: same target problem and intended outcome, a different way of achieving it. Do NOT switch to a different problem. If no objective is shown below (earlier attempts failed to build), decide it yourself as attempt 1 would.`,
         role: "candidate",
         siblingGroup,
       });

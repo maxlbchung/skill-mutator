@@ -51,14 +51,14 @@ import { makeEvaluator, EvalIncompleteError } from "./evaluator.js";
 import { reapOrphans, startReapWatchdog } from "./reap.js";
 import { jobGuardExe } from "./sandbox/jobguard.js";
 import { commitGenome, commitScratchSeed, genomeDir, SCRATCH_DESCRIPTION } from "./genome.js";
+import { diffGenomes } from "./diff.js";
 import { skillBody, skillDescription } from "./eval/prompts.js";
 import { mutate, solveStageName } from "./mutate.js";
 import { updateMetaSkill } from "./meta-skill.js";
 import { ensureSolved } from "./solve.js";
 import { checkReferences } from "./critic.js";
 import { controlScores, perTaskScores } from "./score.js";
-import { diffGenomes } from "./diff.js";
-import { defaultCompositeFrom, canonicalize, activeMetrics, maximizeSentence, proseFor } from "./formulas.js";
+import { defaultCompositeFrom, canonicalize, activeMetrics, maximizeSentence, proseFor, METRICS } from "./formulas.js";
 import { getStrategy, DEFAULT_STRATEGY } from "./strategies/index.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -113,25 +113,20 @@ export function deriveRunId({ suite, val, holdout, models, replicates, weights, 
   return crypto.createHash("sha256").update(JSON.stringify(identity)).digest("hex").slice(0, 16);
 }
 
-// How much "what actually changed" evidence the briefing carries: full file diffs (candidate vs its
-// parent, from the immutable genome store) for the most recent DIFF_ATTEMPTS attempts, each capped at
-// DIFF_MAX_LINES output lines. Older attempts keep just their summary/reasoning — the diffs are what
-// make "do NOT repeat a REJECTED change" enforceable (summaries are self-reported and non-unique).
-const DIFF_ATTEMPTS = 10;
-const DIFF_MAX_LINES = 80;
-
-// How many failing tasks get worst-rollout evidence in the briefing (pipeline §1): the task, the
-// agent's deliverable, the grader verdict, and the transcript tail, assembled at capture (excerpt.js
-// buildEvidence, capped at EVIDENCE_MAX_CHARS) — so the briefing's evidence is bounded by
-// EXCERPT_TASKS × that cap.
-const EXCERPT_TASKS = 3;
+// How many of the most recent attempts the briefing lists in the "Recent rounds" section (verdict,
+// summary, deltas, note only). The full attempt log lives in ../history/ledger.md and each round's
+// diff in ../history/round-K.diff, both staged read-only beside the working directory — the briefing
+// is a pull-based projection now, so it carries only these anchors and points at the files for detail.
+const RECENT_ATTEMPTS = 5;
 
 // Validation decides which candidates are worth the training spend. Strategies return one keep entry
-// per validation-scored candidate; only entries marked `kept` need train scores/evidence. Exported as
-// a small policy seam so the cost-saving contract is directly testable without running real cells.
+// per validation-scored candidate; entries marked `kept` need train scores/evidence, and a strategy
+// can mark an entry `train: true` to buy train evidence for a rejected candidate too (greedy does —
+// its serial lineage learns from the delta; branching/population don't, their rejects leave the
+// line). Exported as a small policy seam so the contract is directly testable without real cells.
 export function trainingSelections(outcome, results) {
   return (outcome?.keeps ?? [])
-    .filter((k) => k.kept)
+    .filter((k) => k.kept || k.train)
     .map((k) => ({ ...k, result: results[k.index] }))
     .filter(({ result }) => result?.ok && !result.displayScored && !result.trainingError);
 }
@@ -147,8 +142,9 @@ const SOLVE_SECTION_MAX_CHARS = 40000;
 // The mutator agent's briefing — the run-scoped projection of the change history (design §5: the agent
 // is handed THIS rendered file, never the DB). Reads db.attemptsFor(runId), so it sees only its own run.
 // With multiple eval models the agent gets the AVERAGE (the optimization target) AND a SEPARATE report
-// per model for the incumbent, so it can target changes that hold across models. `failures` (per-task /
-// per-test means of the incumbent's train eval) points the agent at where points are actually lost.
+// per model for the incumbent, so it can target changes that hold across models. `failures` (per-task
+// composite/eval/cost/steps + per-test means of the incumbent's train eval, worst composite first)
+// points the agent at where composite is actually lost — failed tests or expensive rollouts alike.
 export function renderForAgent(attempts, incumbent, incumbentByModel, models, { failures = null, formula = null, strategyHint = null, meta = null, gatedOnValidation = false, solve = null, mutatorModel = null, subjectIsParent = false, refEvidence = null, goal = null, description = null, authorFromScratch = false } = {}) {
   // 'mutating' placeholders (the row-first card the loop opens while a candidate is being written)
   // are dashboard state, not history — without this filter the agent would read its own (or a
@@ -180,8 +176,11 @@ export function renderForAgent(attempts, incumbent, incumbentByModel, models, { 
   else L.push("Make an effective, efficient skill for this kind of task (see the evidence below).");
   // Run mechanics in one info section: which model(s) score the skill, what the formula rewards,
   // the distillation frame (skipped for the authoring round — kept lean by user decision), the
-  // lenient KEEP/REJECT gate, and — because the mutator only ever sees the validation SCALAR in
-  // each change's note — the train-vs-validation split and why rejected candidates have no train score.
+  // lenient KEEP/REJECT gate, and — because the mutator only ever sees validation AGGREGATES in
+  // each change's note (per-metric deltas, never per-task) — the train-vs-validation split. The
+  // note's delta list is DERIVED from the formula (like every score line here): only metrics the
+  // composite actually reads are named. No canned rejection diagnoses — the why belongs to the
+  // attempt's evidence, not this paragraph.
   L.push("");
   L.push("# Scoring and the KEEP/REJECT gate");
   L.push(
@@ -189,26 +188,26 @@ export function renderForAgent(attempts, incumbent, incumbentByModel, models, { 
       ? `The skill is scored by ${models.length} eval models (${models.join(", ")}), weighted equally. `
       : `The skill is scored by the eval model (${models[0]}). `) +
       `${priority} ` +
-      (authorFromScratch ? "" : `${distillFrame(multi ? "the weaker eval models" : `the weaker eval model (${models[0]})`)} `) +
+      (authorFromScratch ? "" : `${distillFrame(multi ? "the eval models" : `the eval model (${models[0]})`)} `) +
       (multi
         ? `The KEEP/REJECT gate is the AVERAGE composite across the models: a change is kept unless that ` +
-          `average is DECISIVELY worse than the incumbent (statistical ties are kept — a history entry ` +
-          `noting "within noise" means kept as a tie, not a proven win). A change that helps one model but ` +
-          `clearly hurts another may still be rejected. Prefer improvements that hold across ALL models.`
-        : `A change is KEPT unless the composite is DECISIVELY worse than the incumbent — statistical ties are kept (a history entry noting "within noise" means kept as a tie, not a proven win), so aim for clear improvements, not just non-regressions.`)
+          `average is DECISIVELY worse than the incumbent; ties are kept (a "within noise" note means a ` +
+          `tie, not a proven win). A change that helps one model but clearly hurts another may still be ` +
+          `rejected. Prefer improvements that hold across ALL models.`
+        : `A change is KEPT unless the composite is DECISIVELY worse than the incumbent; ties are kept (a "within noise" note means a tie, not a proven win). Aim for clear improvements.`)
   );
   if (gatedOnValidation) {
+    const noteDeltas = ["composite", ...METRICS.filter((m) => activeSet.has(m))].map((m) => `Δ${m}`).join(", ");
     L.push("");
     L.push(
       "The per-task evidence and train deltas below come only from validation-selected skills; use them " +
         "to see WHERE points are lost and what to fix. KEEP/REJECT is decided first on a SEPARATE held-out " +
-        "VALIDATION suite you never see per-task. Every scored change's note carries only its validation " +
-        "Δcomposite (how much it moved, not where). A rejected change normally has no train metrics because " +
-        "validation rejected it before that evaluation was purchased; treat rejection as a warning against " +
-        "OVERFITTING to the specific training tasks. Prefer changes that encode transferable METHOD and " +
-        "KNOWLEDGE — the reasoning steps, rules, and checks a competent solve demonstrates — over ones that " +
-        "pattern-match the exact training cases. Memorized per-task answers, task-specific constants, and " +
-        "\"if this exact input then that output\" rules do not carry to validation; a general method does."
+        "VALIDATION suite you never see per-task. Each change's note records how validation moved " +
+        `(${noteDeltas}) — how much, never which tasks. Prefer changes that encode transferable ` +
+        "METHOD and KNOWLEDGE — the reasoning steps, rules, and checks a competent solve demonstrates — " +
+        "over ones that pattern-match the exact training cases. Memorized per-task answers, task-specific " +
+        "constants, and \"if this exact input then that output\" rules do not carry to validation; a " +
+        "general method does."
     );
   }
   // strategyHint (e.g. branching's per-candidate "produce a change different from these siblings")
@@ -241,10 +240,9 @@ export function renderForAgent(attempts, incumbent, incumbentByModel, models, { 
       `Before mutation began, you (${mutatorModel ?? "the mutator model"}) solved these training tasks yourself — ` +
         `bare, with NO skill — graded by the SAME graders that score the eval model. Study HOW you solved each ` +
         `task: the decision rules, the order of operations, the checks, the pitfalls you avoided. Then encode that ` +
-        `METHOD into the skill, in steps concrete enough for a weaker model to execute. Where the eval model fails ` +
+        `METHOD into the skill, in steps concrete enough for the eval model to execute. Where the eval model fails ` +
         `a task you solved, contrast its rollout (failure evidence below) with your demonstration: what must the ` +
-        `skill say so the eval model does what you did? Refine the distillation over rounds — the change history ` +
-        `shows which distilled rules carried and which did not.`
+        `skill say so the eval model does what you did?`
     );
     L.push("");
     L.push("Full transcripts (including your complete thinking) are staged READ-ONLY beside your working directory — Read ../solve/<file> when an excerpt below is not enough:");
@@ -290,41 +288,26 @@ export function renderForAgent(attempts, incumbent, incumbentByModel, models, { 
       }
     }
   }
-  // Failure evidence: which tasks the INCUMBENT loses points on, and on which grader tests — so the
-  // agent can target actual failures instead of guessing. Worst tasks first; perfect tasks named so an
-  // eval-saturated incumbent visibly redirects effort to cost/steps.
+  // Failure evidence: where the INCUMBENT loses composite, and on which grader tests — so the agent
+  // can target actual losses instead of guessing. Ranked worst-composite first (failureEvidence): a
+  // task can lose composite through failed tests OR through cost/steps at full marks, so expensive
+  // full-score tasks stay visible and an eval-saturated incumbent visibly redirects effort to
+  // cost/steps.
   if (failures?.length) {
-    const losing = failures.filter((t) => t.failing.length);
     const who = subjectIsParent ? "the skill you are mutating" : "the incumbent";
     L.push("");
-    L.push(`# ${subjectIsParent ? "Failure evidence for the skill you are mutating" : "Incumbent failure evidence"} (training suite, worst tasks first)`);
-    if (!losing.length) {
-      L.push("Every task already scores full marks — eval cannot rise; improvements must come from cost/steps.");
-    } else {
-      L.push(`Per-task mean test scores for ${who} (averaged across replicates${multi ? " and models" : ""}). Target these failures:`);
-      for (const t of losing.slice(0, 8)) {
-        L.push(`- task ${t.task} (mean ${f4(t.mean)}) — failing tests: ${t.failing.slice(0, 6).map((x) => `${x.name} ${f4(x.mean)}`).join(", ")}`);
-      }
-      // Worst-rollout excerpts (pipeline §1: trajectory evidence, not just score aggregates) — HOW
-      // the worst replicate of the worst tasks actually went wrong, captured from the incumbent's
-      // train-eval transcripts before those artifacts were pruned.
-      for (const t of losing.filter((x) => x.excerpt).slice(0, EXCERPT_TASKS)) {
-        L.push("");
-        L.push(`Worst rollout for task ${t.task} (the task, what the agent delivered, the grader's verdict, and how the rollout went — diagnose WHY it failed before choosing your change):`);
-        L.push("````");
-        L.push(t.excerpt);
-        L.push("````");
-      }
-    }
-    // Success evidence (pipeline §1): the tasks that PASS, via which tests — so the agent has a model
-    // of which skill sections are load-bearing and doesn't "clean up" text that quietly carries them.
-    const perfect = failures.filter((t) => !t.failing.length);
-    if (perfect.length) {
-      L.push("");
-      L.push(authorFromScratch
-        ? "Tasks already at full score — the eval model already solves these with no skill:"
-        : "Tasks already at full score — the skill text they rely on is load-bearing; preserve the behavior that carries them:");
-      for (const t of perfect) L.push(`- task ${t.task} — passing tests: ${t.passing.slice(0, 8).map((x) => x.name).join(", ")}`);
+    L.push(`# ${subjectIsParent ? "Failure evidence for the skill you are mutating" : "Incumbent failure evidence"} (training suite, worst composite first)`);
+    L.push(`Per-task scores for ${who} (averaged across replicates${multi ? " and models" : ""}). A task can lose composite by failing tests or by costing too much even at full marks:`);
+    for (const t of failures.slice(0, 8)) {
+      const parts = [];
+      if (t.scores?.composite != null) parts.push(`composite ${f4(t.scores.composite)}`);
+      parts.push(`eval ${f4(t.scores?.eval ?? t.mean)}`);
+      if (hasCost && t.scores?.cost != null) parts.push(`cost ${f4(t.scores.cost)}`);
+      if (hasSteps && t.scores?.steps != null) parts.push(`steps ${f4(t.scores.steps)}`);
+      const tests = t.failing.length
+        ? `failing tests: ${t.failing.slice(0, 6).map((x) => `${x.name} ${f4(x.mean)}`).join(", ")}`
+        : "all tests pass";
+      L.push(`- task ${t.task}: ${parts.join(", ")} — ${tests}`);
     }
   }
   // Crossover merge parents (population): each read-only second parent's OWN evaluation — scores and
@@ -334,7 +317,12 @@ export function renderForAgent(attempts, incumbent, incumbentByModel, models, { 
     for (const re of refEvidence) {
       L.push("");
       L.push(`# Merge parent ${re.hash.slice(0, 12)} — its own evaluation (the read-only second parent)`);
-      L.push(`Scores: eval ${f4(re.scores.eval)}, cost ${f4(re.scores.cost)}, steps ${f4(re.scores.steps)}, composite ${f4(re.scores.composite)}.`);
+      const sparts = [];
+      if (hasEval) sparts.push(`eval ${f4(re.scores.eval)}`);
+      if (hasCost) sparts.push(`cost ${f4(re.scores.cost)}`);
+      if (hasSteps) sparts.push(`steps ${f4(re.scores.steps)}`);
+      sparts.push(`composite ${f4(re.scores.composite)}`);
+      L.push(`Scores: ${sparts.join(", ")}.`);
       const rLosing = (re.failures ?? []).filter((t) => t.failing.length);
       const rPerfect = (re.failures ?? []).filter((t) => !t.failing.length);
       if (rLosing.length) {
@@ -345,17 +333,18 @@ export function renderForAgent(attempts, incumbent, incumbentByModel, models, { 
       L.push("Compare with the evidence above: keep what your primary parent does right, and import what this parent does better.");
     }
   }
+  // Recent rounds: a short tail of the attempt log so the agent has the last few moves at a glance.
+  // Only summary/delta/note — no reasoning, no diffs. The full log and per-round diffs are staged as
+  // read-only files (see the "On demand" section) so the briefing stays small.
+  const recent = attempts.slice(-RECENT_ATTEMPTS);
   L.push("");
-  L.push("# Change history (oldest first)");
+  L.push(`# Recent rounds (last ${recent.length} of ${attempts.length} — full log: ../history/ledger.md, per-round diffs: ../history/round-K.diff)`);
   if (!attempts.length) L.push("(none yet)");
-  const diffFrom = Math.max(0, attempts.length - DIFF_ATTEMPTS); // full diffs only for the most recent attempts
-  for (let i = 0; i < attempts.length; i++) {
-    const e = attempts[i];
+  for (const e of recent) {
     const verdict = e.round === 0 ? "SEED" : e.accepted ? "KEPT" : "REJECTED";
     L.push("");
     L.push(`## round ${e.round} — ${verdict}`);
     if (e.summary) L.push(`change: ${e.summary}`);
-    if (e.reasoning) L.push(`reasoning: ${e.reasoning}`);
     if (e.d_composite != null) {
       const parts = [];
       if (hasEval) parts.push(`eval ${sd(e.d_eval)}`);
@@ -363,58 +352,54 @@ export function renderForAgent(attempts, incumbent, incumbentByModel, models, { 
       if (hasSteps) parts.push(`steps ${sd(e.d_steps)}`);
       parts.push(`composite ${sd(e.d_composite)}`);
       L.push(`delta vs incumbent (${multi ? "averaged across models" : "composite"}): ${parts.join(", ")}`);
+    } else if (e.round > 0 && e.candidate_hash && !e.accepted) {
+      L.push("train: not evaluated for this attempt — the validation note below is its only score");
     }
     if (e.note) L.push(`note: ${e.note}`);
-    // The attempt's ACTUAL file changes (candidate genome vs its parent, from the immutable genome
-    // store). Skipped for the seed (no parent), failed mutates (no candidate), and pruned genome dirs.
-    if (i >= diffFrom && e.candidate_hash && e.parent_hash && e.note !== "no change") {
-      const d = diffGenomes(genomeDir(e.parent_hash), genomeDir(e.candidate_hash), { maxLines: DIFF_MAX_LINES });
-      if (d) {
-        L.push("diff vs parent:");
-        L.push("````diff");
-        L.push(d);
-        L.push("````");
-      }
-    }
   }
+  // Pull files: the bulky material lives read-only beside the working directory. The agent reads only
+  // what it needs, triggered by what it is about to do.
+  L.push("");
+  L.push("# On demand (read-only, beside your working directory)");
+  L.push(`- ${multi ? "../evidence/current/<model>/<task>-rep<i>.md" : "../evidence/current/<task>-rep<i>.md"} — every rollout of the current skill, all tasks and replicates.`);
+  L.push("- ../evidence/attempts/round-K/ — the rollouts of each trained past attempt.");
+  L.push("- ../history/ledger.md — every attempt: verdict, summary, reasoning, deltas, note.");
+  L.push("- ../history/round-K.diff — exactly what round K changed.");
+  L.push("- ../tasks/<id>.md — the full training task statements.");
   L.push("");
   L.push(
     (authorFromScratch
       ? "Create the initial skill. You have "
-      : "Make ONE coherent, focused change to the skill that you expect to raise the composite score. You have ") +
+      : "Make ONE coherent, focused change to the skill that you expect to raise the composite score " +
+        "(a new file plus the reference that wires it in counts as one change). You have ") +
       "full file authority in your working directory: EDIT files, ADD new files, DELETE files, and create " +
-      "subdirectories — restructuring into multiple files (a worked-examples file, a reference sheet, a " +
-      "per-topic guide) is encouraged where it helps the eval model. A new file plus the reference that wires " +
-      "it in counts as ONE change. SKILL.md is the entry point the eval model always sees; every other file " +
-      "must be reachable from SKILL.md through a chain of references (`./skill/<path>` mentions or markdown " +
-      "links — SKILL.md → guide.md → details.md is fine). An unreferenced (orphan) file, a pointer to a " +
-      "missing file, or a top-level file/dir named `eval`, `skill-building`, `.git`, or `node_modules` " +
-      "(reserved — silently stripped from the committed skill) fails a deterministic check and costs you a " +
-      "retry. " +
+      "subdirectories — splitting into multiple files is welcome where it helps the eval model. SKILL.md is the entry point the eval model " +
+      "always sees; every other file must be reachable from SKILL.md through a chain of references " +
+      "(`./skill/<path>` mentions or markdown links; chains through other .md files count). An unreferenced " +
+      "(orphan) file, a pointer to a missing file, or a top-level file/dir named `eval`, `skill-building`, " +
+      "`.git`, or `node_modules` (reserved — silently stripped from the committed skill) fails a deterministic " +
+      "check and costs you a retry. " +
       (goal
         ? "Keep every change true to the objective above — general and portable, never an adapter " +
-          "for this eval harness. "
+          "for this eval harness."
         : "Keep the skill GENERAL — a portable method for this kind of task, not an adapter for this eval " +
           "harness: never reference the harness's file names (the tasks above name their input files and " +
           "output paths — those come from the task prompt at eval time, not from the skill), its file " +
-          "formats, the benchmark's name, or grading conditions, in any skill file or bundled script. ") +
-      "Do NOT repeat a change that was REJECTED above — the diffs show exactly what each attempt " +
-      "changed, so avoid re-making an equivalent edit under a different description." +
-      (authorFromScratch
-        ? "" // nothing to preserve yet — the full-score framing lives in the evidence section above
-        : " Preserve what already works: tasks listed at full score rely on the current skill text, so correct " +
-          "the failures without weakening what carries the passes.")
+          "formats, the benchmark's name, or grading conditions, in any skill file or bundled script.")
   );
   return L.join("\n");
 }
 
 // The meta-skill update's input (pipeline §3): the FULL attempt log, compact — summaries/reasonings/
-// verdicts/deltas, no diffs. Unlike the briefing (which truncates to DIFF_ATTEMPTS), the update always
+// verdicts/deltas, no diffs. Unlike the briefing (which shows only the recent tail), the update always
 // sees every attempt: the lessons are re-derived from scratch each time, so a wrong lesson cannot
 // outlive the next update.
-function renderHistoryForMeta(attempts) {
+function renderHistoryForMeta(attempts, formula = null) {
   // Same guard as renderForAgent: in-progress 'mutating' placeholders are not attempts.
   attempts = attempts.filter((e) => e.candidate_hash || e.note !== "mutating");
+  // Delta lines name only the metrics the run's formula reads (same rule as every briefing score
+  // line); with no formula (legacy callers) all three raw metrics render.
+  const active = formula ? activeMetrics(formula) : new Set(METRICS);
   const L = ["# Full attempt log (every round, oldest first)"];
   for (const e of attempts) {
     const verdict = e.round === 0 ? "SEED" : e.accepted ? "KEPT" : "REJECTED";
@@ -422,10 +407,93 @@ function renderHistoryForMeta(attempts) {
     L.push(`## round ${e.round}${e.sequence ? `.${e.sequence}` : ""} — ${verdict}${e.strategy_role ? ` (${e.strategy_role})` : ""}`);
     if (e.summary) L.push(`change: ${e.summary}`);
     if (e.reasoning) L.push(`reasoning: ${e.reasoning}`);
-    if (e.d_composite != null) L.push(`delta vs incumbent: eval ${sd(e.d_eval)}, cost ${sd(e.d_cost)}, steps ${sd(e.d_steps)}, composite ${sd(e.d_composite)}`);
+    if (e.d_composite != null) {
+      const dv = { eval: e.d_eval, cost: e.d_cost, steps: e.d_steps };
+      const parts = METRICS.filter((m) => active.has(m)).map((m) => `${m} ${sd(dv[m])}`);
+      parts.push(`composite ${sd(e.d_composite)}`);
+      L.push(`delta vs incumbent: ${parts.join(", ")}`);
+    } else if (e.round > 0 && e.candidate_hash && !e.accepted) {
+      L.push("train: not evaluated for this attempt — the validation note below is its only score");
+    }
     if (e.note) L.push(`note: ${e.note}`);
   }
   return L.join("\n");
+}
+
+// The ambient container material the loop stages beside the writable skill/ (mutate.js writes each
+// spec read-only): evidence/ rollouts, the history/ ledger + per-round diffs, and the tasks/
+// statements. renderForAgent's "On demand" section points the mutator at exactly these paths; this
+// makes them real. Pure over the DB — every read is a content-addressed cache hit, no eval spend —
+// and best-effort per slice: a missing genome dir or an untrained attempt drops that evidence, never
+// the round. `basis` is buildOne's evidenceBasis; basis.byModel[m].evalId is the TRAIN eval of the
+// genome THIS candidate mutates. Exported so the staging rules are testable without a full run.
+export function assembleStagedFiles({ db, suite, runId, basis, models, replicates, formula = null }) {
+  const staged = [];
+  const multi = models.length > 1;
+  // Evidence filename: the <model>/<task>-rep<i> rule the briefing documents — a model subdir only on
+  // multi-model runs, so single-model containers stay flat.
+  const evName = (task, replicate, model) => `${multi ? `${model}/` : ""}${task}-rep${replicate}.md`;
+  // round-K, or round-K.<seq> for a branching/population sub-candidate (sequence 0 = the sole greedy
+  // candidate → no suffix) — the SAME "round K.S" labels the ledger uses, so a ledger entry maps
+  // straight to its diff and evidence dir. Shared by evidence/attempts/ and history/round-K.diff.
+  const label = (e) => `round-${e.round}${e.sequence > 0 ? `.${e.sequence}` : ""}`;
+
+  // tasks/<id>.md — the full training task statements (task ids already name on-disk dirs, used as-is).
+  try {
+    for (const t of suite.tasks ?? []) {
+      if (t?.id == null) continue;
+      staged.push({ rel: `tasks/${t.id}.md`, content: String(t.prompt ?? "") });
+    }
+  } catch {}
+
+  // evidence/current/ — every rollout of the genome this candidate mutates, all tasks and replicates.
+  try {
+    for (const m of models) {
+      const evalId = basis?.byModel?.[m]?.evalId;
+      if (!evalId) continue;
+      for (const row of db.excerptsFor(evalId)) {
+        staged.push({ rel: `evidence/current/${evName(row.task, row.replicate, m)}`, content: row.excerpt ?? "" });
+      }
+    }
+  } catch {}
+
+  // evidence/attempts/round-K/ — the rollouts of each PAST attempt that was train-evaluated. An
+  // attempt with no train eval (a branching loser, an old reject) simply has no directory. Skip the
+  // in-progress 'mutating' placeholder exactly as renderForAgent does.
+  try {
+    for (const e of db.attemptsFor(runId).filter((a) => a.candidate_hash || a.note !== "mutating")) {
+      if (!e.candidate_hash) continue;
+      for (const m of models) {
+        let ev = null;
+        try { ev = db.evaluationFor({ genomeHash: e.candidate_hash, model: m, replicates, suiteId: suite.suiteId, split: suite.split }); } catch {}
+        if (!ev) continue;
+        try {
+          for (const row of db.excerptsFor(ev.id)) {
+            staged.push({ rel: `evidence/attempts/${label(e)}/${evName(row.task, row.replicate, m)}`, content: row.excerpt ?? "" });
+          }
+        } catch {}
+      }
+    }
+  } catch {}
+
+  // history/ledger.md — the full compact attempt log (the same render the meta-skill update sees).
+  try {
+    staged.push({ rel: "history/ledger.md", content: renderHistoryForMeta(db.attemptsFor(runId), formula) });
+  } catch {}
+
+  // history/round-K.diff — exactly what each attempt changed. Per-attempt best-effort: a pruned or odd
+  // genome dir yields "" (skipped), never a failed round.
+  try {
+    for (const e of db.attemptsFor(runId)) {
+      if (!e.candidate_hash || !e.parent_hash || e.note === "no change") continue;
+      try {
+        const d = diffGenomes(genomeDir(e.parent_hash), genomeDir(e.candidate_hash), { maxLines: 400 });
+        if (d) staged.push({ rel: `history/${label(e)}.diff`, content: d });
+      } catch {}
+    }
+  } catch {}
+
+  return staged;
 }
 
 export async function runLoop() {
@@ -580,14 +648,16 @@ export async function runLoop() {
 
   // Evidence for the briefing (pipeline §1): per-(task, test) mean scores of a genome's train
   // evaluations (the incumbent, a population child's pool parent, or a crossover merge parent),
-  // averaged across the selected models (each weighted equally, like the gate). Returns
-  // [{ task, mean, failing, passing, excerpt }] sorted worst-task first — `failing`/`passing` split
-  // the tests at full score (success evidence: what is load-bearing), and `excerpt` is the stored
-  // worst-rollout transcript tail for the task (first model that captured one wins; the excerpts are
-  // per-model but the briefing shows one trajectory per task).
+  // averaged across the selected models (each weighted equally, like the gate), plus per-task
+  // eval/cost/steps/composite (perTaskScores — the same math as the gate's paired statistic). Returns
+  // [{ task, mean, scores, failing, passing }] sorted worst-COMPOSITE first — a task can lose composite
+  // through failed tests OR through cost/steps at full marks, and the ranking must reflect what actually
+  // moves the gate. `failing`/`passing` split the tests at full score (success evidence: what is
+  // load-bearing). Full rollout transcripts are staged read-only beside the working directory
+  // (../evidence/), so the briefing points at them instead of inlining excerpts.
   function failureEvidence(byModel) {
     const acc = new Map(); // task -> Map(testName -> { sum, n })
-    const excerptByTask = new Map();
+    const scoreAcc = new Map(); // task -> { eval, cost, steps, composite: [] } — one entry per model
     for (const m of Object.keys(byModel ?? {})) {
       const evalId = byModel[m]?.evalId;
       if (!evalId) continue;
@@ -598,23 +668,26 @@ export async function runLoop() {
         e.n += 1;
         tests.set(r.name, e);
       }
-      for (const e of db.excerptsFor(evalId)) {
-        if (e.excerpt && !excerptByTask.has(e.task)) excerptByTask.set(e.task, e.excerpt);
+      for (const t of perTaskScores(db, cfg, evalId, refByModel[m] ?? { cost: 1, steps: 1 }, formula)) {
+        const s = scoreAcc.get(t.task) ?? scoreAcc.set(t.task, { eval: [], cost: [], steps: [], composite: [] }).get(t.task);
+        for (const k of ["eval", "cost", "steps", "composite"]) if (t[k] != null) s[k].push(t[k]);
       }
     }
+    const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
     const out = [];
     for (const [task, tests] of acc) {
       const ts = [...tests].map(([name, e]) => ({ name, mean: e.sum / e.n }));
       const mean = ts.reduce((a, x) => a + x.mean, 0) / ts.length;
+      const s = scoreAcc.get(task);
       out.push({
         task,
         mean,
+        scores: s ? { eval: avg(s.eval), cost: avg(s.cost), steps: avg(s.steps), composite: avg(s.composite) } : null,
         failing: ts.filter((x) => x.mean < 0.999).sort((x, y) => x.mean - y.mean),
         passing: ts.filter((x) => x.mean >= 0.999),
-        excerpt: excerptByTask.get(task) ?? null,
       });
     }
-    return out.sort((x, y) => x.mean - y.mean);
+    return out.sort((x, y) => (x.scores?.composite ?? x.mean) - (y.scores?.composite ?? y.mean));
   }
 
   // The no-skill floor's seed conditions: only the TRAIN suite, only when --floor is on. Control is
@@ -888,10 +961,15 @@ export async function runLoop() {
     let containerDir = outDirBase;
     let base = genomeDir(cand.parentHash);
     const refDirs = (cand.refHashes ?? []).map((h) => genomeDir(h));
+    // Ambient evidence/history/tasks material (the briefing's "On demand" paths). Assembled once and
+    // re-staged into each retry's fresh sibling container. Best-effort: a failure here degrades to
+    // staging less, never to failing the round.
+    let staged = [];
+    try { staged = assembleStagedFiles({ db, suite, runId, basis, models, replicates, formula }); } catch { staged = []; }
     let feedback = null;
     let m, refs;
     for (let attempt = 0; ; attempt++) {
-      m = await mutate(base, containerDir, { historyFile: BRIEFING_FILE, model: mutatorModel, launcher, timeoutMs: mutateTimeoutMs, heartbeatMs: mutateHeartbeatMs, feedback, refs: refDirs, solveTranscripts: solveRows ?? [] });
+      m = await mutate(base, containerDir, { historyFile: BRIEFING_FILE, model: mutatorModel, launcher, timeoutMs: mutateTimeoutMs, heartbeatMs: mutateHeartbeatMs, feedback, refs: refDirs, solveTranscripts: solveRows ?? [], staged });
       if (!m.ok) break;
       refs = checkReferences(m.dir);
       if (refs.ok || attempt >= criticRetries) break;
@@ -925,7 +1003,7 @@ export async function runLoop() {
       fs.mkdirSync(WORK_DIR, { recursive: true });
       const historyFile = path.join(WORK_DIR, `meta-r${round}.history.md`);
       const outFile = path.join(WORK_DIR, `meta-r${round}.lessons.md`);
-      fs.writeFileSync(historyFile, renderHistoryForMeta(db.attemptsFor(runId)));
+      fs.writeFileSync(historyFile, renderHistoryForMeta(db.attemptsFor(runId), formula));
       const res = await updateMetaSkill(historyFile, outFile, { model: mutatorModel, launcher, timeoutMs: mutateTimeoutMs, heartbeatMs: mutateHeartbeatMs });
       if (res.ok) {
         db.setRunMeta(runId, res.text, round);
@@ -1063,9 +1141,9 @@ export async function runLoop() {
       if (!selected.length) break;
 
       let retrySelection = false;
-      for (const { result: res } of selected) {
+      for (const { kept, result: res } of selected) {
         try {
-          console.log(`    ${res.label}: selected by validation; running training evidence`);
+          console.log(`    ${res.label}: ${kept ? "selected by validation; running training evidence" : "rejected; running training evidence for the change history"}`);
           const cs = await scoreAcrossModels(res.cand.hash, suite, refByModel);
           const s = cs.avg;
           res.displayScored = cs;
@@ -1079,8 +1157,10 @@ export async function runLoop() {
         } catch (err) {
           if (!(err instanceof EvalIncompleteError)) throw err;
           res.trainingError = err;
-          retrySelection = true;
-          console.log(`    ${res.label}: training evidence incomplete; excluding candidate from selection (${err.info?.complete ?? "?"}/${err.info?.total ?? "?"} cells complete)`);
+          // A kept candidate NEEDS train scores (it becomes the incumbent) — re-integrate without it.
+          // A rejected candidate's train eval is evidence only — just proceed without the evidence.
+          if (kept) retrySelection = true;
+          console.log(`    ${res.label}: training evidence incomplete${kept ? "; excluding candidate from selection" : "; continuing without it"} (${err.info?.complete ?? "?"}/${err.info?.total ?? "?"} cells complete)`);
         }
       }
       if (!retrySelection) break;
@@ -1092,19 +1172,25 @@ export async function runLoop() {
     if (strategy.id === "population" && outcome.poolSnapshot) {
       ctxState.pool = outcome.poolSnapshot.map((e) => ({ ...e }));
     }
-    // Apply the strategy's keeps and (population) pool snapshot. Rejected candidates intentionally
-    // keep validation notes only; their train score/deltas stay NULL.
+    // Apply the strategy's keeps and (population) pool snapshot. Rejected candidates carry train
+    // scores/deltas only when their strategy bought them (greedy's train: true); otherwise NULL.
     const snapshotCarrier = [...outcome.keeps].reverse().find((k) => results[k.index]?.ok)?.index ?? null;
     for (const k of outcome.keeps) {
       const res = results[k.index];
       if (!res || !res.ok) continue;
       const snap = k.index === snapshotCarrier ? outcome.poolSnapshot : null; // one row per generation
       // Persist the TRAIN scores/deltas (the dashboard headline + the mutator's change history). The gate
-      // ran on VALIDATION, so lead the note with the validation Δcomposite scalar ("validation gives how
-      // much, never where") then the gate's own teaching note (e.g. "kept as a statistical tie").
-      const note = `validation Δcomposite ${sd(res.deltas.composite)}${k.note ? ` — ${k.note}` : ""}`;
+      // ran on VALIDATION, so lead the note with the validation deltas — decomposed per formula metric
+      // (activeMetrics) so a rejection reads as WHAT moved, never WHERE (no per-task validation
+      // data) — then the gate's own teaching note (e.g. "kept as a statistical tie").
+      const noteMetrics = activeMetrics(formula);
+      const detail = ["eval", "cost", "steps"]
+        .filter((x) => noteMetrics.has(x) && res.deltas[x] != null)
+        .map((x) => `Δ${x} ${sd(res.deltas[x])}`)
+        .join(", ");
+      const note = `validation Δcomposite ${sd(res.deltas.composite)}${detail ? ` (${detail})` : ""}${k.note ? ` — ${k.note}` : ""}`;
       const outcomeNote = res.trainingError
-        ? `${note}; selected by validation, but training evidence was incomplete, so the candidate was excluded`
+        ? `${note}; ${k.kept ? "selected by validation, but training evidence was incomplete, so the candidate was excluded" : "training evidence incomplete"}`
         : note;
       db.setAttemptOutcome(runId, r, k.index, { scores: res.displayScored?.avg, deltas: res.displayDeltas, accepted: k.kept, note: outcomeNote, poolSnapshot: snap });
     }
