@@ -44,7 +44,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { loadConfig, assertModelPriced, DATA_DIR, DB_PATH, EVALS_DIR, WORK_DIR, BRIEFING_FILE } from "./config.js";
-import { openDb } from "./db.js";
+import { openDb, WORK_LEASE_NAME, WORK_LEASE_TTL_MS } from "./db.js";
 import { makeLauncher } from "./sandbox/index.js";
 import { loadSuite } from "./eval/suite.js";
 import { makeEvaluator, EvalIncompleteError } from "./evaluator.js";
@@ -58,8 +58,11 @@ import { updateMetaSkill } from "./meta-skill.js";
 import { ensureSolved } from "./solve.js";
 import { checkReferences } from "./critic.js";
 import { controlScores, perTaskScores } from "./score.js";
-import { defaultCompositeFrom, canonicalize, activeMetrics, maximizeSentence, proseFor, METRICS } from "./formulas.js";
-import { getStrategy, DEFAULT_STRATEGY } from "./strategies/index.js";
+import { defaultCompositeFrom, canonicalize, activeMetrics, maximizeSentence, proseFor, METRICS, validate as validateFormula } from "./formulas.js";
+import { getStrategy, DEFAULT_STRATEGY, validateStrategyOptions } from "./strategies/index.js";
+import { buildAgentFingerprint, mutatorAgentFingerprint, evaluatorProtocolHash, optimizerProtocolHash, suiteContentHash, stableJson, sha256 } from "./identity.js";
+import { championAttempt } from "./champion.js";
+import { validateLoadedSuite } from "./suite-contract.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -87,7 +90,8 @@ export function resolveSuite(cfg, nameOrPath) {
     process.exit(1);
   }
   const abs = path.isAbsolute(dir) ? dir : path.join(ROOT, dir);
-  return { dir: abs, ...loadSuite(abs) };
+  const loaded = validateLoadedSuite(loadSuite(abs), abs);
+  return { dir: abs, contentHash: suiteContentHash(abs), ...loaded };
 }
 
 // Deterministic run id from the run's identity, so re-invoking the same experiment (same data-dir)
@@ -99,7 +103,7 @@ export function resolveSuite(cfg, nameOrPath) {
 // an otherwise-identical experiment (same skill, suite, models…) gets its OWN run row, kept separately.
 // It's folded in ONLY when present, so existing (nonce-less) run ids are unchanged. The "Add rounds"
 // (additive) launcher replays the SAME nonce, so it lands on the same id and resumes.
-export function deriveRunId({ suite, val, holdout, models, replicates, weights, seedHash, nonce, strategy, strategyOpts, formula, defaultFormula }) {
+export function deriveRunId({ suite, val, holdout, models, replicates, weights, seedHash, nonce, strategy, strategyOpts, formula, defaultFormula, execution }) {
   const identity = { suite, holdout, models: [...models].sort(), replicates, weights, seedHash };
   // Folded in only when present, like nonce/strategy below, so every existing (no-val) run id is unchanged.
   if (val) identity.val = val;
@@ -108,8 +112,11 @@ export function deriveRunId({ suite, val, holdout, models, replicates, weights, 
   // its exact id (and its resume path). `defaultFormula` is passed by the caller so the "same shape as
   // today" check is done here, not at call sites.
   if (strategy && strategy !== DEFAULT_STRATEGY) identity.strategy = strategy;
-  if (strategyOpts && Object.keys(strategyOpts).length) identity.strategyOpts = strategyOpts;
+  if (strategyOpts && Object.keys(strategyOpts).length) identity.strategyOpts = JSON.parse(stableJson(strategyOpts));
   if (formula && defaultFormula && canonicalize(formula) !== canonicalize(defaultFormula)) identity.formula = canonicalize(formula);
+  // v5 execution contract. Supplying it opts callers into content-addressed suites and freezes every
+  // setting that can change search decisions or measurements. Older unit callers may omit it.
+  if (execution) identity.execution = JSON.parse(stableJson(execution));
   return crypto.createHash("sha256").update(JSON.stringify(identity)).digest("hex").slice(0, 16);
 }
 
@@ -129,6 +136,18 @@ export function trainingSelections(outcome, results) {
     .filter((k) => k.kept || k.train)
     .map((k) => ({ ...k, result: results[k.index] }))
     .filter(({ result }) => result?.ok && !result.displayScored && !result.trainingError);
+}
+
+// Branching/population write several sibling rows before integrating the generation. If the process
+// dies after one or more candidates were committed, the newest generation contains unsettled rows.
+// Resume that same generation; greedy intentionally retains its historical "crash consumes a round"
+// policy. Exported so the recovery boundary is directly testable.
+export function recoverableGeneration(attempts, strategyId) {
+  if (strategyId === "greedy" || !attempts?.length) return null;
+  const round = attempts.reduce((m, a) => Math.max(m, a.round ?? 0), 0);
+  if (round <= 0) return null;
+  const rows = attempts.filter((a) => a.round === round);
+  return rows.some((a) => a.accepted == null) ? { round, rows } : null;
 }
 
 // Solve-phase demonstration budgets in the briefing: full evidence blobs (≤ SOLVE_EVIDENCE_MAX_CHARS
@@ -503,7 +522,7 @@ export async function runLoop() {
   const valArg = arg("--val");
   const holdoutArg = arg("--holdout");
   if (!suiteArg || !valArg) {
-    console.error("Usage: node scripts/loop.js [--skill-dir <seed>] [--scratch] --suite <name> --val <name> [--holdout <name>] [--rounds N] [--models a,b,c | --model <id>] [--mutator-model <id>] [--replicates N] [--sandbox none|omnigent] [--keep] [--w-cost N] [--w-steps N] [--min-improvement N] [--gate-z N] [--max-turns N] [--concurrency N] [--critic-retries N] [--meta-skill-every N] [--solve|--no-solve] [--solve-attempts N] [--solve-min-score X]");
+    console.error("Usage: node scripts/loop.js [--skill-dir <seed>] [--scratch] --suite <name> --val <name> [--holdout <name>] [--rounds N] [--models a,b,c | --model <id>] [--mutator-model <id>] [--replicates N] [--sandbox none|omnigent] [--keep] [--w-cost N] [--w-steps N] [--min-improvement N] [--gate-z N] [--max-turns N] [--concurrency N] [--build-timeout-ms N] [--build-heartbeat-ms N] [--critic-retries N] [--meta-skill-every N] [--solve|--no-solve] [--solve-attempts N] [--solve-min-score X]");
     if (suiteArg) console.error("three-way split: --val is required — train (--suite) is the mutator's evidence, validation (--val) ranks candidates and gates KEEP/REJECT, test is on-demand only.");
     process.exit(1);
   }
@@ -540,6 +559,7 @@ export async function runLoop() {
   // Optional fresh-run nonce (see deriveRunId). The "New run" launcher injects one; absent for plain CLI
   // runs so their identity-based resume keeps working.
   const runNonce = arg("--run-nonce");
+  const expectedResumeRunId = arg("--resume-run-id");
   // Composite-gate weights + execution knobs: CLI flags (the launcher's "advanced" fields) override the
   // config.json defaults. wCost/wSteps are part of the run IDENTITY (deriveRunId) — different weights mean
   // a different optimization, hence a different run — so "Add rounds" replays them via launchJson below.
@@ -591,15 +611,61 @@ export async function runLoop() {
   }
   const concurrency = Number(arg("--concurrency", cfg.concurrency));
   const maxTurns = Number(arg("--max-turns", cfg.maxTurns));
+  const buildTimeoutMs = Number(arg("--build-timeout-ms", process.env.SKILL_EVAL_BUILD_TIMEOUT_MS || cfg.buildTimeoutMs));
+  const buildHeartbeatMs = Number(arg("--build-heartbeat-ms", process.env.SKILL_EVAL_BUILD_HEARTBEAT_MS || cfg.buildHeartbeatMs));
   // Per-mutate budget: mutateTimeoutMs = INITIAL grace; mutateHeartbeatMs = the smaller idle timeout that
   // takes over once the mutator's transcript starts streaming, reset on each write (sandbox/watchdog.js).
   // So a streaming mutator runs as long as it makes progress; a silent/stalled one is killed ~heartbeat
   // after its last output instead of waiting out the whole initial budget. CLI flag > env > config.json.
   const mutateTimeoutMs = Number(arg("--mutate-timeout-ms", process.env.SKILL_EVAL_MUTATE_TIMEOUT_MS || cfg.mutateTimeoutMs));
   const mutateHeartbeatMs = Number(arg("--mutate-heartbeat-ms", process.env.SKILL_EVAL_MUTATE_HEARTBEAT_MS || cfg.mutateHeartbeatMs));
+  const criticRetries = Number(arg("--critic-retries", process.env.SKILL_EVAL_CRITIC_RETRIES ?? cfg.criticRetries));
+
+  const invalid = (message) => { console.error(`invalid launch: ${message}`); process.exit(1); };
+  for (const [name, value, min] of [
+    ["rounds", rounds, 0], ["replicates", replicates, 1], ["concurrency", concurrency, 1],
+    ["maxTurns", maxTurns, 1], ["criticRetries", criticRetries, 0], ["metaSkillEvery", metaSkillEvery, 0],
+    ["solveAttempts", solveAttempts, 1],
+  ]) {
+    if (!(Number.isInteger(value) && value >= min)) invalid(`${name} must be an integer >= ${min}`);
+  }
+  for (const [name, value] of [
+    ["buildTimeoutMs", buildTimeoutMs], ["buildHeartbeatMs", buildHeartbeatMs],
+    ["mutateTimeoutMs", mutateTimeoutMs], ["mutateHeartbeatMs", mutateHeartbeatMs],
+  ]) if (!(Number.isFinite(value) && value > 0)) invalid(`${name} must be a finite number > 0`);
+  for (const [name, value] of [["wCost", weights.wCost], ["wSteps", weights.wSteps], ["gateZ", gateZ]]) {
+    if (!(Number.isFinite(value) && value >= 0)) invalid(`${name} must be a finite number >= 0`);
+  }
+  if (!Number.isFinite(minImprovement)) invalid("minImprovement must be finite");
+  if (!(Number.isFinite(solveMinScore) && solveMinScore >= 0 && solveMinScore <= 1)) invalid("solveMinScore must be in [0, 1]");
+  if (typeof mutatorModel !== "string" || !mutatorModel.trim()) invalid("mutatorModel must be non-empty");
+  const strategyCheck = validateStrategyOptions(strategy.id, strategyOpts);
+  if (!strategyCheck.ok) invalid(strategyCheck.error);
+  const formulaCheck = validateFormula(formula);
+  if (!formulaCheck.ok) invalid(formulaCheck.error);
 
   for (const m of models) assertModelPriced(cfg, m);
-  const launcher = makeLauncher({ ...cfg, sandbox: sandboxMode });
+  const runtimeCfg = { ...cfg, sandbox: sandboxMode, buildTimeoutMs, buildHeartbeatMs };
+  const launcher = makeLauncher(runtimeCfg);
+  const db = openDb(DB_PATH);
+  const leaseOwner = `${process.pid}:${crypto.randomBytes(8).toString("hex")}`;
+  if (!db.acquireLease(WORK_LEASE_NAME, { owner: leaseOwner, pid: process.pid, runId: null, kind: "mutation", ttlMs: WORK_LEASE_TTL_MS })) {
+    const held = db.activeLease(WORK_LEASE_NAME, WORK_LEASE_TTL_MS);
+    console.error(`another worker is active in this data store${held?.run_id ? ` (run ${held.run_id})` : ""}; refusing concurrent mutation/test work`);
+    db.close();
+    process.exitCode = 1;
+    return;
+  }
+  const leaseTimer = setInterval(() => { try { db.heartbeatLease(WORK_LEASE_NAME, leaseOwner); } catch {} }, 5000);
+  leaseTimer.unref?.();
+  let leaseReleased = false;
+  const releaseWorkLease = () => {
+    if (leaseReleased) return;
+    leaseReleased = true;
+    clearInterval(leaseTimer);
+    try { db.releaseLease(WORK_LEASE_NAME, leaseOwner); } catch {}
+  };
+  process.once("exit", releaseWorkLease);
   // Leak containment for the run (the 2026-07-08 commit exhaustion). PRIMARY: every tree the
   // launcher spawns lives in a kill-on-close, commit-capped Job Object (sandbox/jobguard.js) — an
   // orphan cannot outlive its cell and a runaway hits the kernel's cap instantly. Resolving the exe
@@ -618,6 +684,18 @@ export async function runLoop() {
   const suiteName = suite.suiteId ?? suiteArg;
   const valName = val.suiteId ?? valArg;
   const holdoutName = holdout ? (holdout.suiteId ?? holdoutArg) : null;
+  if (suite.split !== "train") {
+    console.error(`--suite must declare split: train (got ${JSON.stringify(suite.split)})`);
+    process.exit(1);
+  }
+  if (val.split !== "val") {
+    console.error(`--val must declare split: val (got ${JSON.stringify(val.split)})`);
+    process.exit(1);
+  }
+  if (holdout && holdout.split !== "test") {
+    console.error(`--holdout must declare split: test (got ${JSON.stringify(holdout.split)})`);
+    process.exit(1);
+  }
   // The split must be a real split: gating on the training suite is exactly what validation exists to
   // prevent (selection would read the mutator's own evidence).
   if (valName === suiteName) {
@@ -625,7 +703,6 @@ export async function runLoop() {
     process.exit(1);
   }
 
-  const db = openDb(DB_PATH);
   fs.mkdirSync(EVALS_DIR, { recursive: true });
 
   // Live concurrency, same seam as the round cap: the UI's override (runs.concurrency_override, the
@@ -644,7 +721,7 @@ export async function runLoop() {
   // cache-hits/resumes per (genome, suite, model, replicates); scoreAcrossModels reduces every selected
   // model's scores to the gate's AVERAGE. `conditions` defaults to skill-only; the round-0 seed-on-train
   // path passes ['skill','control'] when the no-skill floor is on (read back by floorReport).
-  const { scoreAcrossModels } = makeEvaluator({ db, cfg, launcher, models, replicates, concurrency: liveConcurrency, maxTurns, keep, formula });
+  const { scoreAcrossModels, fingerprintFor } = makeEvaluator({ db, cfg: runtimeCfg, launcher, models, replicates, concurrency: liveConcurrency, maxTurns, keep, formula });
 
   // Evidence for the briefing (pipeline §1): per-(task, test) mean scores of a genome's train
   // evaluations (the incumbent, a population child's pool parent, or a crossover merge parent),
@@ -719,7 +796,7 @@ export async function runLoop() {
   console.log(`skill mutator v4 — pluggable strategies + custom formula, self-contained (no skill-eval at runtime)`);
   console.log(`models=${models.join(", ")}${models.length > 1 ? " (gate = AVERAGE composite)" : ""} replicates=${replicates} rounds=${rounds} mutator=${mutatorModel} sandbox=${launcher.mode}`);
   console.log(`strategy=${strategy.id}${Object.keys(strategyOpts).length ? ` ${JSON.stringify(strategyOpts)}` : ""}  formula: ${proseFor(formula)}  minImprovement=${minImprovement}  gateZ=${gateZ}${gateZ > 0 ? " (lenient: keep unless below minImprovement − gateZ·SE of paired per-task deltas)" : ""}${metaSkillEvery > 0 ? `  metaSkillEvery=${metaSkillEvery}` : ""}`);
-  console.log(`mutate budget: initial ${Math.round(mutateTimeoutMs / 1000)}s, then heartbeat ${Math.round(mutateHeartbeatMs / 1000)}s idle (reset while the mutator streams)`);
+  console.log(`build budget: initial ${Math.round(buildTimeoutMs / 1000)}s, then heartbeat ${Math.round(buildHeartbeatMs / 1000)}s idle; mutate: initial ${Math.round(mutateTimeoutMs / 1000)}s, heartbeat ${Math.round(mutateHeartbeatMs / 1000)}s idle`);
   console.log(`suite=${suiteName}  validation suite=${valName} (auto-run each round — ranking + the KEEP/REJECT gate)${holdout ? `  test suite=${holdoutName} (NOT auto-run — test on demand from the dashboard)` : ""}${floor ? "  no-skill floor=on (report only)" : ""}`);
   console.log(solveEnabled
     ? `solve phase: ON — ${mutatorModel} solves the train tasks once (≤${solveAttempts} attempts/task; any task best < ${solveMinScore} aborts the run); demonstrations ride every briefing`
@@ -750,14 +827,56 @@ export async function runLoop() {
   const seedHash = (scratch ? commitScratchSeed(skillDir) : commitGenome(skillDir)).hash;
   if (scratch) console.log(`scratch mode: seed = empty SKILL.md stub (${seedHash.slice(0, 12)}) — round 0 doubles as the no-skill baseline, floor off; the mutator authors the skill from round 1`);
   db.insertGenome(seedHash, null);
-  const runId = deriveRunId({ suite: suiteName, val: valName, holdout: holdoutName, models, replicates, weights, seedHash, nonce: runNonce, strategy: strategy.id, strategyOpts, formula, defaultFormula });
+  const execution = {
+    version: 1,
+    suiteHash: suite.contentHash,
+    valHash: val.contentHash,
+    holdoutHash: holdout?.contentHash ?? null,
+    mutatorModel,
+    sandbox: sandboxMode,
+    minImprovement,
+    gateZ,
+    metaSkillEvery,
+    maxTurns,
+    concurrency,
+    buildTimeoutMs,
+    buildHeartbeatMs,
+    mutateTimeoutMs,
+    mutateHeartbeatMs,
+    criticRetries,
+    solve: solveEnabled,
+    solveAttempts,
+    solveMinScore,
+    minEvalCompleteness: runtimeCfg.minEvalCompleteness,
+    pricingHash: sha256(stableJson(runtimeCfg.pricing)),
+    sandboxConfigHash: sha256(stableJson(runtimeCfg.omnigent ?? null)),
+    goalHash: goal ? sha256(goal) : null,
+    evaluatorProtocolHash: evaluatorProtocolHash(),
+    optimizerProtocolHash: optimizerProtocolHash(),
+    buildAgentFingerprint: buildAgentFingerprint(),
+    mutatorAgentFingerprint: mutatorAgentFingerprint(),
+  };
+  const runId = deriveRunId({ suite: suiteName, val: valName, holdout: holdoutName, models, replicates, weights, seedHash, nonce: runNonce, strategy: strategy.id, strategyOpts, formula, defaultFormula, execution });
+  if (expectedResumeRunId && expectedResumeRunId !== runId) {
+    console.error(`resume contract changed: expected run ${expectedResumeRunId}, but current suite/config/agent bytes derive ${runId}. Start a new run instead of forking silently.`);
+    releaseWorkLease();
+    db.close();
+    process.exitCode = 1;
+    return;
+  }
   // The exact spec to replay this run later (the "Add rounds" launcher reads it to resume THIS id with a
   // higher --rounds). Store the original suite/val/holdout ARGS (paths or config names) so resolution —
   // and so the derived suiteId, hence the run id — reproduces identically.
   // v4: launchJson carries strategy + strategyOpts + formula so "Add rounds" reproduces both the
   // search topology and the value function. Only strategy + non-default formula affect the run id
   // (deriveRunId above); strategyOpts always affects it (empty {} folds to nothing).
-  const launchJson = JSON.stringify({ skillDir, scratch, suite: suiteArg, val: valArg, holdout: holdoutArg, models, replicates, mutatorModel, sandbox: sandboxMode, wCost: weights.wCost, wSteps: weights.wSteps, minImprovement, gateZ, metaSkillEvery, maxTurns, concurrency, floor, solve: solveEnabled, solveAttempts, solveMinScore, nonce: runNonce ?? null, strategy: strategy.id, strategyOpts, formula });
+  const launchJson = JSON.stringify({ real: hasArg("--real"), skillDir, scratch, suite: suiteArg, val: valArg, holdout: holdoutArg, models, replicates, mutatorModel, sandbox: sandboxMode, wCost: weights.wCost, wSteps: weights.wSteps, minImprovement, gateZ, metaSkillEvery, maxTurns, concurrency, buildTimeoutMs, buildHeartbeatMs, mutateTimeoutMs, mutateHeartbeatMs, criticRetries, floor, solve: solveEnabled, solveAttempts, solveMinScore, nonce: runNonce ?? null, strategy: strategy.id, strategyOpts, formula });
+
+  // One mutator/test worker per store, including processes launched outside the dashboard. The
+  // heartbeat makes crashes self-healing: a dead owner stops refreshing and another worker can
+  // acquire after the short TTL instead of trusting a stale runs.status or process listing.
+  db.acquireLease(WORK_LEASE_NAME, { owner: leaseOwner, pid: process.pid, runId, kind: "mutation", ttlMs: WORK_LEASE_TTL_MS });
+  console.log(`run-id=${runId}`);
 
   // A SEED/BASELINE eval that settles below minEvalCompleteness cannot anchor anything — the whole
   // run's refs, gate baseline, and briefing evidence would be built on a survivor-mean (observed:
@@ -769,12 +888,15 @@ export async function runLoop() {
     console.error(`\nRUN ABORTED — ${e.message}`);
     console.error(`Relaunching this run resumes the partial evaluation (only unfinished cells re-run).`);
     db.finishRun(runId, "failed");
+    releaseWorkLease();
     db.close();
     process.exit(1);
   };
 
   // A crash mid-mutate leaves that round's 'mutating' placeholder card behind — delete ghosts so
   // resume recomputes startRound as if the row had never existed (the round is simply redone).
+  const beforeCleanup = db.attemptsFor(runId);
+  const generationRecovery = recoverableGeneration(beforeCleanup, strategy.id);
   db.clearStaleMutating(runId);
 
   let attempts = db.attemptsFor(runId);
@@ -787,17 +909,26 @@ export async function runLoop() {
   // the mutator model could not demonstrate the tasks, so there is nothing worth distilling.
   async function runSolvePhase() {
     if (!solveEnabled) return true;
-    const sv = await ensureSolved({ db, cfg, launcher, runId, seedHash, suite, mutatorModel, concurrency: liveConcurrency(), maxTurns, solveAttempts, solveMinScore });
+    const sv = await ensureSolved({ db, cfg: runtimeCfg, launcher, runId, seedHash, suite, mutatorModel, concurrency: liveConcurrency(), maxTurns, solveAttempts, solveMinScore });
     if (!sv.ok) {
       console.error(`\n${sv.message}`);
       db.finishRun(runId, "failed");
+      releaseWorkLease();
       db.close();
       process.exitCode = 1;
     }
     return sv.ok;
   }
+  // The eval-cache fingerprints this process will evaluate under (suite name -> evaluationFingerprint),
+  // recorded on the run row BEFORE any eval opens. The dashboard filters its display lookups by these,
+  // so a leftover evaluation the loop's cache would NOT reuse (older contract, since-edited suite) shows
+  // as pending remeasure instead of prefilled values that are about to be recalculated. Refreshed on
+  // every start/resume — the map mirrors what THIS process requests, matching completeEvaluation exactly.
+  const suiteFingerprints = {};
+  if (suiteName) suiteFingerprints[suiteName] = fingerprintFor(suite);
+  if (valName) suiteFingerprints[valName] = fingerprintFor(val);
   if (!attempts.length) {
-    db.startRun({ id: runId, suite: suiteName, val: valName, holdout: holdoutName, model: headlineModel, models, mutatorModel, replicates, weights, seedHash, status: "running", launchJson, strategy: strategy.id, strategyOpts, formula });
+    db.startRun({ id: runId, suite: suiteName, val: valName, holdout: holdoutName, model: headlineModel, models, mutatorModel, replicates, weights, seedHash, status: "running", launchJson, suiteFingerprints, strategy: strategy.id, strategyOpts, formula });
     db.bumpRoundsTarget(runId, rounds); // seed the round CAP from --rounds (the loop re-reads it each round)
     if (!(await runSolvePhase())) return;
     // Open the round-0 (seed) node NOW — before the eval — so the dashboard shows a live card whose
@@ -819,6 +950,7 @@ export async function runLoop() {
     // "Add rounds") and about to run more rounds, so the live launch stream + banner must read as active
     // again. finishRun settles it back to 'complete' at the end. (Symmetric with startRun on the fresh path.)
     db.markRunRunning(runId);
+    db.setRunSuiteFingerprints(runId, suiteFingerprints); // refresh: display filtering must track THIS process's contract
     db.bumpRoundsTarget(runId, rounds); // honor the (resumed) --rounds as a cap floor; MAX keeps any higher one
     // Solve on resume: a no-op once complete; tops up when --solve is newly enabled over this run.
     if (!(await runSolvePhase())) return;
@@ -837,7 +969,7 @@ export async function runLoop() {
       attempts = db.attemptsFor(runId);
     }
     if (floor) floorReport(seedRaw.byModel);
-    console.log(`\nresuming — ${attempts.length} prior round(s) in run ${runId}`);
+    console.log(`\nresuming — ${new Set(attempts.map((a) => a.round)).size} prior round(s) in run ${runId}`);
   }
 
   // Validation refs (design: validation is the gate). Symmetric with the train refByModel above — each
@@ -851,15 +983,13 @@ export async function runLoop() {
   }
 
   const incumbentFrom = (rows) => {
-    for (let i = rows.length - 1; i >= 0; i--) {
-      const e = rows[i];
-      if (e.accepted && e.candidate_hash) {
-        return { round: e.round, candidateHash: e.candidate_hash, scores: { eval: e.eval, cost: e.cost, steps: e.steps, composite: e.composite } };
-      }
-    }
-    return null;
+    const e = championAttempt(rows);
+    return e ? { round: e.round, candidateHash: e.candidate_hash, scores: { eval: e.eval, cost: e.cost, steps: e.steps, composite: e.composite } } : null;
   };
-  let incumbent = incumbentFrom(attempts);
+  const settledAttempts = generationRecovery
+    ? attempts.filter((a) => a.round < generationRecovery.round)
+    : attempts;
+  let incumbent = incumbentFrom(settledAttempts);
   // Per-model breakdown of the incumbent for the agent briefing (cache hits → no spend).
   let incumbentByModel = incumbent ? (await scoreAcrossModels(incumbent.candidateHash, suite, refByModel).catch(bailOnPartial)).byModel : {};
   // The incumbent's VALIDATION scores — the baseline the gate pairs each candidate against. Re-derived
@@ -867,7 +997,8 @@ export async function runLoop() {
   let incumbentVal = incumbent ? await scoreAcrossModels(incumbent.candidateHash, val, valRefByModel).catch(bailOnPartial) : null;
   let incumbentValByModel = incumbentVal?.byModel ?? {};
   let incumbentValScores = incumbentVal?.avg ?? null;
-  let startRound = attempts[attempts.length - 1].round + 1;
+  let startRound = generationRecovery?.round ?? (attempts[attempts.length - 1].round + 1);
+  if (generationRecovery) console.log(`resuming incomplete ${strategy.id} generation ${generationRecovery.round} (${generationRecovery.rows.length} persisted sibling row(s))`);
 
   // Paired per-task composite deltas, candidate vs a baseline on ONE suite (pipeline §2): same task
   // under the same model → one pair, so task difficulty cancels and the spread of the deltas measures
@@ -899,7 +1030,7 @@ export async function runLoop() {
   // v4: per-strategy scratch state carried across rounds. `population` uses it for the pool; others
   // leave it {}. Rehydrated from the DB on resume so a crashed run's next generation picks up right.
   const ctxState = {};
-  const lastPoolSnapshot = [...attempts].reverse().find((a) => a.pool_snapshot);
+  const lastPoolSnapshot = [...settledAttempts].reverse().find((a) => a.pool_snapshot);
   if (lastPoolSnapshot && strategy.id === "population") {
     try { ctxState.pool = JSON.parse(lastPoolSnapshot.pool_snapshot); } catch {}
   }
@@ -907,9 +1038,6 @@ export async function runLoop() {
   // How many times a broken-reference candidate is handed BACK to the mutator to fix in-context before the
   // round is abandoned as an error. Each retry re-invokes it on its OWN previous (broken) output with the
   // critic's complaint — so a structural slip becomes feedback it corrects, not a thrown-away round.
-  // CLI flag > env > config.json (consistent with the other knobs).
-  const criticRetries = Number(arg("--critic-retries", process.env.SKILL_EVAL_CRITIC_RETRIES ?? cfg.criticRetries));
-
   // Build ONE candidate (mutate → critic-retry → check). Extracted so strategies with multiple
   // candidates per round (branching, population) can invoke it per candidate. Returns { m, refs,
   // candidateDir } where m carries the {ok, summary, reasoning, reason} contract of mutate.js.
@@ -1031,6 +1159,21 @@ export async function runLoop() {
       attempts: db.attemptsFor(runId), strategyOpts, state: ctxState, db,
     };
     const plan = strategy.planRound(ctx);
+    const resumeRows = generationRecovery?.round === r ? generationRecovery.rows : [];
+    const priorBySequence = new Map(resumeRows.map((a) => [a.sequence ?? 0, a]));
+    for (const row of resumeRows) {
+      const i = row.sequence ?? 0;
+      let refHashes = [];
+      try { refHashes = JSON.parse(row.ref_hashes ?? "[]"); } catch {}
+      const generated = plan.candidates[i] ?? {};
+      plan.candidates[i] = {
+        ...generated,
+        parentHash: row.parent_hash ?? generated.parentHash,
+        refHashes,
+        siblingGroup: row.sibling_group ?? generated.siblingGroup,
+        role: row.strategy_role ?? generated.role,
+      };
+    }
     const isMulti = plan.candidates.length > 1;
     const results = [];
     const rSummaries = [];  // running list for branching-style diversity
@@ -1050,6 +1193,28 @@ export async function runLoop() {
           : "\n\nSiblings this round so far:\n" + rSummaries.map((s, j) => `  ${j + 1}. ${s}`).join("\n"));
       }
       const label = isMulti ? `round ${r}.c${i}` : `round ${r}`;
+      const prior = priorBySequence.get(i);
+      const terminalPrior = prior && (
+        !prior.candidate_hash
+        || prior.note === "no change"
+        || String(prior.note ?? "").startsWith("mutate failed:")
+        || String(prior.note ?? "").startsWith("structural check failed")
+        || String(prior.note ?? "").startsWith("eval incomplete")
+      );
+      let m;
+      let committed;
+      let resumedCandidate = false;
+      if (prior && prior.note !== "mutating") {
+        if (terminalPrior) {
+          console.log(`\n${label}: already settled before crash â€” reusing its rejection`);
+          results.push({ ok: false });
+          continue;
+        }
+        resumedCandidate = true;
+        committed = { hash: prior.candidate_hash };
+        m = { ok: true, summary: prior.summary, reasoning: prior.reasoning };
+        console.log(`\n${label}: reusing committed candidate ${committed.hash.slice(0, 12)} from interrupted generation`);
+      } else {
       // Row-first for the MUTATE phase too: open this candidate's card as 'mutating' the moment the
       // agent starts, so the dashboard always shows work in progress (previously the card only
       // appeared at mutate-end, leaving minutes of invisible activity). Every downstream path —
@@ -1058,7 +1223,7 @@ export async function runLoop() {
       // briefing renderers filter it out, so the agent never sees its own placeholder.
       db.recordAttempt({ runId, round: r, sequence: i, candidateHash: null, parentHash: cand.parentHash, refHashes: cand.refHashes, accepted: null, note: "mutating", siblingGroup: cand.siblingGroup, strategyRole: cand.role });
       const built = await buildOne(cand, outDir, hint);
-      const m = built.m;
+      m = built.m;
 
       if (!m.ok) {
         db.recordAttempt({ runId, round: r, sequence: i, candidateHash: null, parentHash: cand.parentHash, refHashes: cand.refHashes, summary: m.summary, reasoning: m.reasoning, accepted: false, note: `mutate failed: ${m.reason}`, siblingGroup: cand.siblingGroup, strategyRole: cand.role });
@@ -1073,16 +1238,19 @@ export async function runLoop() {
         results.push({ ok: false });
         continue;
       }
-      const committed = commitGenome(built.candidateDir);
+      committed = commitGenome(built.candidateDir);
       if (committed.hash === cand.parentHash) {
         db.recordAttempt({ runId, round: r, sequence: i, candidateHash: committed.hash, parentHash: cand.parentHash, refHashes: cand.refHashes, summary: m.summary, reasoning: m.reasoning, scores: incumbent.scores, deltas: { eval: 0, cost: 0, steps: 0, composite: 0 }, accepted: false, note: "no change", siblingGroup: cand.siblingGroup, strategyRole: cand.role });
         console.log(`\n${label}: REJECTED — change was a no-op`);
         results.push({ ok: false });
         continue;
       }
-      db.insertGenome(committed.hash, cand.parentHash);
-      // Row-first liveness: record before eval so the dashboard animates.
-      db.recordAttempt({ runId, round: r, sequence: i, candidateHash: committed.hash, parentHash: cand.parentHash, refHashes: cand.refHashes, summary: m.summary, reasoning: m.reasoning, siblingGroup: cand.siblingGroup, strategyRole: cand.role });
+      }
+      if (!resumedCandidate) {
+        db.insertGenome(committed.hash, cand.parentHash);
+        // Row-first liveness: record before eval so the dashboard animates.
+        db.recordAttempt({ runId, round: r, sequence: i, candidateHash: committed.hash, parentHash: cand.parentHash, refHashes: cand.refHashes, summary: m.summary, reasoning: m.reasoning, siblingGroup: cand.siblingGroup, strategyRole: cand.role });
+      }
       if (m.summary) rSummaries.push(m.summary);
 
       // VALIDATION runs first and is the only input to ranking + KEEP/REJECT. Training is deferred
@@ -1211,6 +1379,8 @@ export async function runLoop() {
         const rec = db.attemptsFor(runId).find((a) => a.candidate_hash === outcome.incumbentHash);
         if (rec) {
           incumbent = { round: rec.round, candidateHash: rec.candidate_hash, scores: { eval: rec.eval, cost: rec.cost, steps: rec.steps, composite: rec.composite } };
+          const it = await scoreAcrossModels(rec.candidate_hash, suite, refByModel).catch(bailOnPartial);
+          incumbentByModel = it.byModel;
           const iv = await scoreAcrossModels(rec.candidate_hash, val, valRefByModel).catch(bailOnPartial);
           incumbentValByModel = iv.byModel;
           incumbentValScores = iv.avg;
@@ -1236,6 +1406,7 @@ export async function runLoop() {
   if (holdout) console.log(`test suite ${holdoutName}: not evaluated — use the dashboard's "Run test" (or run.mjs --test-run ${runId} --suite ${holdoutArg}) to measure the champion lineage (seed → current champion) on it.`);
 
   db.finishRun(runId, "complete");
+  releaseWorkLease();
   db.close();
 
   // Per-round console line: the AVERAGE (and, with >1 model, each model's eval/composite).

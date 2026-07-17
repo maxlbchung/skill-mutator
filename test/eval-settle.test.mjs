@@ -69,7 +69,7 @@ test("mass failure: one auto-retry, then EvalIncompleteError; the eval settles '
 
 test("self-heal: the next request resumes the SAME partial eval and completes it", async () => {
   const before = db.completeEvaluation({ genomeHash: seedHash, suiteId: suite.suiteId, split: suite.split, model: MODEL, replicates: 1 });
-  const good = makeEvaluator({ db, cfg, launcher: makeLauncher({ ...cfg, sandbox: "none" }), models: [MODEL], replicates: 1, concurrency: 3, maxTurns: 10, keep: true });
+  const good = makeEvaluator({ db, cfg, launcher: makeLauncher({ ...cfg, sandbox: "none" }), models: [MODEL], replicates: 1, concurrency: 3, maxTurns: 5, keep: true });
   const evalId = await good.ensureEvaluated(seedHash, suite);
   assert.equal(evalId, before.evalId, "resumed in place, no duplicate evaluation row");
   const ev = db.evaluationById(evalId);

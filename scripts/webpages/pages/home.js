@@ -8,6 +8,7 @@
 // manual reload.
 
 import { $, el, api, apiPost, fmtWhen, shortModel, f4, dispRound } from "../lib/util.js";
+import { dropdown } from "../lib/charts.js";
 import { runNameEditor } from "../lib/components.js";
 import { openLaunchDrawer } from "../lib/launcher.js";
 
@@ -15,7 +16,8 @@ import { openLaunchDrawer } from "../lib/launcher.js";
 // re-renders only when this changes, so an idle poll never rebuilds the list (and never resets an
 // armed delete button).
 function sigOf(ctx) {
-  return (ctx.store.runs || []).map((r) => `${r.id}:${r.status}:${r.rounds_total}:${r.name ?? ""}:${r.champion?.composite ?? ""}`).join("|");
+  return (ctx.store.runs || []).map((r) => `${r.id}:${r.status}:${r.rounds_total}:${r.name ?? ""}:${r.champion?.composite ?? ""}`).join("|")
+    + "##" + (ctx.store.stores || []).map((s) => `${s.label}:${s.runs}:${s.running}:${s.active ? 1 : 0}`).join("|");
 }
 let _sig = "";
 let viewMode = "default"; // "default" (info rows) | "graphs" (info rows + score trajectories)
@@ -41,6 +43,7 @@ export async function render(root, ctx) {
       el("h2", { class: "hm-title" }, "Skills & runs"),
       el("div", { class: "sub" }, "Open a run on the Dashboard, start a new mutation, or delete a finished run.")),
     el("div", { class: "hm-head-actions" },
+      storePicker(ctx),
       seg,
       el("button", { class: "btn-primary", onclick: () => openLaunchDrawer(ctx) }, "▶ New run"))));
 
@@ -78,6 +81,23 @@ export function tick(ctx) {
   if (root.querySelector(".rn-input")) return; // a name is being edited — don't yank the input mid-typing
   if (sigOf(ctx) === _sig) return;
   render(root, ctx);
+}
+
+// Store picker — which data-dir (mutator.db) the dashboard serves. Home-only by design: switching
+// stores swaps the whole browse context, so it belongs on the landing page, not the per-run nav.
+// Rendered only when more than one mutator.db was discovered.
+function storePicker(ctx) {
+  const stores = ctx.store.stores || [];
+  if (stores.length < 2) return null;
+  const active = stores.find((s) => s.active) || stores[0];
+  return el("div", { class: "store-picker", title: "which data-dir (mutator.db) to view" }, dropdown({
+    label: null, multi: false,
+    groupsDefs: [{ items: stores.map((s) => ({ key: s.path, label: `${s.label}  ·  ${s.runs} run${s.runs === 1 ? "" : "s"}${s.running ? "  ● running" : ""}` })) }],
+    isOn: (k) => active.path === k,
+    pick: (k) => ctx.setStore(k),
+    summarize: () => `📁 ${active.label}${active.running ? " ●" : ""}`,
+    onChange: () => {},
+  }));
 }
 
 function skillCard(s, ctx, h, drawers) {

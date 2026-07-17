@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the cie-{train,val,test}-{lite,full} suites from CanItEdit.
+"""Build the cie-{train,val,test}-{small,medium} suites from CanItEdit.
 
     python build-suites.py            # rebuild all six suites (includes gold/before checks)
 
@@ -22,11 +22,17 @@ asserts (`tests`). This build:
   - VERIFIES every pooled instance with the real grader: the gold `after` must score
     solved=1.0 and the unedited `before` must NOT (a before that already passes can't
     discriminate editing skill) — failures are dropped and reported;
-  - splits 2:1:7 via suitegen.split_hashed — a deterministic sha256 shuffle of the
-    dataset `id` (the stable key), so split membership is uncorrelated with dataset
-    order. Pool ≈83 < the small tier's 100, so the full suites are the whole splits
-    (≈17/8/58) — proportional scale-down, ratio kept.
-    Lite (6/3/21) is picked evenly from full: a nested subset, so lite predicts full.
+  - splits 2:1:7 via suitegen.split_hashed_trainval: the TEST window is a deterministic
+    sha256 shuffle of the dataset `id` (the stable key) cut exactly as split_hashed cuts
+    it, so test membership never moves when train/val are re-cut; the train+val
+    remainder is dealt round-robin 2:1 in (before_pass_rate, salted sha256) order —
+    before_pass_rate, measured at build time, IS each task's score floor, so train and
+    val carry matched floor profiles instead of one hash order's single draw (the
+    previous cut landed val's mean floor 0.13 below train's). Pool ≈83 < the medium
+    tier's 100 total, so the medium suites are the whole splits (≈17/8/58) —
+    proportional scale-down, ratio kept. Small (10/5/35) is picked evenly from medium
+    over the floor-ordered lists: a nested, floor-stratified subset, so small predicts
+    medium.
 
 Contamination: the dataset has been public since Dec 2023 — before every candidate
 subject model's cutoff — so absolute scores may be inflated by memorization and the
@@ -53,7 +59,7 @@ EVAL = os.path.normpath(os.path.join(HERE, "..", "eval"))
 GRADER_SRC = os.path.join(HERE, "run-eval.py")
 
 RATIO = (2, 1, 7)
-LITE = {"train": 6, "val": 3, "test": 21}
+SMALL = {"train": 10, "val": 5, "test": 35}
 INSTRUCTION = "instruction_lazy"
 
 PROMPT = (
@@ -83,9 +89,13 @@ pip installs), each verified at build time — the gold edit must grade solved=1
 unedited module must not (non-discriminating instances dropped; see build log).
 
 Selection is deterministic: split 2:1:7 train:val:test ({counts}) via
-suitegen.split_hashed, a sha256 shuffle of the dataset id, so split membership is
-uncorrelated with dataset order; the lite suite is a nested,
-evenly-picked subset of full — iterate on lite, report on full. Contamination note: the
+suitegen.split_hashed_trainval — the test window is a sha256 shuffle of the dataset id,
+cut exactly as split_hashed cuts it, so test membership is fixed independent of the
+train/val boundary; the train+val remainder is dealt round-robin 2:1 in
+(before_pass_rate, salted sha256) order, so train and val carry matched score-floor
+profiles (before_pass_rate is the unedited module's measured pass rate — the floor a
+no-op submission scores). The small suite is a nested, evenly-picked subset of medium —
+iterate on small, report on medium. Contamination note: the
 dataset predates every candidate subject model's cutoff, so absolute scores may be
 memorization-inflated; the loop's metric is the skill-vs-baseline delta on identical
 tasks. Intended worker tier: haiku (subject Haiku 4.5, floor unmeasured — run a no-skill
@@ -182,14 +192,15 @@ def add_task(writer, tid, r):
 def main():
     grader = load_grader()
     pool = verify_pool(load_pool(), grader)
-    windows = dict(zip(["train", "val", "test"], suitegen.split_hashed(pool, id_of=lambda r: r["id"], ratio=RATIO)))
+    windows = dict(zip(["train", "val", "test"], suitegen.split_hashed_trainval(
+        pool, id_of=lambda r: r["id"], ratio=RATIO, key=lambda r: r["_before_pass_rate"])))
     counts = ", ".join(f"{s}={len(windows[s])}" for s in ["train", "val", "test"])
     print(f"splits: {counts}")
 
     for split, split_fm in [("train", "train"), ("val", "val"), ("test", "test")]:
-        full = windows[split]
-        lite = suitegen.pick_evenly(full, min(LITE[split], len(full)))
-        for size, chosen in [("full", full), ("lite", lite)]:
+        medium = windows[split]
+        small = suitegen.pick_evenly(medium, min(SMALL[split], len(medium)))
+        for size, chosen in [("medium", medium), ("small", small)]:
             suite = f"cie-{split}-{size}"
             sdir = os.path.join(EVAL, suite)
             w = suitegen.SuiteWriter(sdir)

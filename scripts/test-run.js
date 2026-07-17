@@ -24,7 +24,7 @@
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 import { loadConfig, assertModelPriced, DB_PATH } from "./config.js";
-import { openDb } from "./db.js";
+import { openDb, WORK_LEASE_NAME, WORK_LEASE_TTL_MS } from "./db.js";
 import { championLineage } from "./champion.js";
 import { makeLauncher } from "./sandbox/index.js";
 import { makeEvaluator } from "./evaluator.js";
@@ -46,7 +46,7 @@ export async function runTest() {
   const runId = arg("--test-run");
   const suiteArg = arg("--suite");
   if (!runId || !suiteArg) {
-    console.error("Usage: node run.mjs --test-run <runId> --suite <name|path> [--real] [--keep] [--sandbox none|omnigent] [--concurrency N] [--max-turns N]");
+    console.error("Usage: node run.mjs --test-run <runId> --suite <name|path> [--real] [--keep] [--sandbox none|omnigent] [--concurrency N] [--max-turns N] [--build-timeout-ms N] [--build-heartbeat-ms N]");
     process.exit(1);
   }
 
@@ -55,10 +55,23 @@ export async function runTest() {
   if (!run) { console.error(`no such run: ${runId}`); process.exit(1); }
   // Serialized with mutation by design ("no parallel testing and building"): the loop marks the run
   // 'running' for its whole life, so this is the same single-writer discipline the DB already assumes.
-  if (run.status === "running") {
-    console.error("this run is still mutating — testing and mutating never run in parallel; stop the loop (or let it finish) first.");
+  const leaseOwner = `${process.pid}:test:${Date.now()}`;
+  if (!db.acquireLease(WORK_LEASE_NAME, { owner: leaseOwner, pid: process.pid, runId, kind: "test", ttlMs: WORK_LEASE_TTL_MS })) {
+    const held = db.activeLease(WORK_LEASE_NAME, WORK_LEASE_TTL_MS);
+    console.error(`another worker is active in this data store${held?.run_id ? ` (run ${held.run_id})` : ""} — testing and mutating never run in parallel.`);
+    db.close();
     process.exit(1);
   }
+  const leaseTimer = setInterval(() => { try { db.heartbeatLease(WORK_LEASE_NAME, leaseOwner); } catch {} }, 5000);
+  leaseTimer.unref?.();
+  let leaseReleased = false;
+  const releaseWorkLease = () => {
+    if (leaseReleased) return;
+    leaseReleased = true;
+    clearInterval(leaseTimer);
+    try { db.releaseLease(WORK_LEASE_NAME, leaseOwner); } catch {}
+  };
+  process.once("exit", releaseWorkLease);
 
   const models = run.models ? run.models.split(",") : (run.model ? [run.model] : []);
   if (!models.length) { console.error("run has no eval models recorded"); process.exit(1); }
@@ -70,16 +83,26 @@ export async function runTest() {
   const sandboxMode = arg("--sandbox", spec.sandbox ?? cfg.sandbox);
   const concurrency = Number(arg("--concurrency", spec.concurrency ?? cfg.concurrency));
   const maxTurns = Number(arg("--max-turns", spec.maxTurns ?? cfg.maxTurns));
+  const buildTimeoutMs = Number(arg("--build-timeout-ms", spec.buildTimeoutMs ?? cfg.buildTimeoutMs));
+  const buildHeartbeatMs = Number(arg("--build-heartbeat-ms", spec.buildHeartbeatMs ?? cfg.buildHeartbeatMs));
   const keep = process.argv.includes("--keep");
+  for (const [name, value] of [["concurrency", concurrency], ["maxTurns", maxTurns]]) {
+    if (!(Number.isInteger(value) && value >= 1)) { console.error(`--${name === "maxTurns" ? "max-turns" : name} must be an integer >= 1`); process.exit(1); }
+  }
+  for (const [name, value] of [["build-timeout-ms", buildTimeoutMs], ["build-heartbeat-ms", buildHeartbeatMs]]) {
+    if (!(Number.isFinite(value) && value > 0)) { console.error(`--${name} must be a finite number > 0`); process.exit(1); }
+  }
 
   for (const m of models) assertModelPriced(cfg, m);
-  const launcher = makeLauncher({ ...cfg, sandbox: sandboxMode });
+  const runtimeCfg = { ...cfg, sandbox: sandboxMode, buildTimeoutMs, buildHeartbeatMs };
+  const launcher = makeLauncher(runtimeCfg);
   // Leak containment (see loop.js): job-object guards on every spawn are the primary defense;
   // one start sweep clears pre-existing leaks; the polling watchdog only when guards are unavailable.
   reapOrphans();
   if (!jobGuardExe()) startReapWatchdog();
   const suite = resolveSuite(cfg, suiteArg);
   const suiteId = suite.suiteId ?? suiteArg;
+  if (suite.split !== "test") { console.error(`test suite must declare split: test (got ${JSON.stringify(suite.split)})`); process.exit(1); }
 
   // The run's value function — persisted v4 formula, else the legacy composite from its weights.
   let formula = null;
@@ -116,13 +139,14 @@ export async function runTest() {
     refByModel[m] = { cost: raw?.cost ?? 1, steps: raw?.steps ?? 1 };
   }
 
-  const { scoreAcrossModels } = makeEvaluator({ db, cfg, launcher, models, replicates, concurrency, maxTurns, keep, formula });
+  const { scoreAcrossModels } = makeEvaluator({ db, cfg: runtimeCfg, launcher, models, replicates, concurrency, maxTurns, keep, formula });
 
   const last = lineage[lineage.length - 1];
   console.log(`test run — run ${runId}  lineage: ${lineage.length} champion(s), seed → round ${last.round} (${last.candidate_hash.slice(0, 12)})  ·  ${lineage.length - todo.length} already measured, ${todo.length} to test`);
   console.log(`suite=${suiteId}  models=${models.join(", ")}  replicates=${replicates}  formula: ${proseFor(formula)}`);
   if (!todo.length) {
     console.log("nothing to do — every champion in the lineage already has a completed test on this suite at this replicate count.");
+    releaseWorkLease();
     db.close();
     return;
   }
@@ -155,6 +179,7 @@ export async function runTest() {
       break;
     }
   }
+  releaseWorkLease();
   db.close();
 }
 

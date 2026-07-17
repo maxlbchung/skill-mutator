@@ -29,14 +29,20 @@
 # honoring the 2:1:7 train:val:test ratio, with small a NESTED subset of medium
 # (pick_evenly over medium's chosen tables) so small scores predict medium.
 #
-# Determinism: the stable id is the table's csv path; suitegen.split_hashed over it (a
-# sha256 shuffle of the path — no RNG, no timestamps) assigns disjoint 2:1:7
-# train/val/test splits uncorrelated with dataset order, and pick_evenly selects tables
-# inside each split. Questions within a table sort by (id prefix, id number) and
-# pick_evenly chooses K. Splits are disjoint BY TABLE, so no table (and hence no answer)
-# leaks across splits. All instances predate every model cutoff (dataset published 2015,
-# answers public on GitHub) — contamination resistance is weak and cannot be improved,
-# so a chronological test split would buy nothing anyway.
+# Determinism: the stable id is the table's csv path; suitegen.split_hashed_trainval over
+# it (no RNG, no timestamps) cuts the TEST window exactly as split_hashed would — a sha256
+# shuffle of the path at 2:1:7, so test membership never moves when train/val are re-cut —
+# and deals the train+val remainder round-robin 2:1 in (table byte size, salted sha256)
+# order: train and val carry matched table-size profiles and otherwise differ by a fresh
+# hash draw independent of the first shuffle (one hash order cut into contiguous windows
+# is a single draw, and the 2026-07-12 draw landed train and val at visibly different
+# difficulty). Table size is the only difficulty covariate available at build time.
+# pick_evenly selects tables inside each split (size-spread for train/val). Questions
+# within a table sort by (id prefix, id number) and pick_evenly chooses K. Splits are
+# disjoint BY TABLE, so no table (and hence no answer) leaks across splits. All instances
+# predate every model cutoff (dataset published 2015, answers public on GitHub) —
+# contamination resistance is weak and cannot be improved, so a chronological test split
+# would buy nothing anyway.
 
 import csv
 import json
@@ -85,8 +91,12 @@ fraction of the 8 questions correct (the continuous gradient); `solved` = all 8 
 Selection is deterministic (skill-building/build-suites.py): single-answer questions only,
 duplicate question texts dropped, tables <= 20 KB with >= 8 eligible questions (pool 1,681
 of 2,108 tables), split 2:1:7 into disjoint-BY-TABLE train/val/test splits via
-suitegen.split_hashed (a sha256 shuffle of the table path, so split membership is
-uncorrelated with dataset order), pick_evenly within each split. The dataset predates
+suitegen.split_hashed_trainval: the test window is a sha256 shuffle of the table path (cut
+exactly as split_hashed cuts it, so test membership is fixed independent of the train/val
+boundary), and the train+val remainder is dealt round-robin 2:1 in (table byte size,
+salted sha256) order — train and val carry matched table-size profiles (the only
+build-time difficulty covariate) and otherwise differ by a fresh hash draw. pick_evenly
+within each split. The dataset predates
 every model cutoff (public since 2015, answers on GitHub), so contamination resistance is
 weak regardless of split scheme —
 mitigated only by the questions being computation-shaped rather than knowledge-shaped.
@@ -189,7 +199,9 @@ def main():
     pool = load_pool()
     need = sum(TIERS["medium"].values())
     assert len(pool) >= need, f"pool {len(pool)} < medium tier total {need}"
-    windows = dict(zip(["train", "val", "test"], suitegen.split_hashed(pool, id_of=lambda t: t[0])))
+    windows = dict(zip(["train", "val", "test"], suitegen.split_hashed_trainval(
+        pool, id_of=lambda t: t[0],
+        key=lambda t: os.path.getsize(os.path.join(WTQ, t[0])))))
 
     for split in ["train", "val", "test"]:
         medium = suitegen.pick_evenly(windows[split], TIERS["medium"][split])

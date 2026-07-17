@@ -78,9 +78,13 @@ export default {
     // Keep integration side-effect-free: validation selects the tentative pool before those children
     // receive train evaluations, so the driver may need to recompute selection after a train failure.
     const pool = ctx.state.pool.map((e) => ({ ...e }));
+    const existingHashes = new Set(pool.map((e) => e.hash));
+    const firstChildByHash = new Map();
     // Insert each scored child into the pool; keep unique hashes only.
-    for (const r of results) {
+    for (let i = 0; i < results.length; i++) {
+      const r = results[i];
       if (!r?.cand?.hash || r.scored?.avg?.composite == null) continue;
+      if (!firstChildByHash.has(r.cand.hash)) firstChildByHash.set(r.cand.hash, i);
       if (pool.some((e) => e.hash === r.cand.hash)) continue;
       pool.push({ hash: r.cand.hash, composite: r.scored.avg.composite });
     }
@@ -91,7 +95,10 @@ export default {
     // A child is "kept" in the DB sense if it survived the truncation.
     const kept = results.map((r, i) => ({
       index: i,
-      kept: !!r?.cand?.hash && nextPool.some((e) => e.hash === r.cand.hash),
+      kept: !!r?.cand?.hash
+        && !existingHashes.has(r.cand.hash)
+        && firstChildByHash.get(r.cand.hash) === i
+        && nextPool.some((e) => e.hash === r.cand.hash),
     }));
     return {
       keeps: kept,

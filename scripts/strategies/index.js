@@ -15,3 +15,17 @@ export const DEFAULT_STRATEGY = "greedy";
 export function getStrategy(id) {
   return STRATEGIES[id ?? DEFAULT_STRATEGY] ?? null;
 }
+
+export function validateStrategyOptions(id, opts) {
+  if (!opts || typeof opts !== "object" || Array.isArray(opts)) return { ok: false, error: "strategy options must be a JSON object" };
+  const intAtLeastOne = (key) => opts[key] == null || (Number.isInteger(Number(opts[key])) && Number(opts[key]) >= 1);
+  if (id === "branching" && !intAtLeastOne("width")) return { ok: false, error: "branching width must be an integer >= 1" };
+  if (id === "population") {
+    if (!intAtLeastOne("pool")) return { ok: false, error: "population pool must be an integer >= 1" };
+    if (!intAtLeastOne("children")) return { ok: false, error: "population children must be an integer >= 1" };
+    if (opts.crossoverRate != null && !(Number.isFinite(Number(opts.crossoverRate)) && Number(opts.crossoverRate) >= 0 && Number(opts.crossoverRate) <= 1)) {
+      return { ok: false, error: "population crossoverRate must be in [0, 1]" };
+    }
+  }
+  return { ok: true };
+}

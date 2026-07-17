@@ -43,6 +43,11 @@ const DEFAULTS = {
   rounds: 8,
   maxTurns: 50,
   concurrency: 6,
+  // Per-build-cell watchdog. The supervisor has no wall-clock timeout of its own, so the launcher
+  // watches stream.jsonl: buildTimeoutMs is the initial silence budget and buildHeartbeatMs is the
+  // idle budget once the agent starts streaming.
+  buildTimeoutMs: 600000,
+  buildHeartbeatMs: 300000,
   // Per-mutate budget in ms. mutateTimeoutMs is the INITIAL grace (before the mutator's transcript first
   // grows); mutateHeartbeatMs is the smaller IDLE timeout that takes over once it starts streaming, reset
   // on every transcript write (see sandbox/watchdog.js). So a mutator that keeps making progress runs as

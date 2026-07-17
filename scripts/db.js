@@ -37,6 +37,8 @@ CREATE TABLE IF NOT EXISTS runs (
   seed_hash     TEXT,
   status        TEXT,
   launch_json   TEXT,
+  suite_fingerprints TEXT,
+  solve_identity TEXT,
   created_at    TEXT,
   ended_at      TEXT
 );
@@ -74,6 +76,7 @@ CREATE TABLE IF NOT EXISTS evaluations (
   split         TEXT,
   model         TEXT,
   replicates    INTEGER,
+  eval_fingerprint TEXT,
   status        TEXT,
   artifacts_dir TEXT,
   created_at    TEXT
@@ -153,9 +156,20 @@ CREATE TABLE IF NOT EXISTS solutions (
   created_at      TEXT,
   PRIMARY KEY (run_id, task, attempt)
 );
+
+CREATE TABLE IF NOT EXISTS work_leases (
+  name         TEXT PRIMARY KEY,
+  owner        TEXT NOT NULL,
+  pid          INTEGER,
+  run_id       TEXT,
+  kind         TEXT,
+  heartbeat_at INTEGER NOT NULL
+);
 `;
 
 const nowIso = () => new Date().toISOString();
+export const WORK_LEASE_NAME = "worker";
+export const WORK_LEASE_TTL_MS = 30000;
 
 export function openDb(dbPath) {
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -205,6 +219,16 @@ export function openDb(dbPath) {
   // itself; scripts/solve.js). NULL = never attempted (legacy / solve off), 'running' | 'complete' |
   // 'aborted' (the mutator model never reached solveMinScore — the run was refused).
   try { db.exec(`ALTER TABLE runs ADD COLUMN solve_status TEXT`); } catch {}
+  // Cache-contract migrations. Legacy rows intentionally retain NULL and miss the new cache once;
+  // treating an old, under-specified identity as reusable would preserve stale measurements.
+  try { db.exec(`ALTER TABLE evaluations ADD COLUMN eval_fingerprint TEXT`); } catch {}
+  try { db.exec(`ALTER TABLE runs ADD COLUMN solve_identity TEXT`); } catch {}
+  // suite_fingerprints ({suite name -> eval_fingerprint}, written by the loop at start/resume) lets the
+  // dashboard restrict display lookups to evaluations this run's cache contract actually uses — a row
+  // from an older contract or a since-edited suite must render as "pending remeasure", not as this run's
+  // result. NULL on legacy runs → display lookups stay unfiltered (their old behavior).
+  try { db.exec(`ALTER TABLE runs ADD COLUMN suite_fingerprints TEXT`); } catch {}
+  try { db.exec(`CREATE INDEX IF NOT EXISTS idx_eval_identity ON evaluations(genome_hash, suite_id, split, model, replicates, eval_fingerprint)`); } catch {}
   // Migration: attempts.ref_hashes — the ADDITIONAL merge parents as a JSON array (["<hash>", …]),
   // generalizing the old single parent2_hash column so a strategy can merge from N parents. Existing
   // parent2_hash data is folded in so prior crossover rows keep their lineage metadata; the legacy
@@ -300,8 +324,8 @@ class Db {
       .prepare(
         `INSERT OR REPLACE INTO runs
            (id, suite, val, holdout, model, models, mutator_model, replicates, weights_json, seed_hash,
-            status, launch_json, strategy, strategy_opts, formula_json, created_at, ended_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            status, launch_json, suite_fingerprints, strategy, strategy_opts, formula_json, created_at, ended_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         run.id,
@@ -316,6 +340,7 @@ class Db {
         run.seedHash ?? null,
         run.status ?? "running",
         run.launchJson ? (typeof run.launchJson === "string" ? run.launchJson : JSON.stringify(run.launchJson)) : null,
+        run.suiteFingerprints ? (typeof run.suiteFingerprints === "string" ? run.suiteFingerprints : JSON.stringify(run.suiteFingerprints)) : null,
         run.strategy ?? null,
         run.strategyOpts ? (typeof run.strategyOpts === "string" ? run.strategyOpts : JSON.stringify(run.strategyOpts)) : null,
         run.formula ? (typeof run.formula === "string" ? run.formula : JSON.stringify(run.formula)) : null,
@@ -334,6 +359,16 @@ class Db {
   // until finishRun settles it back to 'complete'. Clears ended_at so it shows as in-progress.
   markRunRunning(id) {
     this.db.prepare(`UPDATE runs SET status = 'running', ended_at = NULL WHERE id = ?`).run(id);
+  }
+
+  // Refresh the run's recorded eval-cache fingerprints ({suite name -> eval_fingerprint}) — called by
+  // the loop on every start/resume so the map always mirrors what THIS process will evaluate under.
+  // The dashboard filters its display lookups by these (see evaluationFor), keeping the round cards in
+  // lockstep with the loop's actual cache identity.
+  setRunSuiteFingerprints(id, map) {
+    this.db
+      .prepare(`UPDATE runs SET suite_fingerprints = ? WHERE id = ?`)
+      .run(map && Object.keys(map).length ? JSON.stringify(map) : null, id);
   }
 
   // The run's round CAP (target) — see the rounds_target migration. NULL if unset (legacy / pre-feature).
@@ -484,17 +519,17 @@ class Db {
   // Open an evaluation 'running' AND seed every cell 'pending' atomically (row-first). Returns evalId.
   // `conditions` defaults to ['skill']. Cell identity = (condition, task, replicate) — model/replicates
   // live on the evaluation row, not the cells (design §5).
-  insertEvaluation({ genomeHash, suiteId = null, split = null, model, replicates, conditions = ["skill"], tasks, artifactsDir = null }) {
+  insertEvaluation({ genomeHash, suiteId = null, split = null, model, replicates, evalFingerprint = null, conditions = ["skill"], tasks, artifactsDir = null }) {
     const evalId = crypto.randomBytes(12).toString("hex");
     const cfgLike = { matrix: { models: [model], conditions, replicates } };
     const cellList = enumerateCells(cfgLike, tasks);
     this.transaction(() => {
       this.db
         .prepare(
-          `INSERT INTO evaluations (id, genome_hash, suite_id, split, model, replicates, status, artifacts_dir, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?)`
+          `INSERT INTO evaluations (id, genome_hash, suite_id, split, model, replicates, eval_fingerprint, status, artifacts_dir, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?, ?)`
         )
-        .run(evalId, genomeHash, suiteId, split, model, replicates, artifactsDir, nowIso());
+        .run(evalId, genomeHash, suiteId, split, model, replicates, evalFingerprint, artifactsDir, nowIso());
       const ins = this.db.prepare(
         `INSERT OR IGNORE INTO cells (eval_id, condition, task, replicate, status) VALUES (?, ?, ?, ?, 'pending')`
       );
@@ -617,15 +652,21 @@ class Db {
   //   { evalId, status:'running',  pendingCells:[...] }   → resume (re-run only the unfinished cells)
   //   { evalId, status:'partial',  pendingCells:[...] }   → resume (settled with failures — re-run them)
   //   null                                                → nothing to reuse/resume
-  completeEvaluation({ genomeHash, suiteId = null, split = null, model, replicates }) {
-    const find = (status) =>
-      this.db
+  completeEvaluation({ genomeHash, suiteId = null, split = null, model, replicates, evalFingerprint = null }) {
+    const find = (status) => {
+      const fingerprintClause = evalFingerprint == null ? "" : " AND eval_fingerprint = ?";
+      const params = [genomeHash, suiteId, split, model, replicates];
+      if (evalFingerprint != null) params.push(evalFingerprint);
+      params.push(status);
+      return this.db
         .prepare(
           `SELECT id FROM evaluations
-            WHERE genome_hash = ? AND suite_id IS ? AND split IS ? AND model = ? AND replicates = ? AND status = ?
+            WHERE genome_hash = ? AND suite_id IS ? AND split IS ? AND model = ? AND replicates = ?
+              ${fingerprintClause} AND status = ?
             ORDER BY created_at DESC LIMIT 1`
         )
-        .get(genomeHash, suiteId, split, model, replicates, status);
+        .get(...params);
+    };
 
     const complete = find("complete");
     if (complete) return { evalId: complete.id, status: "complete", pendingCells: [] };
@@ -688,6 +729,7 @@ class Db {
     this.transaction(() => {
       this.db.prepare(`DELETE FROM attempts WHERE run_id = ?`).run(runId);
       this.db.prepare(`DELETE FROM solutions WHERE run_id = ?`).run(runId);
+      this.db.prepare(`DELETE FROM test_runs WHERE run_id = ?`).run(runId);
       this.db.prepare(`DELETE FROM runs WHERE id = ?`).run(runId);
     });
   }
@@ -697,17 +739,30 @@ class Db {
   attemptsFor(runId) {
     return this.db.prepare(`SELECT * FROM attempts WHERE run_id = ? ORDER BY round, sequence`).all(runId);
   }
+  allAttempts() {
+    return this.db.prepare(`SELECT * FROM attempts ORDER BY run_id, round, sequence`).all();
+  }
   allGenomes() {
     return this.db.prepare(`SELECT * FROM genomes ORDER BY created_at`).all();
+  }
+  revision() {
+    return {
+      dataVersion: this.db.prepare(`PRAGMA data_version`).get().data_version,
+      totalChanges: this.db.prepare(`SELECT total_changes() AS n`).get().n,
+    };
   }
 
   // The newest evaluation matching a (genome, model, replicates) — used by the dashboard to attach a
   // round's live cells to its attempt (which carries candidate_hash = genome_hash). split optional.
-  evaluationFor({ genomeHash, model, replicates, suiteId = undefined, split = undefined }) {
+  // evalFingerprint (optional): restrict to rows of that exact cache contract — pass the run's recorded
+  // suite fingerprint so a stale row (older contract / since-edited suite) the loop would NOT reuse is
+  // never displayed as the run's result. undefined = unfiltered (legacy runs, suites with no record).
+  evaluationFor({ genomeHash, model, replicates, suiteId = undefined, split = undefined, evalFingerprint = undefined }) {
     const clauses = ["genome_hash = ?", "model = ?", "replicates = ?"];
     const params = [genomeHash, model, replicates];
     if (suiteId !== undefined) { clauses.push("suite_id IS ?"); params.push(suiteId); }
     if (split !== undefined) { clauses.push("split IS ?"); params.push(split); }
+    if (evalFingerprint !== undefined) { clauses.push("eval_fingerprint = ?"); params.push(evalFingerprint); }
     return (
       this.db
         .prepare(`SELECT * FROM evaluations WHERE ${clauses.join(" AND ")} ORDER BY created_at DESC LIMIT 1`)
@@ -819,6 +874,46 @@ class Db {
 
   setSolveStatus(runId, status) {
     this.db.prepare(`UPDATE runs SET solve_status = ? WHERE id = ?`).run(status ?? null, runId);
+  }
+
+  // ---- single-worker lease -------------------------------------------------
+
+  acquireLease(name, { owner, pid = null, runId = null, kind = null, ttlMs = WORK_LEASE_TTL_MS } = {}) {
+    const now = Date.now();
+    const cutoff = now - ttlMs;
+    this.db.prepare(
+      `INSERT INTO work_leases (name, owner, pid, run_id, kind, heartbeat_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(name) DO UPDATE SET
+         owner = excluded.owner, pid = excluded.pid, run_id = excluded.run_id,
+         kind = excluded.kind, heartbeat_at = excluded.heartbeat_at
+       WHERE work_leases.owner = excluded.owner OR work_leases.heartbeat_at < ?`
+    ).run(name, owner, pid, runId, kind, now, cutoff);
+    return this.db.prepare(`SELECT owner FROM work_leases WHERE name = ?`).get(name)?.owner === owner;
+  }
+
+  heartbeatLease(name, owner) {
+    return this.db.prepare(`UPDATE work_leases SET heartbeat_at = ? WHERE name = ? AND owner = ?`).run(Date.now(), name, owner).changes > 0;
+  }
+
+  activeLease(name, ttlMs = WORK_LEASE_TTL_MS) {
+    return this.db.prepare(`SELECT * FROM work_leases WHERE name = ? AND heartbeat_at >= ?`).get(name, Date.now() - ttlMs) ?? null;
+  }
+
+  releaseLease(name, owner) {
+    this.db.prepare(`DELETE FROM work_leases WHERE name = ? AND owner = ?`).run(name, owner);
+  }
+
+  releaseLeaseForPid(name, pid) {
+    this.db.prepare(`DELETE FROM work_leases WHERE name = ? AND pid = ?`).run(name, pid);
+  }
+
+  solveIdentity(runId) {
+    return this.db.prepare(`SELECT solve_identity FROM runs WHERE id = ?`).get(runId)?.solve_identity ?? null;
+  }
+
+  setSolveIdentity(runId, identity) {
+    this.db.prepare(`UPDATE runs SET solve_identity = ? WHERE id = ?`).run(identity ?? null, runId);
   }
 
   // A compact roll-up of an evaluation for the dashboard: cell statuses + the skill-cell means.

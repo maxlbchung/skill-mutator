@@ -18,8 +18,8 @@
 //
 // All loop flags (everything after the launcher flags) pass straight through to scripts/loop.js; see
 // config.json for their defaults. Examples:
-//   node run.mjs --suite clean-train --val clean-dev --holdout clean-test          # dry run of the demo
-//   node run.mjs --real --suite clean-train --val clean-dev --holdout clean-test --replicates 5 --rounds 6
+//   node run.mjs --suite clean-train --val clean-val --holdout clean-test          # dry run of the demo
+//   node run.mjs --real --suite clean-train --val clean-val --holdout clean-test --replicates 5 --rounds 6
 //   node run.mjs --serve                                           # just the dashboard over mutator.db
 //
 // --serve starts the dashboard server over the unified mutator.db (poll-the-DB liveness) and, unless

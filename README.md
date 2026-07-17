@@ -43,7 +43,7 @@ for the full launcher.
 
 Improves a skill by evolving it against a task suite. A single agent makes one change at a time; each
 change is evaluated and **kept only if it raises a composite score**, otherwise discarded. The default
-strategy is a greedy hill-climb with a memory of every attempt; three more search topologies are
+strategy is a greedy hill-climb with a memory of every attempt; two more search topologies are
 selectable per run (see [Mutation strategies](#mutation-strategies)).
 
 ```
@@ -67,7 +67,7 @@ steps are normalized to the seed, so the weights (`wCost` ≫ `wSteps`, both sma
 
 ## Mutation strategies
 
-Four search topologies (`scripts/strategies/`), selected per run with `--strategy <id>` (or the
+Three search topologies (`scripts/strategies/`), selected per run with `--strategy <id>` (or the
 launcher's strategy picker) and tuned with `--strategy-opts '<json>'`. All share the same round
 mechanics — mutate → critic → evaluate → score — and differ only in **what gets mutated each round
 and what is kept**.
@@ -228,8 +228,15 @@ node run.mjs --real --skill-dir <your-skill> --suite <train-suite> --val <val-su
 
 `--real` uses the real `claude` to build cells and `agents/claude-mutator.mjs` to make edits. Everything
 after the launcher flags passes through to the loop. Re-running **resumes** — the run, history, and
-genome lineage all live in `mutator.db`; the incumbent is the last kept skill; already-evaluated
-genomes are reused (content-addressed) and a crash mid-evaluation re-runs only the unfinished cells.
+genome lineage all live in `mutator.db`; the incumbent is the strategy's current champion; already-evaluated
+genomes are reused only when the full evaluation contract matches (suite-content hash, evaluator
+protocol, model, replicates, max turns, build-agent implementation, and build watchdog settings).
+A crash mid-evaluation re-runs only the unfinished cells.
+
+Build cells use a progress-aware watchdog because the supervisor itself has no wall-clock timeout:
+`--build-timeout-ms` is the initial silence budget and `--build-heartbeat-ms` is the idle budget once
+`stream.jsonl` starts growing. Defaults are 10 and 5 minutes; both are also configurable in
+`config.json` or with `SKILL_EVAL_BUILD_TIMEOUT_MS` / `SKILL_EVAL_BUILD_HEARTBEAT_MS`.
 
 Launcher flags: `--real` (default off → fakes), `--serve` (start the dashboard), `--sandbox
 none|omnigent` (default `none`), `--data-dir <dir>` (default `./data`; a fresh dir isolates an
@@ -237,7 +244,7 @@ experiment — the DB accumulates many runs otherwise). Any env seam you set you
 
 ## The dashboard
 
-`--serve` starts a zero-dep server (default `http://localhost:5210`) serving a four-page SPA. A nav
+`--serve` starts a zero-dep server (default `http://localhost:5210`) serving a six-page SPA. A nav
 **skill picker** scopes everything to one seed skill (the `name` in its `SKILL.md`); a **run picker**
 selects which run of that skill. Liveness is poll-the-DB (~1s).
 
@@ -338,7 +345,8 @@ my-suite/
 └── fixtures/<id>/      # per-task static input files (copied into the cell's cwd)
 ```
 
-- `id` must match `[A-Za-z0-9._-]+` (no `__`); `prompt` is the build instruction the agent gets;
+- Suite names and task `id`s must match `[A-Za-z0-9._-]+` (no `__`, trailing dot/space, duplicate
+  names that differ only by case, or Windows device names); `prompt` is the build instruction the agent gets;
   `inputs` are fixture files copied in; `required` are output files the grader expects.
 - The grader must be **deterministic** and never read the skill — it sees only the cell's outputs.
   Keep the answer key inside the suite dir (it is never copied into cells).

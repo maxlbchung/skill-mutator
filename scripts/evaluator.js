@@ -12,6 +12,7 @@ import { genomeDir } from "./genome.js";
 import { scoreEvaluation } from "./score.js";
 import { captureExcerpts } from "./eval/excerpt.js";
 import { reapOrphans } from "./reap.js";
+import { evaluationFingerprint, suiteContentHash } from "./identity.js";
 
 // An evaluation that settled with too few completed cells to be a trustworthy measurement (below
 // minEvalCompleteness after the automatic retry). Callers decide policy: the loop aborts the run for
@@ -36,6 +37,15 @@ export function averageScores(list) {
   return { eval: avg("eval"), cost: avg("cost"), steps: avg("steps"), composite: avg("composite"), n: f.length };
 }
 
+const artifactSlug = (x) => String(x ?? "default").replace(/[^a-z0-9._-]+/gi, "-").replace(/^-+|-+$/g, "") || "default";
+
+export function evaluationArtifactsDir({ hash, suiteId, split, model, replicates, fingerprint }) {
+  return path.join(
+    EVALS_DIR,
+    `${hash.slice(0, 16)}__${artifactSlug(suiteId ?? split)}__${artifactSlug(model)}__r${replicates}__${fingerprint.slice(0, 16)}`
+  );
+}
+
 // `concurrency` is a number or a () => number getter: the loop passes a getter so the UI's live
 // override (runs.concurrency_override) is re-read before EVERY evaluation — a change applies at the
 // next evaluation, never mid-eval. test-run.js keeps passing a plain number.
@@ -46,6 +56,19 @@ export function makeEvaluator({ db, cfg, launcher, models, replicates, concurren
   // Below this completed-cell fraction an evaluation's survivor-mean is garbage (observed: a 5-of-30
   // val eval becoming the seed baseline) → EvalIncompleteError instead of a silently-partial score.
   const minCompleteness = cfg?.minEvalCompleteness ?? 0.9;
+  const suiteFingerprints = new Map();
+  const fingerprintFor = (s) => {
+    const key = path.resolve(s.dir);
+    if (!suiteFingerprints.has(key)) {
+      suiteFingerprints.set(key, evaluationFingerprint({
+        suiteHash: s.contentHash ?? suiteContentHash(s.dir),
+        maxTurns,
+        buildTimeoutMs: cfg?.buildTimeoutMs,
+        buildHeartbeatMs: cfg?.buildHeartbeatMs,
+      }));
+    }
+    return suiteFingerprints.get(key);
+  };
 
   // The per-cell DB settler — shared by the main evaluate() and the floor top-up.
   const onCellFor = (evalId) => (u) => {
@@ -68,7 +91,11 @@ export function makeEvaluator({ db, cfg, launcher, models, replicates, concurren
       db.cellsFor(evalId)
         .filter((c) => c.status === "complete")
         .map((c) => ({ condition: c.condition, task: c.task, replicate: c.replicate }));
-    const opts = { model: mdl, replicates, concurrency: typeof concurrency === "function" ? concurrency() : concurrency, maxTurns, conditions, workDir, launcher, onCell: onCellFor(evalId) };
+    const effectiveConcurrency = typeof concurrency === "function" ? concurrency() : concurrency;
+    if (!(Number.isInteger(Number(effectiveConcurrency)) && Number(effectiveConcurrency) >= 1)) {
+      throw new TypeError(`evaluation concurrency must be an integer >= 1 (got ${JSON.stringify(effectiveConcurrency)})`);
+    }
+    const opts = { model: mdl, replicates, concurrency: Number(effectiveConcurrency), maxTurns, conditions, workDir, launcher, onCell: onCellFor(evalId) };
     // While cells are in flight the eval row must read 'running' — a resumed 'partial' eval is then
     // indistinguishable from a first-run one everywhere (dashboard live state, the openDb repair's
     // "settled evals never have building cells" invariant, crash-resume semantics).
@@ -102,7 +129,8 @@ export function makeEvaluator({ db, cfg, launcher, models, replicates, concurren
   // Returns the evalId. `conditions` defaults to skill-only; the loop's no-skill floor adds 'control'
   // at the seed.
   async function ensureEvaluated(hash, s, mdl = headlineModel, conditions = ["skill"]) {
-    const identity = { genomeHash: hash, suiteId: s.suiteId, split: s.split, model: mdl, replicates };
+    const evalFingerprint = fingerprintFor(s);
+    const identity = { genomeHash: hash, suiteId: s.suiteId, split: s.split, model: mdl, replicates, evalFingerprint };
     const found = db.completeEvaluation(identity);
     if (found && found.status === "complete") {
       // Cache hit — but a newly-requested condition (the floor turned on over a skill-only seed eval,
@@ -118,11 +146,10 @@ export function makeEvaluator({ db, cfg, launcher, models, replicates, concurren
       return found.evalId;
     }
 
-    const tag = mdl === headlineModel ? "" : `__${mdl.replace(/[^a-z0-9]+/gi, "-")}`;
     const workDir =
       found?.evalId
         ? db.evaluationById(found.evalId).artifacts_dir
-        : path.join(EVALS_DIR, `${hash.slice(0, 16)}__${s.suiteId ?? s.split ?? "default"}${tag}`);
+        : evaluationArtifactsDir({ hash, suiteId: s.suiteId, split: s.split, model: mdl, replicates, fingerprint: evalFingerprint });
 
     const evalId =
       found?.evalId ??
@@ -132,6 +159,7 @@ export function makeEvaluator({ db, cfg, launcher, models, replicates, concurren
         split: s.split,
         model: mdl,
         replicates,
+        evalFingerprint,
         conditions,
         tasks: s.tasks.map((t) => t.id),
         artifactsDir: workDir,
@@ -170,5 +198,8 @@ export function makeEvaluator({ db, cfg, launcher, models, replicates, concurren
     return { byModel, avg: averageScores(Object.values(byModel)) };
   }
 
-  return { ensureEvaluated, scoreAcrossModels };
+  // fingerprintFor is exposed so the loop can RECORD the fingerprints it will evaluate under (the run
+  // row's suite_fingerprints) — the dashboard filters display lookups by them, keeping what renders on
+  // a round card in lockstep with what completeEvaluation would actually reuse.
+  return { ensureEvaluated, scoreAcrossModels, fingerprintFor };
 }

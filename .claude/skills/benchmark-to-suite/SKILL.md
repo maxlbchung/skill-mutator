@@ -10,7 +10,7 @@ Turn an external benchmark (HuggingFace dataset, published eval, generated task 
 three disjoint splits — train (optimize on), val (holdout during evolution), test (touch only
 for final reporting) — at a **2:1:7 task-count ratio**, each in two sizes — **lite** (fewer
 tasks, cheap iteration) and **full** (final numbers), with lite a nested subset of full so
-lite scores predict full. Naming: `<name>-<split>-<size>`, e.g. `lcb-train-lite`. The harness
+lite scores predict full. Naming: `<name>-<split>-<size>`, e.g. `lcb-train-small`. The harness
 accepts `split: train|test|val` in suite.md.
 The reference implementation of the pipeline is `skills/livecodebench/` — read its
 `skill-building/build-suites.py` when in doubt.
@@ -58,7 +58,12 @@ validation.
      the same distribution instead of contiguous windows of whatever order the dataset
      ships in. Reserve `split_chrono` (over a date-sorted pool) for still-live benchmarks
      where the test split must isolate the newest / post-cutoff instances for
-     contamination resistance.
+     contamination resistance. At small tier sizes one hash order is still a single draw —
+     train and val can land at visibly different difficulty. `split_hashed_trainval` keeps
+     `split_hashed`'s test window identical and re-deals only the train+val remainder
+     round-robin over an independent salted hash; pass `key=` a difficulty covariate from
+     the raw data (a difficulty label, a build-time measured floor) so train and val carry
+     matched profiles of it, and tier picks come out covariate-stratified.
    - Sizes per suite honor the ratio at both scales: lite ≈ 30 tasks total (6/3/21); the
      full build targets a size tier — **small ≈ 50 (10/5/35), medium ≈ 100 (20/10/70),
      large ≈ 200 (40/20/140)**. Pick the largest tier the pool supports; a ~50-instance

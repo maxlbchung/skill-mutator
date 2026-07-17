@@ -303,7 +303,8 @@ function mutate({ out: outDir, history, model, feedback, log, ref }) {
     // The structured result line the loop parses — the trailing JSON of claude's FINAL assistant text
     // (its result event, or the last assistant message if we were killed before the result arrived).
     // extractResultJson tolerates code fences / pretty-printing and always emits ONE line of valid JSON.
-    const json = extractResultJson(sink.finalText());
+    const finalText = sink.finalText();
+    const json = extractResultJson(finalText);
     process.stdout.write((json ?? JSON.stringify({ summary: null, reasoning: null })) + "\n");
 
     // On failure, surface WHY on stderr — the loop relays our stderr into the attempt's note. Cover the
@@ -314,7 +315,7 @@ function mutate({ out: outDir, history, model, feedback, log, ref }) {
       if (signal) parts.push(`claude killed by signal ${signal} (likely the mutate timeout)`);
       const cstderr = err.trim();
       if (cstderr) parts.push(`claude stderr: ${cstderr.slice(-1500)}`);
-      if (!cstderr && !signal) parts.push(`claude exited ${code} with no stderr; final-text tail: ${text.slice(-500) || "(empty)"}`);
+      if (!cstderr && !signal) parts.push(`claude exited ${code} with no stderr; final-text tail: ${finalText.slice(-500) || "(empty)"}`);
       process.stderr.write("claude-mutator: " + parts.join(" | ") + "\n");
       tee(`\n# claude exited code=${code} signal=${signal || "none"}\n`);
     }

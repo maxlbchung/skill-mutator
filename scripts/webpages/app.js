@@ -31,8 +31,10 @@ const store = {
   params: {},
   live: true,
   _reopen: null,  // active-drawer recompute fn (refreshed on live poll)
+  revision: null,
 };
 let _pollN = 0;
+let _polling = false;
 let _navSig = ""; // signature of the data the nav reflects — so the poll only rebuilds nav when it changes
 
 // ── data loading ───────────────────────────────────────────────────────────────
@@ -151,21 +153,6 @@ function paintNav() {
     }, PAGE_LABEL[key]));
   }
 
-  // store picker (left) — only when more than one mutator.db is around
-  const stp = $("#store-picker");
-  stp.innerHTML = "";
-  if (store.stores.length > 1) {
-    const active = store.stores.find((s) => s.active) || store.stores[0];
-    stp.append(dropdown({
-      label: null, multi: false,
-      groupsDefs: [{ items: store.stores.map((s) => ({ key: s.path, label: `${s.label}  ·  ${s.runs} run${s.runs === 1 ? "" : "s"}${s.running ? "  ● running" : ""}` })) }],
-      isOn: (k) => active.path === k,
-      pick: (k) => setStore(k),
-      summarize: () => `📁 ${active.label}${active.running ? " ●" : ""}`,
-      onChange: () => {},
-    }));
-  }
-
   // skill picker (left)
   const sp = $("#skill-picker");
   sp.innerHTML = "";
@@ -204,7 +191,6 @@ function navSignature() {
   return [
     store.skills.map((s) => s.name).join("|"),
     store.runs.map((r) => `${r.id}:${r.status}:${r.rounds_total}:${r.name ?? ""}`).join("|"),
-    store.stores.map((s) => `${s.label}:${s.running}`).join("|"),
     store.skill, store.runId,
   ].join("##");
 }
@@ -274,6 +260,7 @@ function makeCtx() {
     go: navTo,
     setSkill,
     setRun,
+    setStore,
     openDrawer,
     closeDrawer,
     reloadRun: async () => { await loadRun(store.runId); },
@@ -318,22 +305,31 @@ async function route() {
 // navigation (route), so live updates can't reset scroll or fight a selection. Pages without a tick()
 // are static snapshots: the poll leaves them (and any scroll/interaction) completely alone.
 async function poll() {
-  if (!store.live) return;
-  await refreshRuns();
-  if (++_pollN % 6 === 0) await refreshStores(); // keep the store picker / running-dot fresh (~9s)
-  if (_pollN % 10 === 0) checkHealth(); // ~15s: surface a stale server (edited-but-not-restarted) banner
-  applySelection();
-  paintNavIfChanged(); // only when the run set / statuses actually changed, never mid-dropdown
-  const page = PAGES[store.page];
-  if (page?.tick) {
-    if (store.runId) await loadRun(store.runId);
-    try { page.tick(makeCtx()); } catch (e) { console.error(e); }
-    // refresh an open drawer only while the run is still RUNNING (preserve its scroll position)
-    if (store._reopen && store.run?.run?.status === "running") {
-      const body = $("#drawer-body"); const ds = body ? body.scrollTop : 0;
-      try { store._reopen(); } catch {}
-      const b2 = $("#drawer-body"); if (b2) b2.scrollTop = ds;
+  if (!store.live || _polling) return;
+  _polling = true;
+  try {
+    const revision = await api("/api/revision").catch(() => null);
+    const revisionKey = revision ? JSON.stringify(revision) : null;
+    if (++_pollN % 6 === 0) await refreshStores(); // keep the store picker / running-dot fresh (~9s)
+    if (_pollN % 10 === 0) checkHealth(); // ~15s: surface a stale server (edited-but-not-restarted) banner
+    if (revisionKey && revisionKey === store.revision) return;
+    store.revision = revisionKey;
+    await refreshRuns();
+    applySelection();
+    paintNavIfChanged(); // only when the run set / statuses actually changed, never mid-dropdown
+    const page = PAGES[store.page];
+    if (page?.tick) {
+      if (store.runId) await loadRun(store.runId);
+      try { page.tick(makeCtx()); } catch (e) { console.error(e); }
+      // refresh an open drawer only while the run is still RUNNING (preserve its scroll position)
+      if (store._reopen && store.run?.run?.status === "running") {
+        const body = $("#drawer-body"); const ds = body ? body.scrollTop : 0;
+        try { store._reopen(); } catch {}
+        const b2 = $("#drawer-body"); if (b2) b2.scrollTop = ds;
+      }
     }
+  } finally {
+    _polling = false;
   }
 }
 
@@ -374,7 +370,8 @@ function boot() {
   refreshStores().then(autoSwitchToRunning).then(route);
   checkHealth(); // flag a stale (edited-but-not-restarted) server as soon as we load
   wireStaleRestart();
-  setInterval(poll, 1500);
+  const pollLoop = async () => { await poll(); setTimeout(pollLoop, 1500); };
+  setTimeout(pollLoop, 1500);
   setInterval(() => { const c = $("#nav-clock"); if (c) c.textContent = new Date().toLocaleTimeString(); }, 1000);
 }
 

@@ -26,6 +26,7 @@ import { cellDirName, replicateWidth } from "./eval/cells.js";
 import { cellCost } from "./eval/cost.js";
 import { buildSolveEvidence } from "./eval/excerpt.js";
 import { genomeDir } from "./genome.js";
+import { solveIdentity, sha256, stableJson } from "./identity.js";
 
 // "Solved — stop retrying" threshold (a float-safe 1.0). Distinct from solveMinScore, which is the
 // abort floor: a task between the two consumes its retries but does not abort the run.
@@ -48,6 +49,7 @@ function bestByTask(rows) {
 // { ok: false, message, byTask } — the caller aborts the run on !ok.
 export async function ensureSolved({ db, cfg, launcher, runId, seedHash, suite, mutatorModel, concurrency, maxTurns, solveAttempts, solveMinScore }) {
   assertModelPriced(cfg, mutatorModel);
+  if (!(Number.isInteger(Number(concurrency)) && Number(concurrency) >= 1)) throw new TypeError("solve concurrency must be an integer >= 1");
   const tasks = suite.tasks.map((t) => t.id);
   const width = replicateWidth(1);
 
@@ -63,6 +65,23 @@ export async function ensureSolved({ db, cfg, launcher, runId, seedHash, suite, 
 
   let rows = db.solutionsFor(runId);
   const run = db.runById(runId);
+  const expectedIdentity = solveIdentity({
+    suiteHash: suite.contentHash,
+    mutatorModel,
+    maxTurns,
+    solveAttempts,
+    buildTimeoutMs: cfg.buildTimeoutMs,
+    buildHeartbeatMs: cfg.buildHeartbeatMs,
+    pricingHash: sha256(stableJson(cfg.pricing)),
+  });
+  const storedIdentity = db.solveIdentity(runId);
+  if ((storedIdentity && storedIdentity !== expectedIdentity) || (!storedIdentity && rows.length)) {
+    throw new Error(
+      `solve cache identity changed for run ${runId}; refusing to reuse demonstrations produced by a different ` +
+      `suite/model/evaluator contract. Start a fresh run (or use --run-nonce).`
+    );
+  }
+  if (!storedIdentity) db.setSolveIdentity(runId, expectedIdentity);
   const solved = (best, t) => (best.get(t)?.score ?? -1) >= SOLVED_AT;
 
   // Resume fast-path: already settled 'complete' (or every task is at full score) → zero spend.

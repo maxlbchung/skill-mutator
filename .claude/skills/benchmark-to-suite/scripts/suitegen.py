@@ -87,6 +87,37 @@ def split_hashed(items, id_of, ratio=(2, 1, 7)):
     return _windows(shuffle_hashed(items, id_of), ratio)
 
 
+def split_hashed_trainval(items, id_of, ratio=(2, 1, 7), salt="tv1", key=None):
+    """split_hashed with the train/val boundary drawn INDEPENDENTLY of the test boundary.
+    The test window is cut exactly as split_hashed cuts it, so re-cutting train/val can
+    never move an instance into or out of test. The train+val remainder is re-ordered by
+    (key(item), salted sha256 of id) and dealt round-robin at the train:val ratio:
+    with key=None that is a fresh deterministic draw independent of the first shuffle;
+    with key = a covariate carried by the raw data (difficulty label, measured floor),
+    adjacent items go alternately to train and val, so both splits carry matched profiles
+    of that covariate — one hash order cut into two contiguous windows is a single draw
+    that can (and did) land train and val at visibly different difficulty. pick_evenly
+    over the key-ordered results keeps the balance at any tier size; when key is given
+    the test window is likewise re-ordered (membership UNCHANGED) so test tiers come out
+    covariate-stratified too."""
+    train_w, val_w, test_w = split_hashed(items, id_of, ratio)
+
+    def order(it):
+        salted = hashlib.sha256(f"{salt}:{id_of(it)}".encode("utf-8")).hexdigest()
+        return (key(it), salted) if key else salted
+
+    tv = sorted(train_w + val_w, key=order)
+    cycle = ratio[0] + ratio[1]
+    train = [it for i, it in enumerate(tv) if i % cycle < ratio[0]]
+    val = [it for i, it in enumerate(tv) if i % cycle >= ratio[0]]
+    if key:
+        test_w = sorted(test_w, key=order)
+    ids = [{str(id_of(it)) for it in part} for part in (train, val, test_w)]
+    assert all(len(s) == len(p) for s, p in zip(ids, (train, val, test_w))), "duplicate stable ids"
+    assert not (ids[0] & ids[1]) and not ((ids[0] | ids[1]) & ids[2]), "splits overlap"
+    return train, val, test_w
+
+
 def split_chrono(items, ratio=(2, 1, 7)):
     """Partition an ALREADY-SORTED list (oldest first) into contiguous (train, val, test)
     windows at the given ratio; test gets the NEWEST instances. Only for still-live
