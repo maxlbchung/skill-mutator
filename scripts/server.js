@@ -21,7 +21,7 @@ import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { openDb, WORK_LEASE_NAME, WORK_LEASE_TTL_MS } from "./db.js";
-import { championAttempt } from "./champion.js";
+import { championAttempt, championLineage } from "./champion.js";
 import { loadConfig, DB_PATH, GENOMES_DIR, EVALS_DIR, PROJECT_ROOT } from "./config.js";
 import { makeLauncher } from "./sandbox/index.js";
 import { parseStreamMetrics } from "./eval/stream-metrics.js";
@@ -328,9 +328,13 @@ function runDetail(db, runId, cfg) {
     solve: solveOf(db, run),
     // The on-demand test timeline (db.test_runs): the loop never evaluates the test suite; each entry
     // here is one dashboard/CLI "run test" of the then-champion. Rendered as its own strip under the
-    // mutation timeline; testSuites feeds the "Run test" suite picker.
+    // mutation timeline; testSuites feeds the "Run test" suite picker. `lineage` = how many distinct
+    // champions the run has (seed included) — the hard cap on how many test points a session can measure.
     testRuns: testRunsOf(db, cfg, run, runModels, refByModel, formula, attempts),
-    testSuites: testSuiteOptions(run),
+    testSuites: { ...testSuiteOptions(run), lineage: championLineage(attempts).length },
+    // Resume-identity verdict for the round bar's +/▶ (see resumeVerdict): 'fork' disables them
+    // with the reason as the tooltip; null (unknown/running/legacy) never blocks anything.
+    resume: resumeVerdict(run),
   };
 }
 
@@ -442,37 +446,36 @@ function testRunsOf(db, cfg, run, runModels, refByModel, formula, attempts) {
   });
 }
 
-// Suite options for the "Run test" picker — ONLY this skill's own suites, never the whole config
-// catalogue (a clean-normalize run must not offer logic/lcb suites). Genome snapshots EXCLUDE eval/
-// (contamination boundary), so the suites are listed from the ORIGINAL seed dir recorded in the launch
-// spec; a skill that ships no eval/ suites (e.g. the demo, whose suites live in demo/suites/) falls
-// back to the two suites the run was actually launched with. Values are exactly what the test runner's
-// resolveSuite accepts (a suite dir path or a config name). `preferred` = the run's configured holdout
-// when it's among the options, else the first test-split suite.
+// Suite options for the "Run test" picker — ONLY this skill's own TEST-split suites, never the whole
+// config catalogue (a clean-normalize run must not offer logic/lcb suites) and never train/val suites
+// (the test runner refuses anything but split: test — the loop already owns those suites every round).
+// Genome snapshots EXCLUDE eval/ (contamination boundary), so the suites are listed from the ORIGINAL
+// seed dir recorded in the launch spec; a skill that ships no eval/ suites (e.g. the demo, whose suites
+// live in demo/suites/) falls back to the holdout the run was launched with. Values are exactly what
+// the test runner's resolveSuite accepts (a suite dir path or a config name); `id` is the suite's id
+// (what test_runs.suite_id records), so the popup can count the points already measured per suite.
+// `preferred` = the run's configured holdout when it's among the options, else the first option.
 function testSuiteOptions(run) {
   let spec = {};
   try { spec = JSON.parse(run.launch_json ?? "{}"); } catch {}
   const out = [];
   const seen = new Set();
-  const add = (value, label, split = null) => {
+  const add = (value, label, id = null) => {
     if (!value || seen.has(value)) return;
     seen.add(value);
-    out.push({ value, label: label ?? value, split });
+    out.push({ value, label: label ?? value, id: id ?? value });
   };
   if (spec.skillDir) {
     try {
-      // Show the "val" split as "validation" (the term the rest of the UI uses).
-      for (const s of listSkillSuites(spec.skillDir)) add(s.dir, `${s.id} · ${s.split === "val" ? "validation" : s.split || "?"} · ${s.tasks} task${s.tasks === 1 ? "" : "s"}`, s.split);
+      for (const s of listSkillSuites(spec.skillDir)) {
+        if (s.split !== "test") continue;
+        add(s.dir, `${s.id} · test · ${s.tasks} task${s.tasks === 1 ? "" : "s"}`, s.id);
+      }
     } catch {}
   }
-  if (!out.length) {
-    add(spec.holdout, run.holdout ?? spec.holdout, "test");
-    add(spec.suite, run.suite ?? spec.suite, "train"); // testing on the train suite is a legitimate (if unusual) ask
-  }
-  const preferred = spec.holdout && seen.has(spec.holdout)
-    ? spec.holdout
-    : (out.find((o) => o.split === "test")?.value ?? out[0]?.value ?? null);
-  return { options: out.map(({ value, label }) => ({ value, label })), preferred };
+  if (!out.length) add(spec.holdout, run.holdout ?? spec.holdout, run.holdout ?? spec.holdout);
+  const preferred = spec.holdout && seen.has(spec.holdout) ? spec.holdout : (out[0]?.value ?? null);
+  return { options: out, preferred };
 }
 
 // The no-skill baseline (design v3 §4 floor) for a run: per-model control scores (eval/cost/steps + a
@@ -532,7 +535,7 @@ async function cellDetail(db, evalId, condition, task, replicate) {
   const detail = { evalId, condition, task, replicate, model: ev.model, suite: ev.suite_id, split: ev.split, row, tests, stream: null, result: null, evalLog: null };
   if (ev.artifacts_dir) {
     const width = replicateWidth(ev.replicates);
-    const dir = path.join(ev.artifacts_dir, "cells", cellDirName({ model: ev.model, condition, task, replicate: Number(replicate) }, width));
+    const dir = path.join(db.resolveArtifacts(ev.artifacts_dir), "cells", cellDirName({ model: ev.model, condition, task, replicate: Number(replicate) }, width));
     const streamPath = path.join(dir, "stream.jsonl");
     if (fs.existsSync(streamPath)) {
       try {
@@ -1071,6 +1074,23 @@ function activeWorker() {
   catch { return null; }
 }
 
+// A live worker in a NON-served store: one-run-at-a-time is global across stores, and the served
+// store's own lease is already activeWorker's job. Checks the same work lease the loop takes, so a
+// stale 'running' row in a parked store never blocks a launch. Best-effort per store — an unreadable
+// db just doesn't block.
+function otherStoreWorker() {
+  for (const s of discoverStores()) {
+    if (s.active) continue;
+    try {
+      const d = openDb(s.path);
+      const lease = d.activeLease(WORK_LEASE_NAME, WORK_LEASE_TTL_MS);
+      d.close();
+      if (lease) return { label: s.label };
+    } catch { /* unreadable store — don't block launching on it */ }
+  }
+  return null;
+}
+
 function pushTail(l, chunk) {
   for (const line of String(chunk).split(/\r?\n/)) {
     if (line === "") continue;
@@ -1135,7 +1155,145 @@ function validateSuiteArg(cfg, value, expectedSplit) {
   } catch (e) { return { ok: false, error: `suite "${value}": ${e.message}` }; }
 }
 
-function startLaunch(opts, cfg) {
+// The child's exact argv for a launch spec — shared by the real spawn (startLaunch) and the
+// resume-identity probe below, which must reproduce the spawn argv-for-argv or its verdict is
+// about a different launch.
+function childArgs(opts, skillDir) {
+  // Eval models (skill-eval style): a subset of the configured models. EVERY selected model is evaluated
+  // each round and the KEEP/REJECT gate is the AVERAGE composite across them — all models are weighted
+  // equally and the set is order-independent (no primary). loop.js takes them as --models a,b,c.
+  const models = Array.isArray(opts.models)
+    ? opts.models.map((m) => String(m).trim()).filter(Boolean)
+    : (opts.model ? [String(opts.model).trim()] : []);
+  const metaEvery = opts.metaSkillEvery ?? opts.distillEvery; // distillEvery = legacy launch_json key
+  const args = ["run.mjs"];
+  if (opts.real) args.push("--real");
+  if (opts.testRun) args.push("--test-run", String(opts.testRun)); // test mode: run.mjs runs test-run.js, not the loop
+  if (opts.testRun && opts.tests != null) args.push("--tests", String(opts.tests)); // cap on NEW lineage points this session
+  if (skillDir) args.push("--skill-dir", skillDir);
+  if (opts.suite) args.push("--suite", opts.suite);
+  if (opts.val) args.push("--val", opts.val);
+  if (opts.holdout) args.push("--holdout", opts.holdout);
+  if (models.length) args.push("--models", models.join(","));
+  if (opts.mutatorModel) args.push("--mutator-model", opts.mutatorModel);
+  if (opts.replicates) args.push("--replicates", String(opts.replicates));
+  if (opts.rounds != null) args.push("--rounds", String(opts.rounds));
+  if (opts.wCost != null) args.push("--w-cost", String(opts.wCost));
+  if (opts.wSteps != null) args.push("--w-steps", String(opts.wSteps));
+  if (opts.minImprovement != null) args.push("--min-improvement", String(opts.minImprovement));
+  if (opts.gateZ != null) args.push("--gate-z", String(opts.gateZ)); // noise-calibrated KEEP gate (pipeline §2)
+  if (metaEvery != null) args.push("--meta-skill-every", String(metaEvery)); // meta-skill cadence (pipeline §3)
+  // v4 strategy + formula. `--formula-json` carries the tree inline (the drawer POSTs structured
+  // JSON; no file needed). strategyOpts is JSON-serialized; a greedy strategy with no opts is
+  // valid — the fold-only-when-non-default guard in deriveRunId keeps its id byte-stable.
+  if (opts.strategy) args.push("--strategy", String(opts.strategy));
+  if (opts.strategyOpts && Object.keys(opts.strategyOpts).length) args.push("--strategy-opts", JSON.stringify(opts.strategyOpts));
+  if (opts.formula) args.push("--formula-json", JSON.stringify(opts.formula));
+  if (opts.maxTurns != null) args.push("--max-turns", String(opts.maxTurns));
+  if (opts.concurrency != null) args.push("--concurrency", String(opts.concurrency));
+  if (opts.buildTimeoutMs != null) args.push("--build-timeout-ms", String(opts.buildTimeoutMs));
+  if (opts.buildHeartbeatMs != null) args.push("--build-heartbeat-ms", String(opts.buildHeartbeatMs));
+  if (opts.mutateTimeoutMs != null) args.push("--mutate-timeout-ms", String(opts.mutateTimeoutMs));
+  if (opts.mutateHeartbeatMs != null) args.push("--mutate-heartbeat-ms", String(opts.mutateHeartbeatMs));
+  if (opts.criticRetries != null) args.push("--critic-retries", String(opts.criticRetries));
+  if (opts.sandbox) args.push("--sandbox", String(opts.sandbox));
+  if (opts.nonce) args.push("--run-nonce", String(opts.nonce));
+  if (opts.resumeRunId) args.push("--resume-run-id", String(opts.resumeRunId));
+  if (opts.floor) args.push("--floor"); // no-skill floor (report-only); replayed via launch_json on "Add rounds"
+  // Scratch mode: seed = deterministic empty stub; forces the floor off in loop.js (the empty seed's
+  // round 0 IS the baseline). Replay-safe: the stub re-derives byte-identically even from the genome
+  // dir additiveSpec swaps in, so "Add rounds" lands on the same seed hash → the same run id.
+  if (opts.scratch) args.push("--scratch");
+  // Solve phase (scripts/solve.js). launch_json stores the RESOLVED boolean, so "Add rounds" replays
+  // deterministically; an absent opts.solve leaves the loop's auto default (on for --real) in force.
+  if (opts.solve === true) args.push("--solve");
+  else if (opts.solve === false) args.push("--no-solve");
+  if (opts.solveAttempts != null) args.push("--solve-attempts", String(opts.solveAttempts));
+  if (opts.solveMinScore != null) args.push("--solve-min-score", String(opts.solveMinScore));
+  if (opts.keep) args.push("--keep");
+  args.push("--no-serve"); // this dashboard is already serving — the child must not start a duplicate
+  // Pin the child to the SERVED store: --data-dir beats the env run.mjs would otherwise inherit (the
+  // data-dir THIS server was started with), so a launch always writes to the store being viewed — and
+  // _storePath stays truthful. Not part of the run identity, so additive replays and resumes
+  // still land on the same run id.
+  args.push("--data-dir", path.dirname(CURRENT.path || DB_PATH));
+  return args;
+}
+
+// ── resume identity (the v5 execution contract, checked ahead of the click) ─────────────────────
+// "Add rounds"/▶ resume replay a run's launch spec; the child re-derives the run id from CURRENT
+// bytes (loop.js deriveRunId — protocol scripts, agents, suite files, config all fold in) and dies
+// with "resume contract changed" on a mismatch. This probe runs that exact derivation ahead of
+// time — the same argv plus --probe-identity, exiting right after deriveRunId, zero spend, no work
+// lease — so the round bar can DISABLE +/▶ and say why, instead of the user discovering the fork
+// as a failed launch. Verdicts are cached per run id with a TTL (any byte edit on disk can flip
+// the verdict without this server noticing, so they must expire); an inconclusive probe (child
+// died before deriving, e.g. a bad suite) never blocks — the click then surfaces the real error.
+const identityProbes = new Map(); // runId → { at, state:'ok'|'fork', derivedRunId, reason, inflight? }
+const IDENTITY_PROBE_TTL_MS = 30_000;
+
+function forkReason(runId, derived) {
+  return `script/agent/suite/config bytes changed since this run launched — a resume now derives run ${derived}, not ${runId} (the loop would refuse with "resume contract changed"). Start a New run to continue the experiment.`;
+}
+
+function probeResumeIdentity(runId) {
+  const prev = identityProbes.get(runId);
+  if (prev?.inflight) return prev.inflight;
+  if (prev && Date.now() - prev.at < IDENTITY_PROBE_TTL_MS) return Promise.resolve(prev);
+  const r = additiveSpec(CURRENT.db, runId);
+  if (!r.ok) return Promise.resolve(null); // not replayable — the legacy-run path already explains itself
+  const opts = { ...additiveReplayOptions(r.spec, 0), resumeRunId: runId }; // rounds is not part of the identity
+  const args = [...childArgs(opts, opts.skillDir), "--probe-identity"];
+  const inflight = new Promise((resolve) => {
+    const settle = (verdict) => {
+      // Keep the last decided verdict on an inconclusive probe (but stamp it, so retries are
+      // TTL-throttled rather than fired every poll).
+      const kept = verdict ?? (prev?.state ? { ...prev, at: Date.now() } : null);
+      if (kept) identityProbes.set(runId, kept);
+      else identityProbes.delete(runId);
+      resolve(kept);
+    };
+    let child;
+    try {
+      child = spawn(process.execPath, args, { cwd: PROJECT_ROOT, env: cleanChildEnv() });
+    } catch { return settle(null); }
+    let out = "";
+    const timer = setTimeout(() => { try { child.kill(); } catch {} }, 60_000);
+    child.stdout?.on("data", (d) => { out += d; });
+    child.on("error", () => { clearTimeout(timer); settle(null); });
+    child.on("exit", () => {
+      clearTimeout(timer);
+      let derived = null;
+      for (const line of out.split(/\r?\n/)) {
+        try { derived = JSON.parse(line)?.probeIdentity?.derivedRunId ?? derived; } catch {}
+      }
+      if (!derived) return settle(null);
+      settle(derived === runId
+        ? { at: Date.now(), state: "ok", derivedRunId: derived }
+        : { at: Date.now(), state: "fork", derivedRunId: derived, reason: forkReason(runId, derived) });
+    });
+  });
+  identityProbes.set(runId, { ...(prev?.state ? prev : { at: Date.now() }), inflight });
+  return inflight;
+}
+
+// The round bar's resume-identity verdict: the latest decided one, refreshed in the background when
+// stale (the 1.5s poll picks the new verdict up on a later response). null = unknown/irrelevant —
+// callers never block on it. Probes only run while the store is idle: they are pointless while a
+// loop is live (+/▶ don't spawn then) and must not overlap real work.
+function resumeVerdict(run) {
+  if (run.status === "running" || !run.launch_json) return null;
+  const cached = identityProbes.get(run.id);
+  const stale = !cached?.state || Date.now() - cached.at >= IDENTITY_PROBE_TTL_MS;
+  if (stale && !cached?.inflight && !runningLaunch() && !activeWorker()) {
+    try { probeResumeIdentity(run.id).catch(() => {}); } catch {}
+  }
+  return cached?.state
+    ? { state: cached.state, derivedRunId: cached.derivedRunId, reason: cached.reason ?? null, checkedAt: new Date(cached.at).toISOString() }
+    : null;
+}
+
+async function startLaunch(opts, cfg) {
   // "Add rounds" (additive): RAISE the run's round cap. The loop re-reads the cap each round, so a running
   // loop just continues to the higher cap — no second process (single DB writer, design §5). Only when no
   // loop is live do we spawn a resume to drive toward the new cap. This is handled BEFORE the "already in
@@ -1155,10 +1313,10 @@ function startLaunch(opts, cfg) {
     const curTarget = CURRENT.db.roundsTarget(opts.runId);
     const newTarget = (curTarget != null ? curTarget : r.maxRound) + add;
     if (add === 0 && newTarget <= r.maxRound) return { ok: false, error: "cap already reached — add rounds to continue" };
-    CURRENT.db.bumpRoundsTarget(opts.runId, newTarget);
     const active = activeWorker();
-    if (runningLaunch() || active) {
+    if (runningLaunch() || active || otherStoreWorker()) {
       // A loop is alive — it picks up the higher cap on its next round. Don't spawn a second writer.
+      CURRENT.db.bumpRoundsTarget(opts.runId, newTarget);
       const thisRunning = runningLaunch()?.runId === opts.runId || active?.run_id === opts.runId;
       return {
         ok: true, bumped: true, runId: opts.runId, roundsTarget: newTarget, addRounds: add,
@@ -1167,7 +1325,13 @@ function startLaunch(opts, cfg) {
           : `cap raised to ${newTarget} rounds — another worker is active; resume this run after it finishes`,
       };
     }
-    // No live loop → resume the run (verbatim replay) to drive toward the new cap.
+    // No live loop → this click spawns a resume. Verify the replay still derives THIS run id first
+    // (zero-spend probe of the same argv): an identity fork gets a clean refusal here — without
+    // bumping the cap of a run that can never resume — instead of a child dead on startup. An
+    // inconclusive probe falls through; the child then surfaces the real error in the launch tail.
+    const verdict = await probeResumeIdentity(opts.runId);
+    if (verdict?.state === "fork") return { ok: false, error: verdict.reason };
+    CURRENT.db.bumpRoundsTarget(opts.runId, newTarget);
     kind = "additive";
     additiveRunId = opts.runId;
     opts = { ...additiveReplayOptions(r.spec, newTarget), resumeRunId: additiveRunId };
@@ -1184,8 +1348,11 @@ function startLaunch(opts, cfg) {
     opts = { ...opts, real: opts.real !== false };
   }
 
-  // Everything past here SPAWNS a loop process — refuse a second concurrent one (single DB writer).
+  // Everything past here SPAWNS a loop process — refuse a second concurrent one (single DB writer,
+  // and one run at a time GLOBALLY: a worker in any other store blocks too).
   if (runningLaunch() || activeWorker()) return { ok: false, error: "another mutation/test worker is already active in this data store" };
+  const busyStore = otherStoreWorker();
+  if (busyStore) return { ok: false, error: `another mutation/test worker is already active in store ${busyStore.label} — one run at a time` };
 
   // Validate the seed skill up front so a bad path fails cleanly here instead of a child that dies on
   // startup. We pass the RESOLVED absolute dir through (loop.js resolves too, but this normalizes it).
@@ -1251,7 +1418,7 @@ function startLaunch(opts, cfg) {
   }
   if (opts.wCost != null && Number(opts.wCost) < 0) return { ok: false, error: "wCost must be ≥ 0" };
   if (opts.wSteps != null && Number(opts.wSteps) < 0) return { ok: false, error: "wSteps must be ≥ 0" };
-  for (const [k, v] of [["maxTurns", opts.maxTurns], ["concurrency", opts.concurrency], ["replicates", opts.replicates]]) {
+  for (const [k, v] of [["maxTurns", opts.maxTurns], ["concurrency", opts.concurrency], ["replicates", opts.replicates], ["tests", opts.tests]]) {
     if (v != null && !(Number.isInteger(Number(v)) && Number(v) >= 1)) return { ok: false, error: `${k} must be an integer ≥ 1` };
   }
   if (opts.rounds != null && !(Number.isInteger(Number(opts.rounds)) && Number(opts.rounds) >= 0)) return { ok: false, error: "rounds must be an integer >= 0" };
@@ -1285,58 +1452,7 @@ function startLaunch(opts, cfg) {
   // otherwise-identical experiment gets its OWN run row instead of resuming the existing one.
   if (opts.fresh && !opts.nonce) opts.nonce = freshNonce();
 
-  // Eval models (skill-eval style): a subset of the configured models. EVERY selected model is evaluated
-  // each round and the KEEP/REJECT gate is the AVERAGE composite across them — all models are weighted
-  // equally and the set is order-independent (no primary). loop.js takes them as --models a,b,c.
-  const models = Array.isArray(opts.models)
-    ? opts.models.map((m) => String(m).trim()).filter(Boolean)
-    : (opts.model ? [String(opts.model).trim()] : []);
-  const args = ["run.mjs"];
-  if (opts.real) args.push("--real");
-  if (opts.testRun) args.push("--test-run", String(opts.testRun)); // test mode: run.mjs runs test-run.js, not the loop
-  if (skillDir) args.push("--skill-dir", skillDir);
-  if (opts.suite) args.push("--suite", opts.suite);
-  if (opts.val) args.push("--val", opts.val);
-  if (opts.holdout) args.push("--holdout", opts.holdout);
-  if (models.length) args.push("--models", models.join(","));
-  if (opts.mutatorModel) args.push("--mutator-model", opts.mutatorModel);
-  if (opts.replicates) args.push("--replicates", String(opts.replicates));
-  if (opts.rounds != null) args.push("--rounds", String(opts.rounds));
-  if (opts.wCost != null) args.push("--w-cost", String(opts.wCost));
-  if (opts.wSteps != null) args.push("--w-steps", String(opts.wSteps));
-  if (opts.minImprovement != null) args.push("--min-improvement", String(opts.minImprovement));
-  if (opts.gateZ != null) args.push("--gate-z", String(opts.gateZ)); // noise-calibrated KEEP gate (pipeline §2)
-  if (metaEvery != null) args.push("--meta-skill-every", String(metaEvery)); // meta-skill cadence (pipeline §3)
-  // v4 strategy + formula. `--formula-json` carries the tree inline (the drawer POSTs structured
-  // JSON; no file needed). strategyOpts is JSON-serialized; a greedy strategy with no opts is
-  // valid — the fold-only-when-non-default guard in deriveRunId keeps its id byte-stable.
-  if (opts.strategy) args.push("--strategy", String(opts.strategy));
-  if (opts.strategyOpts && Object.keys(opts.strategyOpts).length) args.push("--strategy-opts", JSON.stringify(opts.strategyOpts));
-  if (opts.formula) args.push("--formula-json", JSON.stringify(opts.formula));
-  if (opts.maxTurns != null) args.push("--max-turns", String(opts.maxTurns));
-  if (opts.concurrency != null) args.push("--concurrency", String(opts.concurrency));
-  if (opts.buildTimeoutMs != null) args.push("--build-timeout-ms", String(opts.buildTimeoutMs));
-  if (opts.buildHeartbeatMs != null) args.push("--build-heartbeat-ms", String(opts.buildHeartbeatMs));
-  if (opts.mutateTimeoutMs != null) args.push("--mutate-timeout-ms", String(opts.mutateTimeoutMs));
-  if (opts.mutateHeartbeatMs != null) args.push("--mutate-heartbeat-ms", String(opts.mutateHeartbeatMs));
-  if (opts.criticRetries != null) args.push("--critic-retries", String(opts.criticRetries));
-  if (opts.sandbox) args.push("--sandbox", String(opts.sandbox));
-  if (opts.nonce) args.push("--run-nonce", String(opts.nonce));
-  if (opts.resumeRunId) args.push("--resume-run-id", String(opts.resumeRunId));
-  if (opts.floor) args.push("--floor"); // no-skill floor (report-only); replayed via launch_json on "Add rounds"
-  // Scratch mode: seed = deterministic empty stub; forces the floor off in loop.js (the empty seed's
-  // round 0 IS the baseline). Replay-safe: the stub re-derives byte-identically even from the genome
-  // dir additiveSpec swaps in, so "Add rounds" lands on the same seed hash → the same run id.
-  if (opts.scratch) args.push("--scratch");
-  // Solve phase (scripts/solve.js). launch_json stores the RESOLVED boolean, so "Add rounds" replays
-  // deterministically; an absent opts.solve leaves the loop's auto default (on for --real) in force.
-  if (opts.solve === true) args.push("--solve");
-  else if (opts.solve === false) args.push("--no-solve");
-  if (opts.solveAttempts != null) args.push("--solve-attempts", String(opts.solveAttempts));
-  if (opts.solveMinScore != null) args.push("--solve-min-score", String(opts.solveMinScore));
-  if (opts.keep) args.push("--keep");
-  args.push("--no-serve"); // this dashboard is already serving — the child must not start a duplicate
-
+  const args = childArgs(opts, skillDir);
   let child;
   try {
     child = spawn(process.execPath, args, { cwd: PROJECT_ROOT, env: cleanChildEnv() });
@@ -1466,11 +1582,17 @@ function restartAction() {
 //              re-reads it before every evaluation, so it applies at the next evaluation (never mid-eval)
 //              and persists for resume. Same "tiny control write" exception to the single-writer rule as
 //              rounds_target.
+//   • test-add / test-remove / test-stop — the live TEST bar's controls: adjust runs.tests_target, the
+//              CURRENT test session's cap on how many lineage points to measure (the test runner writes
+//              it at session start and re-reads it between points, so every move lands at a point
+//              boundary — the in-flight point always finishes). Only meaningful while a test worker is
+//              alive to read it, so they require one.
 function roundControl(opts, cfg) {
   const runId = opts.runId;
   if (!runId) return { ok: false, error: "pick a run" };
   const run = CURRENT.db.runById(runId);
   if (!run) return { ok: false, error: "no such run" };
+  if (String(opts.action ?? "").startsWith("test-")) return testControl(opts, run);
   const maxRound = CURRENT.db.attemptsFor(runId).reduce((m, a) => Math.max(m, a.round), 0);
   const curTarget = CURRENT.db.roundsTarget(runId) ?? maxRound;
   const running = run.status === "running"; // a loop is (believed to be) driving this run and reads the cap
@@ -1525,6 +1647,54 @@ function roundControl(opts, cfg) {
     return {
       ok: true, action: "stop", runId, roundsTarget: maxRound,
       message: `stopping after round ${maxRound} — the current round finishes, then no new mutation`,
+    };
+  }
+  return { ok: false, error: `unknown action ${JSON.stringify(opts.action)}` };
+}
+
+// The live test bar's ± / stop (see roundControl's doc block). The session is defined by the running
+// test_runs row (its suite + replicate count); `completed` counts the DISTINCT champions already
+// complete on that footing — the same done-set rule the test runner itself uses — and the in-flight
+// point counts toward every floor (it always finishes; the runner only re-reads the cap between points).
+function testControl(opts, run) {
+  const runId = run.id;
+  // A test worker must be alive to read the cap: a launch this server owns, or (CLI-run tests) a fresh
+  // work lease of kind 'test' on this run. Without one the write would be dead — the next session
+  // overwrites tests_target from its own --tests.
+  const launch = runningLaunch();
+  const lease = activeWorker();
+  const alive = (launch?.kind === "test" && launch.runId === runId) || (lease?.kind === "test" && lease.run_id === runId);
+  if (!alive) return { ok: false, error: "no test is measuring on this run — start one with ▶ Run test" };
+  const rows = CURRENT.db.testRunsFor(runId);
+  const session = [...rows].reverse().find((t) => t.status === "running") ?? rows[rows.length - 1];
+  if (!session) return { ok: false, error: "the test session has no points yet — try again in a moment" };
+  const reps = Number(session.replicates ?? run.replicates);
+  const completed = new Set(rows
+    .filter((t) => t.suite_id === session.suite_id && t.status === "complete" && t.genome_hash
+      && Number(t.replicates ?? run.replicates) === reps)
+    .map((t) => t.genome_hash)).size;
+  const inFlight = rows.some((t) => t.status === "running") ? 1 : 0;
+  const floor = completed + inFlight;
+  const lineageLen = championLineage(CURRENT.db.attemptsFor(runId)).length;
+  const cur = CURRENT.db.testsTarget(runId) ?? floor;
+
+  if (opts.action === "test-add") {
+    const newTarget = Math.min(cur + 1, lineageLen);
+    if (newTarget === cur) return { ok: false, error: `the whole lineage (${lineageLen} champion${lineageLen === 1 ? "" : "s"}) is already covered` };
+    CURRENT.db.setTestsTarget(runId, newTarget);
+    return { ok: true, action: "test-add", runId, testsTarget: newTarget, message: `test cap raised to ${newTarget} point${newTarget === 1 ? "" : "s"} — the running test continues toward it` };
+  }
+  if (opts.action === "test-remove") {
+    const newTarget = Math.max(cur - 1, floor);
+    if (newTarget === cur) return { ok: false, error: "cannot lower the cap below the points already measured or in flight" };
+    CURRENT.db.setTestsTarget(runId, newTarget);
+    return { ok: true, action: "test-remove", runId, testsTarget: newTarget, message: `test cap lowered ${cur} → ${newTarget}` };
+  }
+  if (opts.action === "test-stop") {
+    CURRENT.db.setTestsTarget(runId, floor);
+    return {
+      ok: true, action: "test-stop", runId, testsTarget: floor,
+      message: inFlight ? "stopping after the current test point — it finishes, then no new measurement" : "stopping the test",
     };
   }
   return { ok: false, error: `unknown action ${JSON.stringify(opts.action)}` };
@@ -1669,6 +1839,12 @@ function discoverStores() {
     for (const e of fs.readdirSync(path.join(PROJECT_ROOT, "runs"), { withFileTypes: true }))
       if (e.isDirectory()) cands.add(path.join(PROJECT_ROOT, "runs", e.name, "mutator.db"));
   } catch {}
+  // The multi-store home: data/<name>/mutator.db — sibling stores created from the dashboard
+  // (/api/store/create) or by hand with --data-dir, each a self-contained data-dir.
+  try {
+    for (const e of fs.readdirSync(path.join(PROJECT_ROOT, "data"), { withFileTypes: true }))
+      if (e.isDirectory()) cands.add(path.join(PROJECT_ROOT, "data", e.name, "mutator.db"));
+  } catch {}
   // Any direct child dir of the project that holds a mutator.db is a store too (a past --data-dir like
   // data-verify/ shouldn't vanish from the picker just because this server was started without that env).
   try {
@@ -1693,6 +1869,23 @@ function discoverStores() {
   // active first, then those with a running run, then by run count
   out.sort((a, b) => (b.active - a.active) || (b.running - a.running) || (b.runs - a.runs));
   return out;
+}
+
+// Create a new self-contained store at data/<name>/ and switch the dashboard to it. openDb mkdirs
+// and initializes the db; genomes/, evals/, mutator-work/ grow on first use. Names are single folder
+// names under data/. Reserved names guard the ROOT store's own artifact dirs (data/genomes etc.),
+// which live as siblings of the store folders.
+const RESERVED_STORE_NAMES = new Set(["genomes", "evals", "mutator-work", "solve"]);
+function createStore(name) {
+  const n = String(name ?? "").trim();
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(n)) {
+    return { ok: false, error: "store name: letters, digits, dot, dash, underscore — starting with a letter or digit" };
+  }
+  if (RESERVED_STORE_NAMES.has(n.toLowerCase())) return { ok: false, error: `data/${n} is reserved for the root store's artifacts` };
+  const abs = path.join(PROJECT_ROOT, "data", n, "mutator.db");
+  if (fs.existsSync(abs)) return { ok: false, error: `store data/${n} already exists` };
+  try { openDb(abs).close(); } catch (err) { return { ok: false, error: String(err?.message || err) }; }
+  return switchStore(abs);
 }
 
 function switchStore(reqPath) {
@@ -1759,6 +1952,9 @@ function handle(req, res, cfg) {
     if (p === "/api/store" && req.method === "POST") {
       return readBody(req).then((body) => sendJson(res, 200, switchStore(body.path)));
     }
+    if (p === "/api/store/create" && req.method === "POST") {
+      return readBody(req).then((body) => sendJson(res, 200, createStore(body.name)));
+    }
 
     if (p === "/api/skills") return sendJson(res, 200, listSkills(db));
     if (p === "/api/runs") return sendJson(res, 200, enrichRuns(db, db.listRuns()));
@@ -1767,10 +1963,11 @@ function handle(req, res, cfg) {
     // ── launcher ──
     if (p === "/api/launches") return sendJson(res, 200, launches.map(publicLaunch));
     if (p === "/api/launch" && req.method === "POST") {
-      return readBody(req).then((body) => sendJson(res, 200, startLaunch(body, cfg)));
+      return readBody(req).then(async (body) => sendJson(res, 200, await startLaunch(body, cfg)));
     }
     if (p === "/api/control" && req.method === "POST") {
-      return readBody(req).then((body) => sendJson(res, 200, roundControl(body, cfg)));
+      // roundControl's add/resume delegate to the async startLaunch — await covers both shapes.
+      return readBody(req).then(async (body) => sendJson(res, 200, await roundControl(body, cfg)));
     }
     if (p === "/api/restart" && req.method === "POST") return sendJson(res, 200, restartAction());
 

@@ -294,7 +294,7 @@ export function openLaunchDrawer(ctx) {
   const gateBlock = el("div", {},
     el("div", { class: "lf-row2" },
       field("min improvement", minImp, "A change is kept only if the mean paired Δcomposite clears this threshold."),
-      field("noise gate (z)", gateZ, "Widen the keep band by z × SE of the paired per-task deltas — statistical ties are kept. z = 0 disables the noise band (raw min-improvement gate).")));
+      field("noise gate (z)", gateZ, "Widen the keep band by t·SE of the paired per-task deltas — statistical ties are kept. SE is pooled across the run's rounds (robust to blowup tasks) and t is the Student-t quantile for z at the pooled df: wider in early rounds, converging to z as evidence accumulates. z = 0 disables the noise band (raw min-improvement gate).")));
   const advanced = el("details", { class: "lf-advanced" },
     el("summary", {}, "Advanced — score formula & execution"),
     el("div", { class: "lf-reveal", style: "margin-top:.7rem" },
@@ -323,6 +323,9 @@ export function openLaunchDrawer(ctx) {
   const scratchRow = optRow("from scratch", "Start from an EMPTY skill (frontmatter-only stub) instead of the seed skill's content — the mutator authors the skill from round 1, so all lift is attributable to mutation. The empty seed's round 0 doubles as the no-skill baseline, so the baseline toggle is forced off. The seed skill still names the stub and provides skill-building/goal.md.", scratchSw);
   const syncScratch = () => {
     const on = scratchSw.isOn();
+    // Turning scratch on forces the floor off (loop.js does too — the empty seed's round 0 IS the
+    // baseline), so flip the baseline toggle to match. Silent set → no onChange feedback loop.
+    if (on) baselineSw.set(false);
     // A real `disabled` (not pointer-events) so keyboard toggling is blocked too; the row's help
     // "?" stays clickable so the user can read WHY the baseline is off.
     baselineSw.disabled = on;
@@ -365,9 +368,14 @@ export function openLaunchDrawer(ctx) {
       : "Score formula (KEEP / REJECT)";
   });
 
+  // The store the launch will write into — always the SERVED one (startLaunch pins the child with
+  // --data-dir). Read from the live stores list, not cfg.store (cfg is fetched once and goes stale
+  // when the store is switched).
+  const activeStore = (ctx.store.stores || []).find((s) => s.active);
   const nodes = [
     el("h3", {}, "New run"),
     el("div", { class: "sub" }, "Configure and start a FRESH mutation run (run.mjs) — a new run id even if the settings match an existing run. This spends tokens."),
+    activeStore ? el("div", { class: "sub" }, "writes to store: ", el("b", {}, activeStore.label)) : null,
     el("div", { class: "lf-drawer" },
       field("run name", runName, "A display name for this run, shown on Home, the Dashboard and the run picker. Display-only — never part of the run's identity. Editable later via the ✎ next to the name."),
       el("label", { class: "lf-field" }, lbl("seed skill", "Any directory containing a SKILL.md. The typed path is authoritative; the dropdown lists discovered skills and previously-run seeds. The ✓/✗ line below confirms it resolves and pulls that skill's eval/ suites."), seedSel, seedPath, seedInfo),

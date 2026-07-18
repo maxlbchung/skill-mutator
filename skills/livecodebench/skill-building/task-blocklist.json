@@ -1,0 +1,77 @@
+{
+ "benchmark": "livecodebench",
+ "entries": [
+  {
+   "id": "abc363_f",
+   "source": "llm-audit",
+   "reason": "contradiction: Statement says to print 'such a string' (any S meeting the four listed conditions) and explicitly confirms multiple valid answers exist ('Another string that satisfies the conditions is S=363'), but the hidden test for N=549755813888 requires the exact canonical string; a solver could equally validly print 39 copies of '2' joined by '*' (a trivially symmetric palindrome, length 77≤1000, digits+*, starts with a digit, evaluates to 2^39=549755813888) and would be marked wrong under exact-match grading.",
+   "evidence": "{\"input\": \"549755813888\\n\", \"output\": \"2*2*2*2*2*2*2*2*2*2*2*2*2*2*2*2*2*2*8*2*2*2*2*2*2*2*2*2*2*2*2*2*2*2*2*2*2\\n\"}",
+   "detail": "model=sonnet suite=lcb-test-medium task=t30",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "abc366_g",
+   "source": "llm-audit",
+   "reason": "contradiction: The statement explicitly states 'If multiple solutions exist, any of them will be accepted' and even names alternate valid outputs for sample 1 ('Other acceptable solutions include writing (2,2,2) or (3,3,3)'), but the hidden grader stores a single fixed expected output string per test (e.g. exact 'Yes\\n4 4 4\\n') with no special judge, so a correct solver outputting a differently-valued but equally valid assignment would be marked wrong.",
+   "evidence": "{\"input\": \"3 3\\n1 2\\n1 3\\n2 3\\n\", \"output\": \"Yes\\n4 4 4\\n\"}",
+   "detail": "model=sonnet suite=lcb-test-medium task=t31",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "abc373_g",
+   "source": "llm-audit",
+   "reason": "contradiction: The statement says 'If there are multiple solutions, you may print any of them,' and sample 1's own explanation lists 5 different valid permutations for N=3 (2 1 3; 1 2 3; 1 3 2; 2 3 1; 3 1 2). Hidden test 1 uses that identical input but the grader accepts only the single exact string '2 1 3\\n', rejecting the other 4 permutations the statement itself endorses as correct.",
+   "evidence": "{\"input\": \"3\\n0 0\\n2 4\\n4 2\\n0 2\\n2 0\\n4 4\\n\", \"output\": \"2 1 3\\n\"}",
+   "detail": "model=sonnet suite=lcb-test-medium task=t43",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "arc181_c",
+   "source": "llm-audit",
+   "reason": "contradiction: The statement explicitly says 'If there are multiple ways to satisfy the conditions, any of them will be accepted,' since this construction problem has many valid grids per input, but tests.json pairs each input with one fixed output string with no indication of a special checker, implying exact stdout match that would fail a correct-but-different valid grid.",
+   "evidence": "{\"input\": \"3\\n1 2 3\\n2 1 3\\n\", \"output\": \"001\\n101\\n110\\n\"}",
+   "detail": "model=sonnet suite=lcb-test-medium task=t35",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "arc185_c",
+   "source": "llm-audit",
+   "reason": "contradiction: The statement explicitly says 'If there are multiple solutions, you may print any of them,' but tests.json hardcodes one exact accepted string per case (e.g. the 177-element test '1 8 169', the 549-element test '5 150 213'). With N in the hundreds and A_i spanning nearly the full 1..X range, pigeonhole on pair-sums guarantees many distinct valid triples for these cases, so a correct solver returning a different valid triple than the recorded one is marked wrong despite following the statement exactly.",
+   "evidence": "\"input\": \"177 214\\n66 198 38 44 206...\", \"output\": \"1 8 169\"",
+   "detail": "model=sonnet suite=lcb-test-medium task=t45",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "arc188_c",
+   "source": "llm-audit",
+   "reason": "unstated-requirement: The statement only requires printing *a* valid confused-set (and its own explanation calls '010' 'one valid output', implying others exist); for sample 1 (N=3,M=3) villager 3 never speaks so y_3 is unconstrained and x_1 is free subject only to x_2≠x_3, giving other fully valid assignments like confused-set \"110\" (verified against all three testimony rules) besides \"010\". The hidden test does an exact string match against the single canonical answer, silently requiring the solver to reproduce one particular valid set rather than any valid set as the statement specifies.",
+   "evidence": "{\"input\": \"3 3\\n1 2 1\\n1 3 0\\n2 3 0\", \"output\": \"010\"}",
+   "detail": "model=sonnet suite=lcb-test-medium task=t52",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "arc190_a",
+   "source": "llm-audit",
+   "reason": "contradiction: The statement explicitly says 'If there are multiple ways that minimize the total cost, printing any one of them is accepted,' but the hidden tests store a single fixed reference string per input (implying exact-match grading). Test 8's input '5 5\\n2 4\\n2 4\\n2 4\\n2 4\\n2 4' has 5 identical operation pairs, so e.g. '2\\n2 1 0 0 0' (swap which duplicate op is inside vs outside) is an equally valid cost-2 solution, yet only '2\\n1 2 0 0 0\\n' is the accepted output.",
+   "evidence": "{\"input\": \"5 5\\n2 4\\n2 4\\n2 4\\n2 4\\n2 4\", \"output\": \"2\\n1 2 0 0 0\\n\"}",
+   "detail": "model=sonnet suite=lcb-val-medium task=t9",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "arc191_c",
+   "source": "llm-audit",
+   "reason": "contradiction: The statement explicitly says 'If there are multiple valid solutions, any one of them is considered correct' (and even shows (100,777) as an alternate valid answer for N=3), but the hidden grader stores one fixed literal 'output' string per test to presumably diff against stdout — and it contradicts itself across tests, expecting '2 7' for N=3 in test 1 but '4 9' for the same N=3 in test 2. A correct solver using any valid construction other than the reference algorithm's exact (N+1, N^2) pattern would fail the large hidden test despite satisfying every stated condition.",
+   "evidence": "\"output\": \"2 7\\n11 68\\n20250126 1\\n33 662\" ... vs the N=3 case in test 2 ending \"...100000000\\n3\", \"output\": \"...4 9\\n\"",
+   "detail": "model=sonnet suite=lcb-train-medium task=t18",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "arc195_c",
+   "source": "llm-audit",
+   "reason": "contradiction: The statement says 'If it exists, show one example,' implying any valid placement is accepted (confirmed by the sample explanation calling its output just one illustrative arrangement), but this repo's LCB grader does exact stdout diff against the single reference output in tests.json (build-suites.py: 'stdout is compared exactly after whitespace normalization'), so a correct solver that emits a different valid cycle (e.g. mirrored coordinates, reversed order, or a shifted placement for the (0,2) case) would be marked wrong.",
+   "evidence": "Yes\\nB 1 2\\nB 2 1\\n",
+   "detail": "model=sonnet suite=lcb-train-medium task=t20",
+   "date": "2026-07-18"
+  }
+ ]
+}

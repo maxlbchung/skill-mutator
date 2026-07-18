@@ -85,6 +85,13 @@ export function switchToggle({ checked = false, onChange } = {}) {
     sw.setAttribute("aria-checked", String(on));
     onChange?.(on);
   });
+  // Programmatic state change (no user click) — updates the internal state + DOM without firing onChange,
+  // so callers can sync one toggle from another without triggering a feedback loop.
+  sw.set = (next) => {
+    on = !!next;
+    sw.classList.toggle("on", on);
+    sw.setAttribute("aria-checked", String(on));
+  };
   sw.isOn = () => on;
   return sw;
 }

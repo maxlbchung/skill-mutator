@@ -14,10 +14,12 @@ optimized against carries over.
 
 Pool & splits (deterministic; the only randomness is random.Random(seed) per task,
 which is reproducible by construction): POOL task specs with seeds SEED0..SEED0+POOL-1,
-assigned to disjoint 2:1:7 splits by suitegen.split_hashed (a deterministic sha256
+assigned to disjoint 1:1:3 splits by suitegen.split_hashed (a deterministic sha256
 shuffle of the seed — the stable id — so split membership is uncorrelated with seed
-order). FULL suites take their split whole (60/30/210); LITE suites (6/3/21) are picked evenly from the full suite's
-tasks — a nested subset, so lite scores predict full. No difficulty quotas: every task
+order). FULL suites take their split whole (60/60/180); LITE suites (6/6/18) are picked evenly from the full suite's
+tasks — a nested subset, so lite scores predict full. Seeds recorded in
+skill-building/task-blocklist.json (degenerate generations, autopsied defects) are
+excluded before splitting. No difficulty quotas: every task
 has the SAME structure — all five cleaning dimensions plus the full trap set, at >=75%
 already-clean rows — but DIFFERENT values drawn from its seed, so a skill can only
 score well by generalizing the cleaning rules, never by memorizing answers.
@@ -65,13 +67,14 @@ import suitegen  # noqa: E402
 EVAL = os.path.normpath(os.path.join(HERE, "..", "eval"))
 GRADER_SRC = os.path.join(HERE, "run-eval.py")
 
-# Tasks per suite, honoring the 2:1:7 train:val:test ratio at both sizes. The pool is
+# Tasks per suite, honoring the 1:1:3 train:val:test ratio at both sizes (val matches
+# train because it gates KEEP/REJECT every round). The pool is
 # generated, so it is exactly the full total — no proportional scaling needed.
 POOL = 300
 SEED0 = 1000        # disjoint from the retired suites' seeds (101..106, 201..204)
-RATIO = (2, 1, 7)
-FULL = {"train": 60, "val": 30, "test": 210}
-LITE = {"train": 6, "val": 3, "test": 21}
+RATIO = (1, 1, 3)
+FULL = {"train": 60, "val": 60, "test": 180}
+LITE = {"train": 6, "val": 6, "test": 18}
 
 COLS = ["order_ref", "buyer_email", "vendor", "ship_country",
         "unit_price", "units", "margin_pct"]
@@ -81,7 +84,9 @@ PROMPT = (
     "Dataset {tid}: clean the messy CSV in original.csv and write the cleaned file to "
     "output/cleaned.csv, keeping the same columns and header. Remove duplicate rows, "
     "blank out missing-value placeholders and impossible entries, normalize "
-    "inconsistent text categories, recover numbers written as words or carrying "
+    "inconsistent text categories, repair unambiguous misspellings or truncations of "
+    "known category values (but never merge two distinct look-alike values), recover "
+    "numbers written as words or carrying "
     "formatting noise, and otherwise leave genuine values unchanged. Your file is "
     "graded cell-by-cell against a held-out clean answer, and edits to genuine values "
     "cost points just like missed dirt — plan for both."
@@ -102,9 +107,10 @@ dimensions (dedup, nulls, encoding, numeral, format) plus the full trap set, at 
 already-clean rows — but DIFFERENT values drawn deterministically from its seed, so a skill
 can only score well by generalizing the cleaning rules, never by memorizing answers.
 
-Selection rule: pool seeds 1000-1299, assigned disjointly 2:1:7 (60/30/210) via
+Selection rule: pool seeds 1000-1299, assigned disjointly 1:1:3 (60/60/180) via
 suitegen.split_hashed — a deterministic sha256 shuffle of the seed, so split membership is
-uncorrelated with seed order. This suite holds {n} tasks: {rule}. Contamination note: the
+uncorrelated with seed order (seeds in skill-building/task-blocklist.json are excluded
+first). This suite holds {n} tasks: {rule}. Contamination note: the
 data is synthetic and the truth is derived, not looked up, so disjoint seeds (no seed
 appears in two splits) do the work that post-cutoff freshness does for scraped benchmarks.
 Use lite while iterating, full for final numbers.
@@ -126,7 +132,7 @@ truth.csv and manifest.json are grader files: they are never declared as task in
 the harness never provisions them into the agent's cell.
 """
 
-SPLIT_FM = {"train": "train", "val": "dev", "test": "test"}
+SPLIT_FM = {"train": "train", "val": "val", "test": "test"}
 LITE_RULE = ("picked evenly from csv-{split}-full's tasks — a nested subset, so lite "
              "scores predict full")
 FULL_RULE = "the whole {split} split"
@@ -382,23 +388,20 @@ def csv_text(rows):
     return buf.getvalue()
 
 
-def add_dataset(writer, tid, seed):
+def dataset_files(seed):
     records, traps, dedup_traps = build_task(seed)
     original_rows = [r for rec in records for r in rec["originals"]]
     truth_rows = [rec["truth"] for rec in records]
-    manifest = build_manifest(records, traps, dedup_traps)
+    task_manifest = build_manifest(records, traps, dedup_traps)
     clean = sum(1 for rec in records for i, r in enumerate(rec["originals"])
                 if not (any(r[c] != rec["truth"][c] for c in COLS) or i >= 1))
-    writer.add_task(
-        tid, PROMPT.format(tid=tid),
-        model_files={"original.csv": csv_text(original_rows)},
-        grader_files={"truth.csv": csv_text(truth_rows),
-                      "manifest.json": json.dumps(manifest, indent=2) + "\n"},
-        required=["cleaned.csv"],
-        meta={"seed": seed, "rows": len(original_rows),
-              "clean_pct": round(100.0 * clean / len(original_rows), 1),
-              "defects": len(manifest["defects"]), "traps": len(traps)},
-    )
+    model_files = {"original.csv": csv_text(original_rows)}
+    grader_files = {"truth.csv": csv_text(truth_rows),
+                    "manifest.json": json.dumps(task_manifest, indent=2) + "\n"}
+    meta = {"seed": seed, "rows": len(original_rows),
+            "clean_pct": round(100.0 * clean / len(original_rows), 1),
+            "defects": len(task_manifest["defects"]), "traps": len(traps)}
+    return model_files, grader_files, meta
 
 
 def load_grader():
@@ -435,26 +438,63 @@ def check_suite(grader, suite_dir):
     return failures
 
 
+def compute_plan(skill_dir):
+    """The SELECTION — runs only on --redeal or a first build. Seed is the stable id;
+    blocklisted seeds are skipped and the pool BACKFILLS with the next seeds up, so it
+    always holds exactly POOL tasks (deterministic given the registry)."""
+    bl = suitegen.load_blocklist(skill_dir)
+    pool, seed = [], SEED0
+    while len(pool) < POOL:
+        entry = bl.get(str(seed))
+        if entry:
+            print(f"  BLOCKLISTED seed {seed} ({entry['source']}): {entry['reason']}")
+        else:
+            pool.append(seed)
+        seed += 1
+    windows = dict(zip(["train", "val", "test"], suitegen.split_hashed(pool, id_of=lambda s: s, ratio=RATIO)))
+    plan = {}
+    for split in ["train", "val", "test"]:
+        full = windows[split]
+        assert len(full) == FULL[split], (split, len(full))
+        plan[f"csv-{split}-full"] = full
+        plan[f"csv-{split}-lite"] = suitegen.pick_evenly(full, LITE[split])   # lite NESTS inside full
+    return plan
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true",
                     help="after writing, grade every task's truth (==1.0) and original (low)")
+    ap.add_argument("--redeal", action="store_true",
+                    help="recompute the selection (blocklist + split) and rewrite suite-manifest.json")
     a = ap.parse_args()
 
-    pool = list(range(SEED0, SEED0 + POOL))     # seed is the stable id
-    windows = dict(zip(["train", "val", "test"], suitegen.split_hashed(pool, id_of=lambda s: s, ratio=RATIO)))
+    skill_dir = os.path.normpath(os.path.join(HERE, ".."))
+    manifest = None if a.redeal else suitegen.load_manifest(skill_dir)
+    if manifest is None:
+        plan = compute_plan(skill_dir)
+    else:
+        print("building from suite-manifest.json (recorded selection) — --redeal to recompute")
+        plan = {suite: [int(e["id"]) for e in entries]
+                for suite, entries in manifest["suites"].items()}
 
+    record = {}
     built = []
     for split in ["train", "val", "test"]:
-        full = windows[split]
-        assert len(full) == FULL[split], (split, len(full))
-        lite = suitegen.pick_evenly(full, LITE[split])   # lite NESTS inside full
-        for size, chosen in [("full", full), ("lite", lite)]:
+        for size in ["full", "lite"]:
             suite = f"csv-{split}-{size}"
+            chosen = plan[suite]
             suite_dir = os.path.join(EVAL, suite)
             w = suitegen.SuiteWriter(suite_dir)
+            record[suite] = []
             for i, seed in enumerate(chosen, 1):
-                add_dataset(w, f"t{i}", seed)
+                model_files, grader_files, meta = dataset_files(seed)
+                sha = suitegen.task_sha(model_files, grader_files)
+                if manifest is not None:
+                    suitegen.check_manifest_entry(suite, f"t{i}", manifest["suites"][suite][i - 1], sha)
+                record[suite].append({"id": seed, "sha": sha})
+                w.add_task(f"t{i}", PROMPT.format(tid=f"t{i}"), model_files=model_files,
+                           grader_files=grader_files, required=["cleaned.csv"], meta=meta)
             w.finish()
             shutil.copyfile(GRADER_SRC, os.path.join(suite_dir, "run-eval.py"))
             rule = (LITE_RULE if size == "lite" else FULL_RULE).format(split=split)
@@ -462,6 +502,8 @@ def main():
                 f.write(SUITE_MD.format(suite=suite, fm=SPLIT_FM[split], split_u=split.upper(),
                                         size_u=size.upper(), n=len(chosen), rule=rule))
             built.append(suite_dir)
+    if manifest is None:
+        suitegen.write_manifest(skill_dir, "clean-csv-lite", record)
 
     if a.check:
         grader = load_grader()

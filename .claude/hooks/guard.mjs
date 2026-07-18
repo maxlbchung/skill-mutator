@@ -9,7 +9,7 @@
 // Anything else: exit silently (no opinion). This hook must never crash a tool call — every path is
 // wrapped, and unknown input allows by default.
 
-import { readStdin, discoverStores, runningRuns, loopProcesses } from "./lib.mjs";
+import { readStdin, discoverStores, runningRuns, storeLease } from "./lib.mjs";
 
 const decide = (decision, reason) => {
   console.log(JSON.stringify({
@@ -50,16 +50,19 @@ try {
     /git\s+clean\b[^\n]*-[a-z]*x/i.test(cmd); // git clean -x sweeps gitignored data/ wholesale
   if (deleteVerb && storeTarget) {
     const stores = discoverStores();
+    // Lease first: the worker heartbeats it every 5s, so a fresh lease = a run is writing RIGHT NOW.
+    // (Process listing is slow and misses wedged/orphaned cases — don't rely on it here.)
+    const lease = stores.map((s) => ({ store: s, l: storeLease(s) })).find((x) => x.l);
+    if (lease) {
+      decide("deny",
+        `A worker is ACTIVE (${lease.l.kind ?? "run"} ${lease.l.run_id ?? ""}, PID ${lease.l.pid ?? "?"}, ` +
+        `lease heartbeat ${Math.round(lease.l.ageMs / 1000)}s ago) and is writing these stores. ` +
+        "Stop it first (dashboard POST /api/control {action:'stop', runId}) — deleting under it corrupts the run.");
+    }
     const rows = stores.flatMap((s) => runningRuns(s));
     if (rows.length) {
-      const procs = await loopProcesses(4000);
-      if (procs.length) {
-        decide("deny",
-          `A run is ACTIVE (run ${rows[0].id}, loop PID ${procs[0].pid}) and is writing these stores. ` +
-          "Stop it first (dashboard POST /api/control {action:'stop', runId}) — deleting under it corrupts the run.");
-      }
       decide("ask",
-        `DB rows claim run ${rows[0].id} is 'running' (probably a crashed loop — no live process found). ` +
+        `DB rows claim run ${rows[0].id} is 'running' but no fresh work lease exists (crashed or wedged loop). ` +
         "Deleting stores discards resumable state (content-addressed evals + genome lineage). Proceed?");
     }
     decide("ask",

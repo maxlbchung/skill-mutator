@@ -44,6 +44,7 @@ export async function render(root, ctx) {
       el("div", { class: "sub" }, "Open a run on the Dashboard, start a new mutation, or delete a finished run.")),
     el("div", { class: "hm-head-actions" },
       storePicker(ctx),
+      newDbButton(ctx),
       seg,
       el("button", { class: "btn-primary", onclick: () => openLaunchDrawer(ctx) }, "▶ New run"))));
 
@@ -78,7 +79,7 @@ export async function render(root, ctx) {
 export function tick(ctx) {
   const root = $("#page-root");
   if (!root || !root.querySelector(".home-manage")) return;
-  if (root.querySelector(".rn-input")) return; // a name is being edited — don't yank the input mid-typing
+  if (root.querySelector(".rn-input")) return; // a name / new-db name is being edited — don't yank the input mid-typing
   if (sigOf(ctx) === _sig) return;
   render(root, ctx);
 }
@@ -98,6 +99,42 @@ function storePicker(ctx) {
     summarize: () => `📁 ${active.label}${active.running ? " ●" : ""}`,
     onChange: () => {},
   }));
+}
+
+// "＋ database" — create a fresh, empty store at data/<name>/ (POST /api/store/create initializes the
+// db and switches the served store to it). Two-state control (button ⇄ inline input), no native
+// prompt — matching the two-click delete pattern.
+function newDbButton(ctx) {
+  const wrap = el("span", { class: "hm-newdb" });
+  const button = el("button", { class: "btn-ghost sm", title: "create a new database under data/<name>/ and switch to it" }, "＋ database");
+  const showForm = () => {
+    const input = el("input", { class: "rn-input", placeholder: "database name", spellcheck: "false" });
+    const err = el("span", { class: "hm-newdb-err" });
+    const collapse = () => { wrap.innerHTML = ""; wrap.append(button); };
+    const create = async () => {
+      const name = input.value.trim();
+      if (!name) { input.focus(); return; }
+      err.textContent = "";
+      try {
+        const res = await apiPost("/api/store/create", { name });
+        if (!res.ok) { err.textContent = "✗ " + (res.error || "failed"); return; }
+        await ctx.setStore(res.path); // server already switched — this resets the selection + re-renders
+      } catch (e) { err.textContent = "✗ " + (e?.message || e); }
+    };
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") create();
+      else if (e.key === "Escape") collapse();
+    });
+    wrap.innerHTML = "";
+    wrap.append(input,
+      el("button", { class: "btn-primary sm", onclick: create }, "Create"),
+      el("button", { class: "btn-ghost sm", onclick: collapse }, "Cancel"),
+      err);
+    input.focus();
+  };
+  button.onclick = showForm;
+  wrap.append(button);
+  return wrap;
 }
 
 function skillCard(s, ctx, h, drawers) {

@@ -1,0 +1,611 @@
+{
+ "benchmark": "spider",
+ "suites": {
+  "spider-train-medium": [
+   {
+    "id": "c2d0a59f3aa8",
+    "sha": "e919d8a0501d",
+    "db_id": "world_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "83508fb71270",
+    "sha": "4ea56e1ac420",
+    "db_id": "world_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "df302e56bb17",
+    "sha": "39a40ca496f9",
+    "db_id": "car_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "c3b3f34251de",
+    "sha": "6b3244b57328",
+    "db_id": "battle_death",
+    "hardness": "extra"
+   },
+   {
+    "id": "b3fb11e79655",
+    "sha": "bb162cca80d9",
+    "db_id": "world_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "23eb466e3aea",
+    "sha": "08ed7d73ea60",
+    "db_id": "dog_kennels",
+    "hardness": "extra"
+   },
+   {
+    "id": "e97b3214a38f",
+    "sha": "2794ccde9da1",
+    "db_id": "student_transcripts_tracking",
+    "hardness": "extra"
+   },
+   {
+    "id": "9c26042f5b3a",
+    "sha": "f55dcf0a7a42",
+    "db_id": "flight_2",
+    "hardness": "extra"
+   },
+   {
+    "id": "64729957f18c",
+    "sha": "7598c0867bd4",
+    "db_id": "flight_2",
+    "hardness": "extra"
+   },
+   {
+    "id": "becef0eea800",
+    "sha": "4a1fe9380638",
+    "db_id": "flight_2",
+    "hardness": "extra"
+   },
+   {
+    "id": "35fa7998e429",
+    "sha": "faefd5346ed9",
+    "db_id": "concert_singer",
+    "hardness": "extra"
+   },
+   {
+    "id": "d6aabde6d2d7",
+    "sha": "60eb713a33bd",
+    "db_id": "flight_2",
+    "hardness": "extra"
+   },
+   {
+    "id": "acb87dbd8a1b",
+    "sha": "71851c98af8d",
+    "db_id": "car_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "830ff765a1f1",
+    "sha": "6cedffe9cfee",
+    "db_id": "world_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "5712f7130600",
+    "sha": "1cef09c966df",
+    "db_id": "world_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "bc34c8d163c8",
+    "sha": "566af66c08a8",
+    "db_id": "dog_kennels",
+    "hardness": "extra"
+   },
+   {
+    "id": "4142e8f36d55",
+    "sha": "8d2b3f3a5991",
+    "db_id": "museum_visit",
+    "hardness": "extra"
+   },
+   {
+    "id": "72414d193e2f",
+    "sha": "90512bbb0b29",
+    "db_id": "car_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "569a9d7e7d97",
+    "sha": "67f857ffca1e",
+    "db_id": "pets_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "8e224688d5be",
+    "sha": "343d6571bf43",
+    "db_id": "museum_visit",
+    "hardness": "extra"
+   }
+  ],
+  "spider-val-medium": [
+   {
+    "id": "b3cc70249192",
+    "sha": "08eaca05b3a6",
+    "db_id": "pets_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "e6acc7cae304",
+    "sha": "be5ce58aacac",
+    "db_id": "cre_Doc_Template_Mgt",
+    "hardness": "extra"
+   },
+   {
+    "id": "b87a98c92540",
+    "sha": "29bfab86b2b8",
+    "db_id": "world_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "986b38c2ebe3",
+    "sha": "cddc8dece92b",
+    "db_id": "employee_hire_evaluation",
+    "hardness": "extra"
+   },
+   {
+    "id": "739d10e2809d",
+    "sha": "f4cc182915c8",
+    "db_id": "car_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "e8d687311a7e",
+    "sha": "6c3824b8f091",
+    "db_id": "car_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "e20c0f317cda",
+    "sha": "9ba48e311b26",
+    "db_id": "dog_kennels",
+    "hardness": "extra"
+   },
+   {
+    "id": "a10a981db89e",
+    "sha": "3eae63077264",
+    "db_id": "car_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "04b2f71bba11",
+    "sha": "333e25d53120",
+    "db_id": "student_transcripts_tracking",
+    "hardness": "extra"
+   },
+   {
+    "id": "493f969da722",
+    "sha": "7751dcc9d8b7",
+    "db_id": "cre_Doc_Template_Mgt",
+    "hardness": "extra"
+   },
+   {
+    "id": "576ee374c03a",
+    "sha": "a6155cce3ffc",
+    "db_id": "car_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "52072003b6f8",
+    "sha": "37bbc19b2e45",
+    "db_id": "flight_2",
+    "hardness": "extra"
+   },
+   {
+    "id": "c81c2f92dec9",
+    "sha": "68a7e6d98884",
+    "db_id": "car_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "da1d7339a8a6",
+    "sha": "642ef7aa0804",
+    "db_id": "world_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "da37356f7066",
+    "sha": "70cb8eb609c8",
+    "db_id": "dog_kennels",
+    "hardness": "extra"
+   },
+   {
+    "id": "133c4eacadcb",
+    "sha": "69a6abab8fd2",
+    "db_id": "dog_kennels",
+    "hardness": "extra"
+   },
+   {
+    "id": "17674883203c",
+    "sha": "3319c29f45f9",
+    "db_id": "dog_kennels",
+    "hardness": "extra"
+   },
+   {
+    "id": "191dac60a476",
+    "sha": "248c40ddcd56",
+    "db_id": "cre_Doc_Template_Mgt",
+    "hardness": "extra"
+   },
+   {
+    "id": "7d5da68d1d89",
+    "sha": "c120a7b6f6eb",
+    "db_id": "student_transcripts_tracking",
+    "hardness": "extra"
+   },
+   {
+    "id": "0ec9c6149e63",
+    "sha": "19a23161ca96",
+    "db_id": "flight_2",
+    "hardness": "extra"
+   }
+  ],
+  "spider-test-medium": [
+   {
+    "id": "bf9b29813650",
+    "sha": "4ac9b2560ce1",
+    "db_id": "world_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "63d5779bfea3",
+    "sha": "876a91f481cf",
+    "db_id": "world_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "04b1c99646aa",
+    "sha": "a2eb3dc91918",
+    "db_id": "world_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "1318e4b111a0",
+    "sha": "294ac048336c",
+    "db_id": "tvshow",
+    "hardness": "extra"
+   },
+   {
+    "id": "853617f19402",
+    "sha": "5e713588942c",
+    "db_id": "car_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "5e372f4ce3c3",
+    "sha": "416ed0f6af06",
+    "db_id": "dog_kennels",
+    "hardness": "extra"
+   },
+   {
+    "id": "0258c5a3b4b7",
+    "sha": "b71894d8aa19",
+    "db_id": "cre_Doc_Template_Mgt",
+    "hardness": "extra"
+   },
+   {
+    "id": "70d5dc95c8eb",
+    "sha": "0e645dae6aaa",
+    "db_id": "voter_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "8a83b206b62e",
+    "sha": "71799c711935",
+    "db_id": "student_transcripts_tracking",
+    "hardness": "extra"
+   },
+   {
+    "id": "ddff0872da15",
+    "sha": "b35f30e646fc",
+    "db_id": "student_transcripts_tracking",
+    "hardness": "extra"
+   },
+   {
+    "id": "ed43a7f6f519",
+    "sha": "a6d7ea17a748",
+    "db_id": "pets_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "47684dab10aa",
+    "sha": "97f0e1cfd662",
+    "db_id": "dog_kennels",
+    "hardness": "extra"
+   },
+   {
+    "id": "e8378c93c804",
+    "sha": "ed9d2b376048",
+    "db_id": "car_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "ba0b9eeaf4e8",
+    "sha": "61bdad184771",
+    "db_id": "pets_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "c3132b5d5a5f",
+    "sha": "bd94dc01c1e9",
+    "db_id": "world_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "8e8cb87ade51",
+    "sha": "d65c6186bce9",
+    "db_id": "flight_2",
+    "hardness": "extra"
+   },
+   {
+    "id": "ffeb80b063dc",
+    "sha": "37272294519e",
+    "db_id": "world_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "61bdb63ca988",
+    "sha": "96de9be908e2",
+    "db_id": "student_transcripts_tracking",
+    "hardness": "extra"
+   },
+   {
+    "id": "93c445fb2573",
+    "sha": "eb887ac6568e",
+    "db_id": "world_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "ef90069072f2",
+    "sha": "c0caf34316c2",
+    "db_id": "world_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "71ee350655c6",
+    "sha": "fbff741b81dd",
+    "db_id": "concert_singer",
+    "hardness": "extra"
+   },
+   {
+    "id": "c75d4e00a5e7",
+    "sha": "56966f12b025",
+    "db_id": "network_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "553fd1c95aff",
+    "sha": "f7cee17942d1",
+    "db_id": "dog_kennels",
+    "hardness": "extra"
+   },
+   {
+    "id": "0ef74011dd27",
+    "sha": "27ba95b18801",
+    "db_id": "dog_kennels",
+    "hardness": "extra"
+   },
+   {
+    "id": "a8fa7467e4b3",
+    "sha": "ce93fe18b600",
+    "db_id": "battle_death",
+    "hardness": "extra"
+   },
+   {
+    "id": "bf71cfb69862",
+    "sha": "7a5bfdffc45a",
+    "db_id": "student_transcripts_tracking",
+    "hardness": "extra"
+   },
+   {
+    "id": "995e7b011f78",
+    "sha": "8576a8c06ec9",
+    "db_id": "flight_2",
+    "hardness": "extra"
+   },
+   {
+    "id": "34d614be7ac3",
+    "sha": "e049068f6bbe",
+    "db_id": "dog_kennels",
+    "hardness": "extra"
+   },
+   {
+    "id": "2e5b8448aa86",
+    "sha": "cc5fb99f2ec6",
+    "db_id": "car_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "ab95f0761e45",
+    "sha": "dc5421390882",
+    "db_id": "flight_2",
+    "hardness": "extra"
+   },
+   {
+    "id": "7f466b02220a",
+    "sha": "02a57c3f7dd4",
+    "db_id": "pets_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "ee8e6ed8bf71",
+    "sha": "da927247ff20",
+    "db_id": "student_transcripts_tracking",
+    "hardness": "extra"
+   },
+   {
+    "id": "e55ea7c8e1f7",
+    "sha": "c53155d3de7e",
+    "db_id": "car_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "b183f4cdb638",
+    "sha": "1ffe20708a3e",
+    "db_id": "network_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "dc086a065312",
+    "sha": "87639f5358ee",
+    "db_id": "dog_kennels",
+    "hardness": "extra"
+   },
+   {
+    "id": "9a675e7af4a9",
+    "sha": "4e76ed19af82",
+    "db_id": "employee_hire_evaluation",
+    "hardness": "extra"
+   },
+   {
+    "id": "a30ec1555e04",
+    "sha": "32d872ed85ab",
+    "db_id": "cre_Doc_Template_Mgt",
+    "hardness": "extra"
+   },
+   {
+    "id": "858ea17aa8d3",
+    "sha": "040bc7c16f9a",
+    "db_id": "concert_singer",
+    "hardness": "extra"
+   },
+   {
+    "id": "06e4edf787f2",
+    "sha": "a88644bc20be",
+    "db_id": "car_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "7a3e081578b0",
+    "sha": "7a0a75a789e8",
+    "db_id": "dog_kennels",
+    "hardness": "extra"
+   },
+   {
+    "id": "1ebd1430d147",
+    "sha": "9309cd2de14f",
+    "db_id": "network_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "45f4ee859933",
+    "sha": "862c0d25fb9e",
+    "db_id": "world_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "524a7c3e3140",
+    "sha": "7629e569af26",
+    "db_id": "student_transcripts_tracking",
+    "hardness": "extra"
+   },
+   {
+    "id": "86c994c9c0a4",
+    "sha": "18c6e6c71bd8",
+    "db_id": "car_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "5800c5d2c7a0",
+    "sha": "b554446f7441",
+    "db_id": "pets_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "c228b0cba800",
+    "sha": "3dc742d6c961",
+    "db_id": "student_transcripts_tracking",
+    "hardness": "extra"
+   },
+   {
+    "id": "5f55ad1bac9b",
+    "sha": "f6d2df1dac18",
+    "db_id": "student_transcripts_tracking",
+    "hardness": "extra"
+   },
+   {
+    "id": "12e78db49bb9",
+    "sha": "35f02737a151",
+    "db_id": "world_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "d9d7fadac90d",
+    "sha": "5cb9037263b4",
+    "db_id": "dog_kennels",
+    "hardness": "extra"
+   },
+   {
+    "id": "28fef2591f38",
+    "sha": "9cab1e8d56e0",
+    "db_id": "flight_2",
+    "hardness": "extra"
+   },
+   {
+    "id": "b5d46088b4bf",
+    "sha": "24e34d72bed6",
+    "db_id": "museum_visit",
+    "hardness": "extra"
+   },
+   {
+    "id": "2150d6e0ca05",
+    "sha": "1a630c156f58",
+    "db_id": "flight_2",
+    "hardness": "extra"
+   },
+   {
+    "id": "f1903bf78667",
+    "sha": "44063bfe0210",
+    "db_id": "flight_2",
+    "hardness": "extra"
+   },
+   {
+    "id": "824118d2d5fc",
+    "sha": "882360270a08",
+    "db_id": "world_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "db5d8741541d",
+    "sha": "6d869cbc449c",
+    "db_id": "dog_kennels",
+    "hardness": "extra"
+   },
+   {
+    "id": "baa3bd32e8df",
+    "sha": "64a88519cd10",
+    "db_id": "world_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "872125215c4b",
+    "sha": "373a8ccf57a4",
+    "db_id": "voter_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "066a73a27a09",
+    "sha": "2e4e05450fbc",
+    "db_id": "world_1",
+    "hardness": "extra"
+   },
+   {
+    "id": "7de50277bca3",
+    "sha": "dd91900d0420",
+    "db_id": "museum_visit",
+    "hardness": "extra"
+   },
+   {
+    "id": "87e7338a717e",
+    "sha": "1af5a8cb3b8f",
+    "db_id": "flight_2",
+    "hardness": "extra"
+   }
+  ]
+ }
+}

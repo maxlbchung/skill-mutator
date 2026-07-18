@@ -4,8 +4,9 @@
 //
 //   node .claude/skills/db-and-artifacts/scripts/query.mjs "SELECT id,status FROM runs" [--db <path>]
 //
-// Default store: ./data/mutator.db if present, else the most recently modified mutator.db found
-// under the project (root, runs/*, direct child dirs). Output: one JSON object per row.
+// Default store: config.json "dataDir" (the active store) if set, else ./data/mutator.db, else the
+// most recently modified mutator.db found under the project (root, data/*, runs/*, direct child
+// dirs). Output: one JSON object per row.
 // Only SELECT / WITH / PRAGMA / EXPLAIN are accepted — writes belong to the loop alone.
 
 import fs from "node:fs";
@@ -30,11 +31,19 @@ if (!/^\s*(select|with|pragma|explain)\b/i.test(sql)) {
 }
 
 function discover() {
+  // The configured active store wins outright — data/ is a container of stores.
+  try {
+    const dataDir = JSON.parse(fs.readFileSync(path.join(ROOT, "config.json"), "utf-8")).dataDir;
+    if (dataDir) {
+      const p = path.resolve(ROOT, dataDir, "mutator.db");
+      if (fs.statSync(p).isFile()) return p;
+    }
+  } catch {}
   const found = [];
   const add = (p) => { try { if (fs.statSync(p).isFile()) found.push({ p, m: fs.statSync(p).mtimeMs }); } catch {} };
   add(path.join(ROOT, "data", "mutator.db"));
   add(path.join(ROOT, "mutator.db"));
-  for (const parent of [ROOT, path.join(ROOT, "runs")]) {
+  for (const parent of [ROOT, path.join(ROOT, "data"), path.join(ROOT, "runs")]) {
     let entries = [];
     try { entries = fs.readdirSync(parent, { withFileTypes: true }); } catch {}
     for (const e of entries) {

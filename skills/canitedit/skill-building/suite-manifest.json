@@ -1,0 +1,552 @@
+{
+ "benchmark": "canitedit",
+ "suites": {
+  "cie-train-medium": [
+   {
+    "id": "106",
+    "sha": "0cad6d626105",
+    "before_pass_rate": 0.0
+   },
+   {
+    "id": "51",
+    "sha": "a54c5f704ed4",
+    "before_pass_rate": 0.0
+   },
+   {
+    "id": "3",
+    "sha": "7ba248f5afb7",
+    "before_pass_rate": 0.333
+   },
+   {
+    "id": "103",
+    "sha": "0419851f2642",
+    "before_pass_rate": 0.35
+   },
+   {
+    "id": "10",
+    "sha": "f13bd532b8f9",
+    "before_pass_rate": 0.5
+   },
+   {
+    "id": "65",
+    "sha": "61df615db38c",
+    "before_pass_rate": 0.6
+   },
+   {
+    "id": "86",
+    "sha": "da6bbaa6b38d",
+    "before_pass_rate": 0.625
+   },
+   {
+    "id": "46",
+    "sha": "4e956eee300f",
+    "before_pass_rate": 0.667
+   },
+   {
+    "id": "4",
+    "sha": "20e8aed17db5",
+    "before_pass_rate": 0.75
+   },
+   {
+    "id": "13",
+    "sha": "15e270c4e81f",
+    "before_pass_rate": 0.8
+   },
+   {
+    "id": "60",
+    "sha": "a6666ec9efd4",
+    "before_pass_rate": 0.833
+   }
+  ],
+  "cie-train-small": [
+   {
+    "id": "106",
+    "sha": "0cad6d626105",
+    "before_pass_rate": 0.0
+   },
+   {
+    "id": "51",
+    "sha": "a54c5f704ed4",
+    "before_pass_rate": 0.0
+   },
+   {
+    "id": "3",
+    "sha": "7ba248f5afb7",
+    "before_pass_rate": 0.333
+   },
+   {
+    "id": "103",
+    "sha": "0419851f2642",
+    "before_pass_rate": 0.35
+   },
+   {
+    "id": "10",
+    "sha": "f13bd532b8f9",
+    "before_pass_rate": 0.5
+   },
+   {
+    "id": "65",
+    "sha": "61df615db38c",
+    "before_pass_rate": 0.6
+   },
+   {
+    "id": "86",
+    "sha": "da6bbaa6b38d",
+    "before_pass_rate": 0.625
+   },
+   {
+    "id": "46",
+    "sha": "4e956eee300f",
+    "before_pass_rate": 0.667
+   },
+   {
+    "id": "4",
+    "sha": "20e8aed17db5",
+    "before_pass_rate": 0.75
+   },
+   {
+    "id": "13",
+    "sha": "15e270c4e81f",
+    "before_pass_rate": 0.8
+   }
+  ],
+  "cie-val-medium": [
+   {
+    "id": "53",
+    "sha": "cb2cdd737781",
+    "before_pass_rate": 0.0
+   },
+   {
+    "id": "102",
+    "sha": "4fc7773a907f",
+    "before_pass_rate": 0.0
+   },
+   {
+    "id": "119",
+    "sha": "8ee1860cf5ab",
+    "before_pass_rate": 0.333
+   },
+   {
+    "id": "107",
+    "sha": "fb62416afe32",
+    "before_pass_rate": 0.5
+   },
+   {
+    "id": "49",
+    "sha": "6e2a8b012649",
+    "before_pass_rate": 0.526
+   },
+   {
+    "id": "54",
+    "sha": "25b354e31b63",
+    "before_pass_rate": 0.625
+   },
+   {
+    "id": "55",
+    "sha": "95e48046bf6d",
+    "before_pass_rate": 0.667
+   },
+   {
+    "id": "80",
+    "sha": "58540763dd11",
+    "before_pass_rate": 0.7
+   },
+   {
+    "id": "117",
+    "sha": "2d3c5558c4d9",
+    "before_pass_rate": 0.786
+   },
+   {
+    "id": "120",
+    "sha": "5bd43b5742e8",
+    "before_pass_rate": 0.8
+   },
+   {
+    "id": "9",
+    "sha": "b18a1c841442",
+    "before_pass_rate": 0.833
+   }
+  ],
+  "cie-val-small": [
+   {
+    "id": "53",
+    "sha": "cb2cdd737781",
+    "before_pass_rate": 0.0
+   },
+   {
+    "id": "102",
+    "sha": "4fc7773a907f",
+    "before_pass_rate": 0.0
+   },
+   {
+    "id": "119",
+    "sha": "8ee1860cf5ab",
+    "before_pass_rate": 0.333
+   },
+   {
+    "id": "107",
+    "sha": "fb62416afe32",
+    "before_pass_rate": 0.5
+   },
+   {
+    "id": "49",
+    "sha": "6e2a8b012649",
+    "before_pass_rate": 0.526
+   },
+   {
+    "id": "54",
+    "sha": "25b354e31b63",
+    "before_pass_rate": 0.625
+   },
+   {
+    "id": "55",
+    "sha": "95e48046bf6d",
+    "before_pass_rate": 0.667
+   },
+   {
+    "id": "80",
+    "sha": "58540763dd11",
+    "before_pass_rate": 0.7
+   },
+   {
+    "id": "117",
+    "sha": "2d3c5558c4d9",
+    "before_pass_rate": 0.786
+   },
+   {
+    "id": "120",
+    "sha": "5bd43b5742e8",
+    "before_pass_rate": 0.8
+   }
+  ],
+  "cie-test-medium": [
+   {
+    "id": "92",
+    "sha": "b821a716e9fd",
+    "before_pass_rate": 0.0
+   },
+   {
+    "id": "70",
+    "sha": "0204d7fab0a1",
+    "before_pass_rate": 0.0
+   },
+   {
+    "id": "71",
+    "sha": "f817029e9931",
+    "before_pass_rate": 0.0
+   },
+   {
+    "id": "40",
+    "sha": "8423766691f9",
+    "before_pass_rate": 0.0
+   },
+   {
+    "id": "36",
+    "sha": "9b9e401cfe59",
+    "before_pass_rate": 0.0
+   },
+   {
+    "id": "23",
+    "sha": "1e2f9caef7e0",
+    "before_pass_rate": 0.0
+   },
+   {
+    "id": "114",
+    "sha": "a24611343ca7",
+    "before_pass_rate": 0.0
+   },
+   {
+    "id": "34",
+    "sha": "ed4ddbabfd2c",
+    "before_pass_rate": 0.0
+   },
+   {
+    "id": "68",
+    "sha": "e67e0826cf61",
+    "before_pass_rate": 0.0
+   },
+   {
+    "id": "72",
+    "sha": "fb2aafe1b6cc",
+    "before_pass_rate": 0.0
+   },
+   {
+    "id": "16",
+    "sha": "9af6be0b757c",
+    "before_pass_rate": 0.107
+   },
+   {
+    "id": "18",
+    "sha": "6fedd8ee35a6",
+    "before_pass_rate": 0.182
+   },
+   {
+    "id": "90",
+    "sha": "cf17dabc31f1",
+    "before_pass_rate": 0.25
+   },
+   {
+    "id": "7",
+    "sha": "2636a4d31913",
+    "before_pass_rate": 0.333
+   },
+   {
+    "id": "99",
+    "sha": "b4c13b99e0e5",
+    "before_pass_rate": 0.4
+   },
+   {
+    "id": "31",
+    "sha": "d25dda571e85",
+    "before_pass_rate": 0.438
+   },
+   {
+    "id": "19",
+    "sha": "f7d663086da3",
+    "before_pass_rate": 0.458
+   },
+   {
+    "id": "24",
+    "sha": "1c5fa4e27a3c",
+    "before_pass_rate": 0.462
+   },
+   {
+    "id": "85",
+    "sha": "c89202fd9cfe",
+    "before_pass_rate": 0.5
+   },
+   {
+    "id": "28",
+    "sha": "8c9706b8a682",
+    "before_pass_rate": 0.5
+   },
+   {
+    "id": "6",
+    "sha": "4755c25f2aa9",
+    "before_pass_rate": 0.529
+   },
+   {
+    "id": "2",
+    "sha": "c01ca0b69b6d",
+    "before_pass_rate": 0.615
+   },
+   {
+    "id": "20",
+    "sha": "cca1b0c977dd",
+    "before_pass_rate": 0.625
+   },
+   {
+    "id": "104",
+    "sha": "03b050a09585",
+    "before_pass_rate": 0.667
+   },
+   {
+    "id": "11",
+    "sha": "c2ab69fc7b4b",
+    "before_pass_rate": 0.667
+   },
+   {
+    "id": "45",
+    "sha": "e170350370e3",
+    "before_pass_rate": 0.7
+   },
+   {
+    "id": "89",
+    "sha": "747a5c98c19e",
+    "before_pass_rate": 0.714
+   },
+   {
+    "id": "12",
+    "sha": "28283981d1d2",
+    "before_pass_rate": 0.727
+   },
+   {
+    "id": "77",
+    "sha": "63114d392d55",
+    "before_pass_rate": 0.75
+   },
+   {
+    "id": "63",
+    "sha": "8d4c25c943fc",
+    "before_pass_rate": 0.778
+   },
+   {
+    "id": "111",
+    "sha": "2dec13bcd22f",
+    "before_pass_rate": 0.854
+   },
+   {
+    "id": "81",
+    "sha": "d090d0fcaa4f",
+    "before_pass_rate": 0.857
+   },
+   {
+    "id": "76",
+    "sha": "1634d5f47091",
+    "before_pass_rate": 0.917
+   },
+   {
+    "id": "73",
+    "sha": "b083e2c84bc2",
+    "before_pass_rate": 0.929
+   },
+   {
+    "id": "79",
+    "sha": "50c60924c6c1",
+    "before_pass_rate": 0.944
+   }
+  ],
+  "cie-test-small": [
+   {
+    "id": "92",
+    "sha": "b821a716e9fd",
+    "before_pass_rate": 0.0
+   },
+   {
+    "id": "70",
+    "sha": "0204d7fab0a1",
+    "before_pass_rate": 0.0
+   },
+   {
+    "id": "71",
+    "sha": "f817029e9931",
+    "before_pass_rate": 0.0
+   },
+   {
+    "id": "40",
+    "sha": "8423766691f9",
+    "before_pass_rate": 0.0
+   },
+   {
+    "id": "36",
+    "sha": "9b9e401cfe59",
+    "before_pass_rate": 0.0
+   },
+   {
+    "id": "23",
+    "sha": "1e2f9caef7e0",
+    "before_pass_rate": 0.0
+   },
+   {
+    "id": "34",
+    "sha": "ed4ddbabfd2c",
+    "before_pass_rate": 0.0
+   },
+   {
+    "id": "68",
+    "sha": "e67e0826cf61",
+    "before_pass_rate": 0.0
+   },
+   {
+    "id": "72",
+    "sha": "fb2aafe1b6cc",
+    "before_pass_rate": 0.0
+   },
+   {
+    "id": "16",
+    "sha": "9af6be0b757c",
+    "before_pass_rate": 0.107
+   },
+   {
+    "id": "18",
+    "sha": "6fedd8ee35a6",
+    "before_pass_rate": 0.182
+   },
+   {
+    "id": "90",
+    "sha": "cf17dabc31f1",
+    "before_pass_rate": 0.25
+   },
+   {
+    "id": "99",
+    "sha": "b4c13b99e0e5",
+    "before_pass_rate": 0.4
+   },
+   {
+    "id": "31",
+    "sha": "d25dda571e85",
+    "before_pass_rate": 0.438
+   },
+   {
+    "id": "19",
+    "sha": "f7d663086da3",
+    "before_pass_rate": 0.458
+   },
+   {
+    "id": "24",
+    "sha": "1c5fa4e27a3c",
+    "before_pass_rate": 0.462
+   },
+   {
+    "id": "85",
+    "sha": "c89202fd9cfe",
+    "before_pass_rate": 0.5
+   },
+   {
+    "id": "28",
+    "sha": "8c9706b8a682",
+    "before_pass_rate": 0.5
+   },
+   {
+    "id": "2",
+    "sha": "c01ca0b69b6d",
+    "before_pass_rate": 0.615
+   },
+   {
+    "id": "20",
+    "sha": "cca1b0c977dd",
+    "before_pass_rate": 0.625
+   },
+   {
+    "id": "104",
+    "sha": "03b050a09585",
+    "before_pass_rate": 0.667
+   },
+   {
+    "id": "11",
+    "sha": "c2ab69fc7b4b",
+    "before_pass_rate": 0.667
+   },
+   {
+    "id": "45",
+    "sha": "e170350370e3",
+    "before_pass_rate": 0.7
+   },
+   {
+    "id": "89",
+    "sha": "747a5c98c19e",
+    "before_pass_rate": 0.714
+   },
+   {
+    "id": "77",
+    "sha": "63114d392d55",
+    "before_pass_rate": 0.75
+   },
+   {
+    "id": "63",
+    "sha": "8d4c25c943fc",
+    "before_pass_rate": 0.778
+   },
+   {
+    "id": "111",
+    "sha": "2dec13bcd22f",
+    "before_pass_rate": 0.854
+   },
+   {
+    "id": "81",
+    "sha": "d090d0fcaa4f",
+    "before_pass_rate": 0.857
+   },
+   {
+    "id": "76",
+    "sha": "1634d5f47091",
+    "before_pass_rate": 0.917
+   },
+   {
+    "id": "73",
+    "sha": "b083e2c84bc2",
+    "before_pass_rate": 0.929
+   }
+  ]
+ }
+}

@@ -11,7 +11,9 @@ description: Query mutator.db (runs, attempts, evaluations, cells, tests, genome
 node .claude/skills/db-and-artifacts/scripts/query.mjs "SELECT id, status, suite FROM runs" [--db runs/exp1/mutator.db]
 ```
 
-JSON per row; defaults to `data/mutator.db`, else the newest `mutator.db` under the project.
+JSON per row; defaults to the active store named by config.json `dataDir` (data/ is a CONTAINER
+of stores — `data/suites-v2/` active, `data/legacy/` the pre-2026-07-16 view-only archive), else
+the newest `mutator.db` under the project.
 It refuses non-SELECT statements on purpose: **the loop is the single writer**. Never write to the
 DB from ad-hoc scripts — if state must change, it happens through the loop or the server's
 `/api/control` (round caps).
@@ -66,10 +68,12 @@ SELECT task, replicate, excerpt FROM excerpts WHERE eval_id = '<eid>';
 SELECT round, note FROM attempts WHERE run_id = '<id>' AND eval IS NULL AND round > 0;
 ```
 
-## On-disk layout (per `--data-dir`, default `./data`)
+## On-disk layout (per store; `data/` is a container — active store via config.json `dataDir`)
 
 ```
 mutator.db                       the index (WAL — -wal/-shm siblings are normal, leave them)
+                                 evaluations.artifacts_dir is STORE-RELATIVE since 2026-07-18:
+                                 resolve via db.resolveArtifacts(), never join it to cwd
 genomes/<64-hex-hash>/           immutable skill snapshots — NEVER edit (hashTree(dir)==hash;
                                  dedup/resume/diff/lineage all depend on it)
 evals/<hash16>__<suite>[__model]/  per-evaluation cell artifacts:

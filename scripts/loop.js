@@ -10,10 +10,11 @@
 //             TRAINING to produce the mutator's evidence + the headline curve. The composite is
 //             AVERAGED across the models (composite_m = eval_m - wCost·cost_m/seedCost_m -
 //             wSteps·steps_m/seedSteps_m, normalized per model). KEEP unless the AVERAGE composite is
-//             DECISIVELY worse — the lenient gate threshold is minImprovement − gateZ·SE of the PAIRED
-//             per-task composite deltas vs the incumbent (pipeline §2 flipped lenient, July 2026),
-//             evaluated on the VALIDATION suite — so a statistical tie is kept and only a change clearly
-//             below the incumbent is REJECTED. A rejected change is discarded and logged; the next round
+//             DECISIVELY worse — the lenient gate threshold is minImprovement − t(df)·SE of the PAIRED
+//             per-task composite deltas vs the incumbent (pipeline §2 flipped lenient July 2026,
+//             pooled July 2026: SE is a run-pooled robust estimate and t(df) converges to gateZ as
+//             pooled df accumulate), evaluated on the VALIDATION suite — so a statistical tie is kept
+//             and only a change clearly below the incumbent is REJECTED. A rejected change is discarded and logged; the next round
 //             mutates the LAST KEPT incumbent again. Test is never auto-run — it's measured on demand
 //             (dashboard "Run test").
 //
@@ -62,6 +63,7 @@ import { defaultCompositeFrom, canonicalize, activeMetrics, maximizeSentence, pr
 import { getStrategy, DEFAULT_STRATEGY, validateStrategyOptions } from "./strategies/index.js";
 import { buildAgentFingerprint, mutatorAgentFingerprint, evaluatorProtocolHash, optimizerProtocolHash, suiteContentHash, stableJson, sha256 } from "./identity.js";
 import { championAttempt } from "./champion.js";
+import { pooledPaired, tMultiplier } from "./strategies/noise.js";
 import { validateLoadedSuite } from "./suite-contract.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -566,9 +568,10 @@ export async function runLoop() {
   const weights = { wCost: Number(arg("--w-cost", cfg.score.wCost)), wSteps: Number(arg("--w-steps", cfg.score.wSteps)) };
   const minImprovement = Number(arg("--min-improvement", cfg.score.minImprovement));
   // Noise calibration for the lenient KEEP gate (pipeline §2): the mean PAIRED per-task composite
-  // delta must clear minImprovement − gateZ · SE(paired deltas) — ties are kept, only decisive
-  // losses rejected. 0 disables (raw minImprovement gate). Like minImprovement, NOT part of the run
-  // identity — it tunes acceptance, not what is being optimized.
+  // delta must clear minImprovement − t(df) · SE — ties are kept, only decisive losses rejected.
+  // SE/df pool the run's prior-round residuals (valNoisePool + noise.js) and t(df) converges to
+  // gateZ as they accumulate. 0 disables (raw minImprovement gate). Like minImprovement, NOT part
+  // of the run identity — it tunes acceptance, not what is being optimized.
   const gateZ = Number(arg("--gate-z", cfg.score.gateZ));
   // Meta-skill update cadence (pipeline §3): every N rounds rebuild the run's lessons from the full
   // attempt log into the briefing. 0 = off. (--distill-every is the accepted legacy spelling — never
@@ -648,21 +651,27 @@ export async function runLoop() {
   const runtimeCfg = { ...cfg, sandbox: sandboxMode, buildTimeoutMs, buildHeartbeatMs };
   const launcher = makeLauncher(runtimeCfg);
   const db = openDb(DB_PATH);
+  // --probe-identity: derive-and-report mode (the dashboard's zero-spend resume check). The process
+  // runs the exact startup path through deriveRunId — same bytes, fingerprints, and suite resolution
+  // as a real resume would see — prints one JSON line and exits before any run state is touched.
+  // No work lease (a probe must never contend with, or phantom-block, real work) and no orphan
+  // sweep (a probe has no right to kill anything).
+  const probeIdentity = hasArg("--probe-identity");
   const leaseOwner = `${process.pid}:${crypto.randomBytes(8).toString("hex")}`;
-  if (!db.acquireLease(WORK_LEASE_NAME, { owner: leaseOwner, pid: process.pid, runId: null, kind: "mutation", ttlMs: WORK_LEASE_TTL_MS })) {
+  if (!probeIdentity && !db.acquireLease(WORK_LEASE_NAME, { owner: leaseOwner, pid: process.pid, runId: null, kind: "mutation", ttlMs: WORK_LEASE_TTL_MS })) {
     const held = db.activeLease(WORK_LEASE_NAME, WORK_LEASE_TTL_MS);
     console.error(`another worker is active in this data store${held?.run_id ? ` (run ${held.run_id})` : ""}; refusing concurrent mutation/test work`);
     db.close();
     process.exitCode = 1;
     return;
   }
-  const leaseTimer = setInterval(() => { try { db.heartbeatLease(WORK_LEASE_NAME, leaseOwner); } catch {} }, 5000);
-  leaseTimer.unref?.();
+  const leaseTimer = probeIdentity ? null : setInterval(() => { try { db.heartbeatLease(WORK_LEASE_NAME, leaseOwner); } catch {} }, 5000);
+  leaseTimer?.unref?.();
   let leaseReleased = false;
   const releaseWorkLease = () => {
     if (leaseReleased) return;
     leaseReleased = true;
-    clearInterval(leaseTimer);
+    if (leaseTimer) clearInterval(leaseTimer);
     try { db.releaseLease(WORK_LEASE_NAME, leaseOwner); } catch {}
   };
   process.once("exit", releaseWorkLease);
@@ -673,8 +682,10 @@ export async function runLoop() {
   // clears anything that PREDATES this run — guards can't contain the past. FALLBACK: when the
   // guard is unavailable (SKILL_EVAL_JOBGUARD=0, no csc, compile failure) the ~30 s polling
   // watchdog takes over — detection instead of prevention, but never unprotected.
-  reapOrphans();
-  if (!jobGuardExe()) startReapWatchdog();
+  if (!probeIdentity) {
+    reapOrphans();
+    if (!jobGuardExe()) startReapWatchdog();
+  }
   const suite = resolveSuite(cfg, suiteArg);
   const val = resolveSuite(cfg, valArg);
   const holdout = holdoutArg ? resolveSuite(cfg, holdoutArg) : null;
@@ -795,7 +806,7 @@ export async function runLoop() {
 
   console.log(`skill mutator v4 — pluggable strategies + custom formula, self-contained (no skill-eval at runtime)`);
   console.log(`models=${models.join(", ")}${models.length > 1 ? " (gate = AVERAGE composite)" : ""} replicates=${replicates} rounds=${rounds} mutator=${mutatorModel} sandbox=${launcher.mode}`);
-  console.log(`strategy=${strategy.id}${Object.keys(strategyOpts).length ? ` ${JSON.stringify(strategyOpts)}` : ""}  formula: ${proseFor(formula)}  minImprovement=${minImprovement}  gateZ=${gateZ}${gateZ > 0 ? " (lenient: keep unless below minImprovement − gateZ·SE of paired per-task deltas)" : ""}${metaSkillEvery > 0 ? `  metaSkillEvery=${metaSkillEvery}` : ""}`);
+  console.log(`strategy=${strategy.id}${Object.keys(strategyOpts).length ? ` ${JSON.stringify(strategyOpts)}` : ""}  formula: ${proseFor(formula)}  minImprovement=${minImprovement}  gateZ=${gateZ}${gateZ > 0 ? " (lenient: keep unless below minImprovement − t·SE; SE pooled from the run's paired per-task residuals, t → gateZ as pooled df accumulate)" : ""}${metaSkillEvery > 0 ? `  metaSkillEvery=${metaSkillEvery}` : ""}`);
   console.log(`build budget: initial ${Math.round(buildTimeoutMs / 1000)}s, then heartbeat ${Math.round(buildHeartbeatMs / 1000)}s idle; mutate: initial ${Math.round(mutateTimeoutMs / 1000)}s, heartbeat ${Math.round(mutateHeartbeatMs / 1000)}s idle`);
   console.log(`suite=${suiteName}  validation suite=${valName} (auto-run each round — ranking + the KEEP/REJECT gate)${holdout ? `  test suite=${holdoutName} (NOT auto-run — test on demand from the dashboard)` : ""}${floor ? "  no-skill floor=on (report only)" : ""}`);
   console.log(solveEnabled
@@ -826,7 +837,7 @@ export async function runLoop() {
   // seed hash, so a scratch run never collides with (or resumes as) a normal run on the same skill.
   const seedHash = (scratch ? commitScratchSeed(skillDir) : commitGenome(skillDir)).hash;
   if (scratch) console.log(`scratch mode: seed = empty SKILL.md stub (${seedHash.slice(0, 12)}) — round 0 doubles as the no-skill baseline, floor off; the mutator authors the skill from round 1`);
-  db.insertGenome(seedHash, null);
+  if (!probeIdentity) db.insertGenome(seedHash, null);
   const execution = {
     version: 1,
     suiteHash: suite.contentHash,
@@ -857,6 +868,14 @@ export async function runLoop() {
     mutatorAgentFingerprint: mutatorAgentFingerprint(),
   };
   const runId = deriveRunId({ suite: suiteName, val: valName, holdout: holdoutName, models, replicates, weights, seedHash, nonce: runNonce, strategy: strategy.id, strategyOpts, formula, defaultFormula, execution });
+  if (probeIdentity) {
+    // One parseable line for the caller: the run id these exact bytes derive. Comparison and policy
+    // stay with the caller (server.js resume-identity probe) — this process only reports. Exit 0
+    // either way; an early death upstream (bad suite, missing genome) simply yields no JSON line.
+    console.log(JSON.stringify({ probeIdentity: { derivedRunId: runId } }));
+    db.close();
+    return;
+  }
   if (expectedResumeRunId && expectedResumeRunId !== runId) {
     console.error(`resume contract changed: expected run ${expectedResumeRunId}, but current suite/config/agent bytes derive ${runId}. Start a new run instead of forking silently.`);
     releaseWorkLease();
@@ -1004,9 +1023,10 @@ export async function runLoop() {
   // under the same model → one pair, so task difficulty cancels and the spread of the deltas measures
   // the replicate noise the gate must clear. Pairs pool across models (each model contributes its own
   // task pairs — equal weight, like the gate's average). Reads only the DB (no extra eval spend).
-  // Returns { mean, se, n } or null when there is nothing to pair (e.g. round 0 has no incumbent eval).
+  // Returns { mean, n, ds } or null when there is nothing to pair (e.g. round 0 has no incumbent eval).
   // Called on the VALIDATION suite (candByModel=candidate's val, baselineByModel=incumbent's val,
-  // refs=valRefByModel) — the gate statistic.
+  // refs=valRefByModel); the gate statistic's SE/df are then derived by pooledPaired (noise.js) from
+  // these raw deltas plus the run's prior-round residual pool (valNoisePool below).
   function pairedDeltas(candByModel, baselineByModel, refs) {
     const ds = [];
     for (const m of models) {
@@ -1023,8 +1043,44 @@ export async function runLoop() {
     const n = ds.length;
     if (!n) return null;
     const mean = ds.reduce((x, y) => x + y, 0) / n;
-    const se = n > 1 ? Math.sqrt(ds.reduce((s, d) => s + (d - mean) ** 2, 0) / (n - 1)) / Math.sqrt(n) : null;
-    return { mean, se, n };
+    return { mean, n, ds };
+  }
+
+  // The run's prior-round residual pool — the noise scale the gate's SE is estimated from (noise.js,
+  // pooled July 2026). Every earlier candidate holding COMPLETE val evals under THIS process's cache
+  // fingerprint is paired against the incumbent it faced (championAttempt replayed over the round
+  // prefix — the same reconstruction resume itself uses), its deltas centered on their own mean so
+  // the candidate's genuine effect drops out and only replicate spread pools; df += n−1 per
+  // candidate. Pure DB reads (evaluationFor — can never trigger an eval), recomputed each round:
+  // no incremental state, so a live run and a resume build the identical pool.
+  function valNoisePool(uptoRound) {
+    const rows = db.attemptsFor(runId);
+    const valFp = suiteFingerprints[valName];
+    const residuals = [];
+    const seen = new Set(); // a re-submitted identical genome reuses the same cached evals — the
+    let df = 0;             // identical comparison carries no new noise information, pool it once
+    for (const a of rows) {
+      if (!a.candidate_hash || !(a.round > 0 && a.round < uptoRound)) continue;
+      const base = incumbentFrom(rows.filter((p) => p.round < a.round));
+      if (!base?.candidateHash || base.candidateHash === a.candidate_hash) continue;
+      const key = `${a.candidate_hash}::${base.candidateHash}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const candByModel = {};
+      const baseByModel = {};
+      for (const m of models) {
+        const ce = db.evaluationFor({ genomeHash: a.candidate_hash, model: m, replicates, suiteId: val.suiteId, split: val.split, evalFingerprint: valFp });
+        const be = db.evaluationFor({ genomeHash: base.candidateHash, model: m, replicates, suiteId: val.suiteId, split: val.split, evalFingerprint: valFp });
+        if (ce?.status !== "complete" || be?.status !== "complete" || ce.id === be.id) continue;
+        candByModel[m] = { evalId: ce.id };
+        baseByModel[m] = { evalId: be.id };
+      }
+      const pd = pairedDeltas(candByModel, baseByModel, valRefByModel);
+      if (!pd || pd.n < 2) continue; // a single pair centers to 0 — no spread information
+      for (const d of pd.ds) residuals.push(d - pd.mean);
+      df += pd.n - 1;
+    }
+    return { residuals, df };
   }
 
   // v4: per-strategy scratch state carried across rounds. `population` uses it for the pool; others
@@ -1148,6 +1204,10 @@ export async function runLoop() {
   // raises the cap server-side) extends a RUNNING loop with no new process. Falls back to the --rounds arg
   // for legacy/CLI runs with no stored cap.
   for (let r = startRound; r <= (db.roundsTarget(runId) ?? rounds); r++) {
+    // The gate's pooled noise scale for this round: prior rounds' centered residuals (valNoisePool),
+    // shared by every candidate this round — siblings don't feed each other's band, so the statistic
+    // is order-independent within a generation.
+    const noisePool = gateZ > 0 ? valNoisePool(r) : null;
     // Strategy decides what to mutate this round (greedy: 1 candidate; branching: K; population: M
     // rank-picked from pool with per-child crossover). All strategies see the same ctx shape.
     const ctx = {
@@ -1277,13 +1337,15 @@ export async function runLoop() {
       };
       // Strategy-facing fields carry VALIDATION. Train/display fields are attached only if the
       // strategy selects this candidate below.
-      // Paired per-task gate statistic (pipeline §2) — gateDecision reads .paired.se for the noise
-      // threshold; the mean equals valDeltas.composite up to cell imbalance.
-      const paired = pairedDeltas(vcs.byModel, incumbentValByModel, valRefByModel);
+      // Paired per-task gate statistic (pipeline §2) — gateDecision reads .paired.se/.paired.df for
+      // the noise threshold; the mean equals valDeltas.composite up to cell imbalance. SE/df pool
+      // the candidate's own deltas with the run's prior-round residuals (noise.js).
+      const paired = pooledPaired(pairedDeltas(vcs.byModel, incumbentValByModel, valRefByModel), noisePool);
       console.log(`\n${label} (${committed.hash.slice(0, 12)}): ${m.summary ?? "(no summary)"}`);
       console.log(`    validation composite ${f4(vcs.avg.composite)} (${sd(valDeltas.composite)}) ← ranking + KEEP/REJECT gate`);
       if (paired?.se != null && gateZ > 0) {
-        console.log(`    paired Δcomposite (validation) over ${paired.n} task pair(s): mean ${sd(paired.mean)}  SE ${f4(paired.se)}  → gate threshold ${f4(minImprovement - gateZ * paired.se)}`);
+        const mult = tMultiplier(gateZ, paired.df);
+        console.log(`    paired Δcomposite (validation) over ${paired.n} task pair(s): mean ${sd(paired.mean)}  pooled robust SE ${f4(paired.se)} (${paired.df} df)  → gate threshold ${f4(minImprovement - mult * paired.se)} (t = ${mult.toFixed(2)} for z=${gateZ})`);
       }
       results.push({
         ok: true,

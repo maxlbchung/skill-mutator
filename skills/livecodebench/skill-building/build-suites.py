@@ -13,15 +13,17 @@
 # problems — test3 is needed to fill the pool to the full 300 (it only extends the pool at the
 # OLD end; the newest problems are unaffected), so the suites hit the preset sizes exactly.
 #
-# Splits (deterministic, no RNG): suitegen.split_hashed_trainval at 2:1:7 over the pool. The
-# TEST window (210 at POOL=300) is a sha256 shuffle of question_id cut exactly as split_hashed
+# Splits (deterministic, no RNG): suitegen.split_hashed_trainval at 1:1:3 over the pool. The
+# TEST window (180 at POOL=300) is a sha256 shuffle of question_id cut exactly as split_hashed
 # cuts it, so test membership never moves when train/val are re-cut. The train+val remainder
-# (90) is dealt round-robin 2:1 in (difficulty, contest_date, salted sha256) order, so train
-# (60) and val (30) carry matched difficulty and date profiles instead of one hash order's
-# single draw. Suites ship at the small (10/5/35) and medium (20/10/70) tiers: medium is
+# (120) is dealt round-robin 1:1 in (difficulty, contest_date, salted sha256) order, so train
+# (60) and val (60) carry matched difficulty and date profiles instead of one hash order's
+# single draw. Val matches train in size because it gates KEEP/REJECT every round. Suites ship
+# at the small (10/10/30) and medium (20/20/60) tiers: medium is
 # picked evenly over the (difficulty, date)-ordered splits — a difficulty-stratified sample —
 # and small is picked evenly from medium, a nested subset, so small predicts medium. If fewer
 # than POOL problems are available, tier counts clamp to the split windows.
+# Instances recorded in skill-building/task-blocklist.json are excluded before splitting.
 #
 # Contamination: the subject model's (Haiku 4.5) cutoff is ~Feb 2025 and the pool spans
 # mid-2024 → Apr 2025; the hash cut scatters the post-cutoff tail across all three splits.
@@ -53,10 +55,10 @@ GRADER = os.path.join(HERE, "..", "..", "..", ".claude", "skills", "benchmark-to
                       "scripts", "graders", "run-program.py")
 
 POOL = 300
-RATIO = (2, 1, 7)
+RATIO = (1, 1, 3)
 TIERS = {
-    "small":  {"train": 10, "val": 5,  "test": 35},
-    "medium": {"train": 20, "val": 10, "test": 70},
+    "small":  {"train": 10, "val": 10, "test": 30},
+    "medium": {"train": 20, "val": 20, "test": 60},
 }
 DIFF_RANK = {"easy": 0, "medium": 1, "hard": 2}
 MAX_TESTS = 25
@@ -86,11 +88,12 @@ URLs in `skill-building/build-suites.py`). Filtered to AtCoder stdin/stdout prob
 (one uniform run-the-program grader; LeetCode-style functional-call problems are dropped),
 deduped by question_id; the pool is the newest {pool} such problems, spanning {pool_dates}.
 
-Selection rule (deterministic, no RNG): suitegen.split_hashed_trainval at a 2:1:7
+Selection rule (deterministic, no RNG): suitegen.split_hashed_trainval at a 1:1:3
 train:val:test ratio ({windows}). The test window is a sha256 shuffle of question_id, cut
 exactly as split_hashed cuts it, so test membership is fixed independent of the train/val
-boundary; the train+val remainder is dealt round-robin 2:1 in (difficulty, contest_date,
-salted sha256) order, so train and val carry matched difficulty and date profiles. Tier
+boundary; the train+val remainder is dealt round-robin 1:1 in (difficulty, contest_date,
+salted sha256) order, so train and val carry matched difficulty and date profiles.
+Instances in skill-building/task-blocklist.json are excluded before splitting. Tier
 picks (medium {med_counts}, small nested inside medium) run via pick_evenly over the
 (difficulty, date)-ordered lists, so every suite is a difficulty-stratified sample of its
 split. This suite: {n} tasks — {diff} — contest dates {dates}.
@@ -136,7 +139,7 @@ def load_pool():
     return pool[-POOL:]
 
 
-def add_problem(writer, tid, p):
+def problem_files(p):
     public = json.loads(p["public_test_cases"])
     private = suitegen.decode_b64_zlib_pickle_json(p["private_test_cases"])
     assert all(t["testtype"] == "stdin" for t in public + private), p["question_id"]
@@ -149,46 +152,91 @@ def add_problem(writer, tid, p):
         samples.append(f"=== sample {j} input ===\n{t['input'].rstrip(chr(10))}\n"
                        f"=== sample {j} expected output ===\n{t['output'].rstrip(chr(10))}\n")
 
-    writer.add_task(
-        tid, PROMPT.format(tid=tid),
-        model_files={
-            "question.txt": p["question_title"].strip() + "\n\n" + p["question_content"].strip() + "\n",
-            "public_tests.txt": "".join(samples),
-        },
-        grader_files={"tests.json": {"tests": kept}},
-        required=["solution.py"],
-        meta={
-            "question_id": p["question_id"],
-            "contest_id": p["contest_id"],
-            "contest_date": p["contest_date"],
-            "difficulty": p["difficulty"],
-            "tests_kept": len(kept),
-            "tests_available": total,
-        },
-    )
+    model_files = {
+        "question.txt": p["question_title"].strip() + "\n\n" + p["question_content"].strip() + "\n",
+        "public_tests.txt": "".join(samples),
+    }
+    grader_files = {"tests.json": {"tests": kept}}
+    return model_files, grader_files, len(kept), total
 
 
-def main():
-    pool = load_pool()
+def compute_plan(skill_dir):
+    """The SELECTION: blocklist-filter, split, tier. Runs only on --redeal or a first
+    build; ordinary rebuilds reproduce the committed manifest instead."""
+    pool = suitegen.apply_blocklist(load_pool(), lambda p: p["question_id"],
+                                    suitegen.load_blocklist(skill_dir))
     if len(pool) < POOL:
         print(f"pool has only {len(pool)} problems — tier counts clamp to the split windows")
     windows = dict(zip(["train", "val", "test"], suitegen.split_hashed_trainval(
         pool, id_of=lambda p: p["question_id"], ratio=RATIO,
         key=lambda p: (DIFF_RANK[p["difficulty"]], p["contest_date"]))))
-    win_counts = ", ".join(f"{s}={len(windows[s])}" for s in ["train", "val", "test"])
-    med_counts = "/".join(str(TIERS["medium"][s]) for s in ["train", "val", "test"])
-    pool_dates = f"{pool[0]['contest_date'][:10]} → {pool[-1]['contest_date'][:10]}"
-    print(f"splits: {win_counts}")
-
+    extra = {
+        "windows": ", ".join(f"{s}={len(windows[s])}" for s in ["train", "val", "test"]),
+        "pool": len(pool),
+        "pool_dates": f"{pool[0]['contest_date'][:10]} → {pool[-1]['contest_date'][:10]}",
+    }
+    print(f"splits: {extra['windows']}")
+    plan = {}
     for split in ["train", "val", "test"]:
         medium = suitegen.pick_evenly(windows[split], min(TIERS["medium"][split], len(windows[split])))
-        small = suitegen.pick_evenly(medium, min(TIERS["small"][split], len(medium)))
-        for size, chosen in [("medium", medium), ("small", small)]:
+        plan[f"lcb-{split}-medium"] = medium
+        plan[f"lcb-{split}-small"] = suitegen.pick_evenly(medium, min(TIERS["small"][split], len(medium)))
+    return plan, extra
+
+
+def plan_from_manifest(doc):
+    """Rebuild exactly the recorded selection; a recorded id missing from the raw data is a
+    hard error (upstream drift or wrong slice files)."""
+    by_id = {str(p["question_id"]): p for p in load_pool()}
+    plan = {}
+    for suite, entries in doc["suites"].items():
+        missing = [e["id"] for e in entries if str(e["id"]) not in by_id]
+        if missing:
+            sys.exit(f"{suite}: manifest ids {missing} not in raw data — re-fetch the "
+                     f"recorded slices, or --redeal deliberately")
+        plan[suite] = [by_id[str(e["id"])] for e in entries]
+    return plan, doc["extra"]
+
+
+def main():
+    skill_dir = os.path.normpath(os.path.join(HERE, ".."))
+    redeal = "--redeal" in sys.argv[1:]
+    manifest = None if redeal else suitegen.load_manifest(skill_dir)
+    if manifest is None:
+        plan, extra = compute_plan(skill_dir)
+    else:
+        print("building from suite-manifest.json (recorded selection) — --redeal to recompute")
+        plan, extra = plan_from_manifest(manifest)
+    med_counts = "/".join(str(TIERS["medium"][s]) for s in ["train", "val", "test"])
+
+    record = {}
+    for split in ["train", "val", "test"]:
+        for size in ["medium", "small"]:
             suite = f"lcb-{split}-{size}"
+            chosen = plan[suite]
             sdir = os.path.join(EVAL, suite)
             w = suitegen.SuiteWriter(sdir)
+            record[suite] = []
             for i, p in enumerate(chosen, 1):
-                add_problem(w, f"t{i}", p)
+                model_files, grader_files, n_kept, total = problem_files(p)
+                sha = suitegen.task_sha(model_files, grader_files)
+                if manifest is not None:
+                    suitegen.check_manifest_entry(suite, f"t{i}", manifest["suites"][suite][i - 1], sha)
+                record[suite].append({"id": str(p["question_id"]), "sha": sha})
+                w.add_task(
+                    f"t{i}", PROMPT.format(tid=f"t{i}"),
+                    model_files=model_files,
+                    grader_files=grader_files,
+                    required=["solution.py"],
+                    meta={
+                        "question_id": p["question_id"],
+                        "contest_id": p["contest_id"],
+                        "contest_date": p["contest_date"],
+                        "difficulty": p["difficulty"],
+                        "tests_kept": n_kept,
+                        "tests_available": total,
+                    },
+                )
             w.finish()
             shutil.copyfile(GRADER, os.path.join(sdir, "run-eval.py"))
             dates = sorted(p["contest_date"][:10] for p in chosen)
@@ -196,10 +244,14 @@ def main():
                               for d in ["easy", "medium", "hard"])
             with open(os.path.join(sdir, "suite.md"), "w", encoding="utf-8", newline="\n") as f:
                 f.write(SUITE_MD.format(suite=suite, split=split, split_u=split.upper(),
-                                        size_u=size.upper(), pool=len(pool), pool_dates=pool_dates,
-                                        windows=win_counts, med_counts=med_counts, n=len(chosen),
-                                        diff=diff, dates=f"{dates[0]} → {dates[-1]}"))
+                                        size_u=size.upper(), pool=extra["pool"],
+                                        pool_dates=extra["pool_dates"],
+                                        windows=extra["windows"], med_counts=med_counts,
+                                        n=len(chosen), diff=diff,
+                                        dates=f"{dates[0]} → {dates[-1]}"))
             print(f"{suite}: grader + suite.md written ({diff})")
+    if manifest is None:
+        suitegen.write_manifest(skill_dir, "livecodebench", record, extra)
 
 
 if __name__ == "__main__":

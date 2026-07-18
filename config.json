@@ -1,4 +1,5 @@
 {
+  "dataDir": "data/suites-v2",
   "model": "claude-haiku-4-5-20251001",
   "seedRoots": ["skills"],
   "mutatorModel": "claude-opus-4-8",
@@ -49,11 +50,8 @@
     "cie-val-medium": "skills/canitedit/eval/cie-val-medium",
     "cie-test-small": "skills/canitedit/eval/cie-test-small",
     "cie-test-medium": "skills/canitedit/eval/cie-test-medium",
-    "wtq-train-small": "skills/wikitablequestions/eval/wtq-train-small",
-    "wtq-train-medium": "skills/wikitablequestions/eval/wtq-train-medium",
-    "wtq-val-small": "skills/wikitablequestions/eval/wtq-val-small",
-    "wtq-val-medium": "skills/wikitablequestions/eval/wtq-val-medium",
-    "wtq-test-small": "skills/wikitablequestions/eval/wtq-test-small",
-    "wtq-test-medium": "skills/wikitablequestions/eval/wtq-test-medium"
+    "spider-train-medium": "skills/spider/eval/spider-train-medium",
+    "spider-val-medium": "skills/spider/eval/spider-val-medium",
+    "spider-test-medium": "skills/spider/eval/spider-test-medium"
   }
 }

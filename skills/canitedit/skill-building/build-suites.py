@@ -1,7 +1,14 @@
 #!/usr/bin/env python3
 """Build the cie-{train,val,test}-{small,medium} suites from CanItEdit.
 
-    python build-suites.py            # rebuild all six suites (includes gold/before checks)
+    python build-suites.py            # reproduce the committed suite-manifest.json exactly
+    python build-suites.py --redeal   # recompute the selection (blocklist + gold checks +
+                                      # split) and rewrite the manifest — an explicit act
+
+The manifest (skill-building/suite-manifest.json, committed) records the OUTCOME of the
+curation — which instances, in which suite, in what order, with content hashes and the
+measured before_pass_rate — so anyone can clone the repo, fetch the raw rows, and rebuild
+the exact suites without re-running selection; drifted upstream data fails loudly.
 
 Source: HuggingFace nuprl/CanItEdit (MIT, arXiv 2312.12450), revision
 3c07f38b1f9385f3214fcea94d4664c79df0d36a (2024-03-19). Raw rows are fetched from the
@@ -21,18 +28,22 @@ asserts (`tests`). This build:
     sklearn/scipy/z3/autograd/vllm/flask instances dropped);
   - VERIFIES every pooled instance with the real grader: the gold `after` must score
     solved=1.0 and the unedited `before` must NOT (a before that already passes can't
-    discriminate editing skill) — failures are dropped and reported;
-  - splits 2:1:7 via suitegen.split_hashed_trainval: the TEST window is a deterministic
+    discriminate editing skill) — failures are dropped AND recorded in
+    skill-building/task-blocklist.json (suitegen.record_faulty), alongside instances
+    flagged by the LLM spec audit (audit-tasks.mjs) or by hand; blocklisted ids are
+    excluded from the pool before splitting, permanently;
+  - splits 1:1:3 via suitegen.split_hashed_trainval: the TEST window is a deterministic
     sha256 shuffle of the dataset `id` (the stable key) cut exactly as split_hashed cuts
     it, so test membership never moves when train/val are re-cut; the train+val
-    remainder is dealt round-robin 2:1 in (before_pass_rate, salted sha256) order —
+    remainder is dealt round-robin 1:1 in (before_pass_rate, salted sha256) order —
     before_pass_rate, measured at build time, IS each task's score floor, so train and
     val carry matched floor profiles instead of one hash order's single draw (the
-    previous cut landed val's mean floor 0.13 below train's). Pool ≈83 < the medium
-    tier's 100 total, so the medium suites are the whole splits (≈17/8/58) —
-    proportional scale-down, ratio kept. Small (10/5/35) is picked evenly from medium
-    over the floor-ordered lists: a nested, floor-stratified subset, so small predicts
-    medium.
+    previous cut landed val's mean floor 0.13 below train's). Val matches train in size
+    because it gates KEEP/REJECT every round — an 8-task val left acceptance decisions
+    riding on 3 informative tasks. Pool ≈83 < the medium tier's 100 total, so the
+    medium suites are the whole splits (≈17/17/49) — proportional scale-down, ratio
+    kept. Small (10/10/30) is picked evenly from medium over the floor-ordered lists: a
+    nested, floor-stratified subset, so small predicts medium.
 
 Contamination: the dataset has been public since Dec 2023 — before every candidate
 subject model's cutoff — so absolute scores may be inflated by memorization and the
@@ -58,8 +69,8 @@ DATA = os.path.join(HERE, "data")
 EVAL = os.path.normpath(os.path.join(HERE, "..", "eval"))
 GRADER_SRC = os.path.join(HERE, "run-eval.py")
 
-RATIO = (2, 1, 7)
-SMALL = {"train": 10, "val": 5, "test": 35}
+RATIO = (1, 1, 3)
+SMALL = {"train": 10, "val": 10, "test": 30}
 INSTRUCTION = "instruction_lazy"
 
 PROMPT = (
@@ -86,12 +97,15 @@ concatenation-style assert tests. This build uses the LAZY instruction phrasing 
 one-liner requests — the harder variant; the descriptive phrasing sits unused in each
 fixture's meta.json). Subset: stdlib-only instances (AST import scan; 83/105 survive, no
 pip installs), each verified at build time — the gold edit must grade solved=1.0 and the
-unedited module must not (non-discriminating instances dropped; see build log).
+unedited module must not (non-discriminating instances dropped; see build log). Instances
+recorded in skill-building/task-blocklist.json (gold-check failures, LLM spec-audit
+flags, manual autopsies — each entry carries its reason) are excluded from the pool
+before splitting.
 
-Selection is deterministic: split 2:1:7 train:val:test ({counts}) via
+Selection is deterministic: split 1:1:3 train:val:test ({counts}) via
 suitegen.split_hashed_trainval — the test window is a sha256 shuffle of the dataset id,
 cut exactly as split_hashed cuts it, so test membership is fixed independent of the
-train/val boundary; the train+val remainder is dealt round-robin 2:1 in
+train/val boundary; the train+val remainder is dealt round-robin 1:1 in
 (before_pass_rate, salted sha256) order, so train and val carry matched score-floor
 profiles (before_pass_rate is the unedited module's measured pass rate — the floor a
 no-op submission scores). The small suite is a nested, evenly-picked subset of medium —
@@ -149,8 +163,9 @@ def load_pool():
     return pool
 
 
-def verify_pool(pool, grader):
-    """Gold must solve; unedited before must not. Drop and report anything else."""
+def verify_pool(pool, grader, skill_dir):
+    """Gold must solve; unedited before must not. Drop anything else and record it in the
+    task blocklist so future builds exclude it up front."""
     kept, dropped = [], []
     for r in pool:
         g = grader.score(grader.grade_edited(r["after"], r["tests"]))
@@ -165,17 +180,28 @@ def verify_pool(pool, grader):
     for rid, why in dropped:
         print(f"  DROP id {rid}: {why}")
     print(f"verify: {len(kept)} kept, {len(dropped)} dropped")
+    if dropped:
+        n = suitegen.record_faulty(skill_dir, "canitedit", [
+            {"id": rid, "source": "gold-check", "reason": why} for rid, why in dropped])
+        print(f"blocklist: {n} new entries recorded")
     return kept
 
 
+def task_files(r):
+    model_files = {
+        "code.py": r["before"].rstrip("\n") + "\n",
+        "instruction.txt": r[INSTRUCTION].strip() + "\n",
+    }
+    grader_files = {"tests.py": r["tests"]}
+    return model_files, grader_files
+
+
 def add_task(writer, tid, r):
+    model_files, grader_files = task_files(r)
     writer.add_task(
         tid, PROMPT.format(tid=tid),
-        model_files={
-            "code.py": r["before"].rstrip("\n") + "\n",
-            "instruction.txt": r[INSTRUCTION].strip() + "\n",
-        },
-        grader_files={"tests.py": r["tests"]},
+        model_files=model_files,
+        grader_files=grader_files,
         required=["edited.py"],
         meta={
             "source_id": r["id"],
@@ -189,28 +215,73 @@ def add_task(writer, tid, r):
     )
 
 
-def main():
-    grader = load_grader()
-    pool = verify_pool(load_pool(), grader)
+def compute_plan(grader, skill_dir):
+    """The SELECTION: blocklist-filter, gold-verify, split, tier. Runs only on --redeal or
+    a first build; ordinary rebuilds reproduce the committed manifest instead."""
+    pool = suitegen.apply_blocklist(load_pool(), lambda r: r["id"], suitegen.load_blocklist(skill_dir))
+    pool = verify_pool(pool, grader, skill_dir)
     windows = dict(zip(["train", "val", "test"], suitegen.split_hashed_trainval(
         pool, id_of=lambda r: r["id"], ratio=RATIO, key=lambda r: r["_before_pass_rate"])))
-    counts = ", ".join(f"{s}={len(windows[s])}" for s in ["train", "val", "test"])
-    print(f"splits: {counts}")
+    print("splits: " + ", ".join(f"{s}={len(windows[s])}" for s in ["train", "val", "test"]))
+    plan = {}
+    for split in ["train", "val", "test"]:
+        plan[f"cie-{split}-medium"] = windows[split]
+        plan[f"cie-{split}-small"] = suitegen.pick_evenly(windows[split], min(SMALL[split], len(windows[split])))
+    return plan
 
+
+def plan_from_manifest(manifest):
+    """Rebuild exactly the recorded selection — no re-filtering, no re-split; a recorded id
+    missing from the raw data is a hard error (upstream drift)."""
+    by_id = {str(r["id"]): r for r in load_pool()}
+    plan = {}
+    for suite, entries in manifest.items():
+        missing = [e["id"] for e in entries if str(e["id"]) not in by_id]
+        if missing:
+            sys.exit(f"{suite}: manifest ids {missing} not in raw data — upstream drifted "
+                     f"(re-fetch the recorded version, or --redeal deliberately)")
+        rows = []
+        for e in entries:
+            r = dict(by_id[str(e["id"])])
+            r["_before_pass_rate"] = e["before_pass_rate"]  # the recorded deal covariate
+            rows.append(r)
+        plan[suite] = rows
+    return plan
+
+
+def main():
+    grader = load_grader()
+    skill_dir = os.path.normpath(os.path.join(HERE, ".."))
+    redeal = "--redeal" in sys.argv[1:]
+    manifest = None if redeal else suitegen.load_manifest(skill_dir)
+    if manifest is None:
+        plan = compute_plan(grader, skill_dir)
+    else:
+        print("building from suite-manifest.json (recorded selection) — --redeal to recompute")
+        plan = plan_from_manifest(manifest["suites"])
+
+    counts = ", ".join(f"{s}={len(plan[f'cie-{s}-medium'])}" for s in ["train", "val", "test"])
+    record = {}
     for split, split_fm in [("train", "train"), ("val", "val"), ("test", "test")]:
-        medium = windows[split]
-        small = suitegen.pick_evenly(medium, min(SMALL[split], len(medium)))
-        for size, chosen in [("medium", medium), ("small", small)]:
+        for size in ["medium", "small"]:
             suite = f"cie-{split}-{size}"
             sdir = os.path.join(EVAL, suite)
             w = suitegen.SuiteWriter(sdir)
-            for i, r in enumerate(chosen, 1):
+            record[suite] = []
+            for i, r in enumerate(plan[suite], 1):
+                sha = suitegen.task_sha(*task_files(r))
+                if manifest is not None:
+                    suitegen.check_manifest_entry(suite, f"t{i}", manifest["suites"][suite][i - 1], sha)
+                record[suite].append({"id": str(r["id"]), "sha": sha,
+                                      "before_pass_rate": r["_before_pass_rate"]})
                 add_task(w, f"t{i}", r)
             w.finish()
             shutil.copyfile(GRADER_SRC, os.path.join(sdir, "run-eval.py"))
             with open(os.path.join(sdir, "suite.md"), "w", encoding="utf-8", newline="\n") as f:
                 f.write(SUITE_MD.format(suite=suite, split_fm=split_fm, split_u=split.upper(),
                                         size_u=size.upper(), counts=counts))
+    if manifest is None:
+        suitegen.write_manifest(skill_dir, "canitedit", record)
 
 
 if __name__ == "__main__":

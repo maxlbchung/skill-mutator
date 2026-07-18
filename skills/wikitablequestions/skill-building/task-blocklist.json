@@ -1,0 +1,509 @@
+{
+ "benchmark": "wikitablequestions",
+ "entries": [
+  {
+   "id": "csv/203-csv/188.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: q4/q5 ask 'what number of ambassadors was selected by ronald reagan' but the table lists 6 Reagan rows (Gillespie, Lawrence, Haverkamp, Leary-ad-interim, Leary-Chargé, Cooper) since John C. Leary appears twice under a changed title; the statement never says to deduplicate by name, so counting rows (6) is as reasonable as counting distinct people (5), yet only 5 is accepted.",
+   "evidence": "\"q4\": {\"target\": [\"5\"], \"canon\": [\"5.0\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t55",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/203-csv/216.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: table.csv lists two different hospitals under the same 'Rank' value 50 (St. Mary Medical Center, 430 beds, and Good Samaritan Hospital, 429 beds), so q6's 'the 50th largest' is not uniquely determined; the rigorous reading (50th value when counting beds in descending order) is St. Mary at 430 beds (1500-430=1070), but expected.json requires 429 (1071), i.e. the row that is actually 51st-largest by beds.",
+   "evidence": "\"q6\": {\"target\": [\"1071\"], \"canon\": [\"1071.0\"]}",
+   "detail": "model=sonnet suite=wtq-train-medium task=t19",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/203-csv/260.csv",
+   "source": "llm-audit",
+   "reason": "contradiction: q7 asks how many presidents 'were born in the 18th century,' but computing birth year from the table's own data (Became date minus Age at Start) gives at least 5 (Washington 1732, Adams 1735, Madison 1751, Jackson 1767, J.Q. Adams 1767), not 2; the graded value 2 actually matches counting rows whose 'Became Oldest Living President' date itself falls in the 1700s (Washington 1789, Adams 1799), a different column than what the question asks about.",
+   "evidence": "\"q7\": {\"target\": [\"2\"], \"canon\": [\"2.0\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t62",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/203-csv/278.csv",
+   "source": "llm-audit",
+   "reason": "contradiction: The statement claims all 8 questions are 'answerable from the table alone,' but q1 asks for the 'only tournament with a british runner-up' — table.csv has no nationality/country column for any runner-up (Toshimitsu Izawa, Scott Laycock, etc.), so identifying Scott Laycock (row 3, Tsuruya Open) as British requires external world knowledge absent from the input.",
+   "evidence": "\"q1\": {\"target\": [\"Tsuruya Open\"], \"canon\": [\"Tsuruya Open\"]}",
+   "detail": "model=sonnet suite=wtq-train-medium task=t13",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/203-csv/31.csv",
+   "source": "llm-audit",
+   "reason": "contradiction: The statement asserts each question is 'answerable from the table alone,' but table.csv only has Game/November/Opponent/Score/Record/Points for one team's November log; q2 requires Dave Brown's penalty minutes, q3 requires prior-season playoff history, q4 requires assist totals, q5/q7/q8 require other teams' season win/point totals, and q6 expects season wins=35 though the table's own Record column never exceeds 16-9-1 — none of this data exists anywhere in the provided table.",
+   "evidence": "{\"q2\": {\"target\": [\"137\"]}, \"q4\": {\"target\": [\"Mark Recchi\"]}, \"q6\": {\"target\": [\"35\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t22",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/203-csv/318.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: q2 asks to 'name a month with no losses' (indefinite article, no uniqueness qualifier), but September, October, and December all have zero losses (both losses fall in November per the Date column) — only September is accepted, so a solver who reasonably answers 'October' or 'December' is marked wrong.",
+   "evidence": "\"q2\": {\"target\": [\"September\"], \"canon\": [\"xxxx-09-xx\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t35",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/203-csv/368.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: q1 asks 'who was the next opponent after bury?' but 'Bury' appears twice as an opponent (row 13: 30 Oct, and row 32: 19 Mar), giving two equally valid 'next opponents' (Birmingham City or Huddersfield Town) since nothing in the question disambiguates which occurrence is meant, unlike q8 which pins the date.",
+   "evidence": "\"q1\": {\"target\": [\"Birmingham City\"], \"canon\": [\"Birmingham City\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t45",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/203-csv/397.csv",
+   "source": "llm-audit",
+   "reason": "contradiction: q8 asks 'which season had the smallest audience' (same phrasing pattern as q1), and the statement says to 'copy the cell text verbatim' for table values, so the Series cell text is 'Grande Fratello 12'; but expected.json only accepts '12' (numeric canon '12.0'), while the parallel q1 answer is graded as the full verbatim cell 'Grande Fratello 1', not '1'.",
+   "evidence": "\"q8\": {\"target\": [\"12\"], \"canon\": [\"12.0\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t50",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/203-csv/406.csv",
+   "source": "llm-audit",
+   "reason": "contradiction: The statement asserts all 8 questions are 'answerable from the table alone,' but table.csv has no Country column or any nationality field, so q1 ('which country fielded the most entrants?') cannot be answered from the table — it requires outside knowledge of each entrant/team's home country (e.g. that 'Team Lotus' or 'Owen Racing Organisation' is British).",
+   "evidence": "\"q1\": {\"target\": [\"United Kingdom\"], \"canon\": [\"United Kingdom\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t67",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/203-csv/423.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: q6 asks 'what number of candidates ran in the 1986 election' but the table has no per-row election-year field except 'First elected' (1986 for MD3 and MD8); a careful solver could reasonably count actual named entries in the explicit 'Candidates' column for those two rows (Cardin+Conwell, Van Hollen+Morella+Bassett = 5), not just the number of matching rows/incumbents (2), since 'Candidates' is literally a multi-name column throughout the table.",
+   "evidence": "\"q6\": {\"target\": [\"2\"], \"canon\": [\"2.0\"]}",
+   "detail": "model=sonnet suite=wtq-val-medium task=t5",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/203-csv/440.csv",
+   "source": "llm-audit",
+   "reason": "contradiction: q7 asks for the first player whose transfer fee exceeded 8 million euros; Nikos Machlas transferred in 1999 for €8.6m (exceeds 8m) which chronologically precedes Mateja Kežman's 2000 transfer of €11.3m, so a correct reading yields Machlas, not Kežman — the target only matches if the threshold were actually >9m (as in q8), contradicting the stated '8 million'.",
+   "evidence": "\"q7\": {\"target\": [\"Mateja Ke\\u017eman\"], \"canon\": [\"Mateja Ke\\u017eman\"]}",
+   "detail": "model=sonnet suite=wtq-val-medium task=t3",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/203-csv/441.csv",
+   "source": "llm-audit",
+   "reason": "contradiction: q2 asks 'what was the highest amount of penalty points?' — plain words request a numeric quantity (the max penalty total, which is 13 for Byamba Enkh-Amgalan), but expected.json requires the athlete's name instead of a number.",
+   "evidence": "\"q2\": {\"target\": [\"Byamba Enkh-Amgalan (MGL)\"], \"canon\": [\"Byamba Enkh-Amgalan (MGL)\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t29",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/203-csv/442.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: q3 asks which team played the fewest games; counting the Opponent column, Norway (row1), Lithuania (row2), and Liechtenstein (row5) each appear exactly once, a three-way tie for minimum, yet expected.json accepts only 'Liechtenstein' with no partial credit.",
+   "evidence": "\"q3\": {\"target\": [\"Liechtenstein\"], \"canon\": [\"Liechtenstein\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t28",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/203-csv/519.csv",
+   "source": "llm-audit",
+   "reason": "contradiction: q1, q5, q6, q8 require knowing each driver's nationality (country) to count/filter/sum by country, but table.csv has no country/nationality column at all (only Pos, No, Driver, Team, Laps, Time/Retired, Grid, Points), directly contradicting the statement's claim that all 8 questions are 'answerable from the table alone'.",
+   "evidence": "{\"q1\": {\"target\": [\"10\"]...}, \"q6\": {\"target\": [\"3\"]...}, \"q8\": {\"target\": [\"62\"]...} — require external driver-nationality knowledge absent from table.csv",
+   "detail": "model=sonnet suite=wtq-val-medium task=t6",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/203-csv/537.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: q2 asks 'how many euro 2000 qualifying competitions are listed,' which most naturally counts table rows carrying that Competition value (rows 13-17 = 5), but expected.json wants '4' — the deduplicated match count, since rows 13/14 are the same 14 Oct 1998 Estonia game split into two goal-entries. Unlike q3's clearer 'how many games took place' wording, nothing in questions.md or table.csv signals that repeated date/venue/opponent rows must be merged before counting for q2.",
+   "evidence": "\"q2\": {\"target\": [\"4\"], \"canon\": [\"4.0\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t49",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/203-csv/552.csv",
+   "source": "llm-audit",
+   "reason": "contradiction: The statement says to copy Score-column cell text verbatim, and rows 1 and 16 both store scores as 'L <n>–<n>'; yet the grader strips the result letter only for q6 ('8-14') while requiring it for q8 ('L 10-11'), so no single verbatim-copy policy can satisfy both identically-phrased questions.",
+   "evidence": "\"q6\": {\"target\": [\"8-14\"], ...} vs \"q8\": {\"target\": [\"L 10-11\"], ...}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t44",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/203-csv/590.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: q2 asks 'in which game did scotland score only 1 goal' but the statement never specifies which column identifies 'the game', and the table offers multiple equally valid, more unique identifiers (Opponents='France', Date='16 May 1951') while the accepted answer is the Venue text, which is not even unique in the table (the same venue string appears in 4 different rows).",
+   "evidence": "\"q2\": {\"target\": [\"Hampden Park, Glasgow (H)\"], \"canon\": [\"Hampden Park, Glasgow (H)\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t24",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/203-csv/600.csv",
+   "source": "llm-audit",
+   "reason": "contradiction: Table row 2's Runners-up cell '10\\n3\\n13' gives Germany=10, East Germany=3 (Spain=8 is the next highest), so the country with the most runners-up is Germany, matching q4's own expected answer 'Germany' — yet q3, asking the same thing ('who has the most runners-up'), expects 'East Germany', whose own value of 3 is not the maximum.",
+   "evidence": "\"q3\": {\"target\": [\"East Germany\"], \"canon\": [\"East Germany\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t8",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/203-csv/621.csv",
+   "source": "llm-audit",
+   "reason": "contradiction: q2 asks for the difference in 'rebounds per game' (Camby 11.5 − Childs 2.7 = 8.8), but expected.json requires 377, which is the difference in total Rebounds (515 − 138), not per-game — the grader answers a different column than the one the question names.",
+   "evidence": "{\"q2\": {\"target\": [\"377\"], \"canon\": [\"377.0\"]}}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t46",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/203-csv/624.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: q1 asks 'how many seasons were played' but the table has 10 rows with only 9 distinct season values (2009/10 appears twice, once for Excelsior Mouscron and once for Győri ETO FC). A careful solver could reasonably count distinct season labels (9) rather than table rows (10), since 'season' denotes a specific year-range value, not a row identifier.",
+   "evidence": "\"q1\": {\"target\": [\"10\"], \"canon\": [\"10.0\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t10",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/203-csv/64.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: q4 asks to 'name one other nation that earned over 20 gold medals' but Great Britain(35), Canada(28), United States(27), Australia(26), and Ukraine(24) all satisfy that stated criterion, yet the grader accepts only 'Great Britain'; the same pattern breaks q6 ('name one nation that earned over 25 silver medals') where China, Great Britain, Australia, Spain, Germany, and France all qualify but only 'China' is accepted.",
+   "evidence": "\"q4\": {\"target\": [\"Great Britain\"], \"canon\": [\"Great Britain\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t3",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/203-csv/767.csv",
+   "source": "llm-audit",
+   "reason": "contradiction: The statement asserts every question is 'answerable from the table alone,' but q5 ('...scored against this team in a 7-0 victory in Zenica...') requires knowing Senijad Ibričić's international match opponents/scores, data that appears nowhere in table.csv's Season/Club/League/Apps/Goals columns. Separately, expected.json's q8 target '35' contradicts the table itself, since the maximum single-season Goals value is 17 (2009–10), not 35 (which is actually the Hajduk Split 3-season goal total used for q6).",
+   "evidence": "\"q5\": {\"target\": [\"Estonia\"], \"canon\": [\"Estonia\"]}",
+   "detail": "model=sonnet suite=wtq-train-medium task=t3",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/203-csv/799.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: q6 ('number of singles that went gold') expects 3, but only 2 of the table's 3 Single-format rows have Award Description literally 'Gold' ('I Wanna Dance...' and 'So Emotional'); the third Single row ('I Wanna Dance...' again, Feb 13 1989) is explicitly 'Platinum', a separately-dated, distinctly-labeled award, so a solver reading 'gold' against the table's own tier vocabulary gets 2, not 3.",
+   "evidence": "\"q6\": {\"target\": [\"3\"], \"canon\": [\"3.0\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t25",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/203-csv/802.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: q4 asks 'what persian unit is at least five feet?' but the table has five units whose Imperial Value is literally ≥5ft (pace ≈5ft, ten-foot ≈10ft, hundred-foot ≈80ft, league ≈3.75mi, mansion ≈14-18mi); nothing in the statement restricts the answer to the smallest/first such unit, yet the grader accepts only 'pace'.",
+   "evidence": "\"q4\": {\"target\": [\"pace\"], \"canon\": [\"pace\"]}",
+   "detail": "model=sonnet suite=wtq-val-medium task=t4",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/203-csv/857.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: q8 asks 'which denomination has the highest margin?' but neither table.csv nor questions.md defines 'margin' anywhere; a reasonable expert reading it as growth/increase from first to last year (1870→2011) would pick 'No answer' or 'Without religion' (both rise from 0% to 20%+), while only the reading 'margin = max-minus-min range or largest single-year lead' yields Roman Catholic.",
+   "evidence": "\"q8\": {\"target\": [\"Roman Catholic\"], \"canon\": [\"Roman Catholic\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t15",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/100.csv",
+   "source": "llm-audit",
+   "reason": "unstated-requirement: q2 and q8 require knowing that every row of table.csv is a ship sunk by \"Hans-Rudolf Rosing,\" but table.csv has no title, caption, or attacker/commander column linking any row to that name, and questions.md never establishes it either — the statement's claim that all 8 questions are 'answerable from the table alone' fails for these two.",
+   "evidence": "\"q2\": {\"target\": [\"SS Stancor\"]...}, \"q8\": {\"target\": [\"8\"]...} — both presuppose the table = Rosing's personal sinking record, a fact absent from every provided file",
+   "detail": "model=sonnet suite=wtq-val-medium task=t7",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/137.csv",
+   "source": "llm-audit",
+   "reason": "unstated-requirement: q5 expects 'Race of Germany' because the winning team 'Liqui Moly Team Engstler' is a German-based team, but the table has no nationality/country column for teams and nothing in it textually marks that team as German, so an expert confined to 'the table alone' (as the statement promises) cannot derive this.",
+   "evidence": "\"q5\": {\"target\": [\"Race of Germany\"], \"canon\": [\"Race of Germany\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t59",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/189.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: 'who was last in redshift' (q3) never establishes a sort direction for a column with both negative and positive values; a solver could read 'last' as the end of an ascending numeric order (highest = UGCA 105, 111, consistent with q8's 'most redshift') just as reasonably as the leaderboard sense (lowest = NGC 1569, -104) that the grader requires.",
+   "evidence": "\"q3\": {\"target\": [\"NGC 1569\"], \"canon\": [\"NGC 1569\"]}",
+   "detail": "model=sonnet suite=wtq-train-medium task=t7",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/20.csv",
+   "source": "llm-audit",
+   "reason": "contradiction: q7 asks for a delegate 'born before' Luz Yohana Marroquín Morán (age 20); since only ages are given, 'born before' can only mean an older delegate (higher age), i.e. Casetie Lily Dubois Caravantes (23), Ana Maribel Arana Ruiz (22), or Clara Jennifer Chiong Estrada (24) — but the grader only accepts Jessica Jazmín Donabó Chávez, who is age 18 and thus younger (born after, not before) Luz.",
+   "evidence": "\"q7\": {\"target\": [\"Jessica Jazm\\u00edn Donab\\u00f3 Ch\\u00e1vez\"], \"canon\": [\"Jessica Jazm\\u00edn Donab\\u00f3 Ch\\u00e1vez\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t14",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/213.csv",
+   "source": "llm-audit",
+   "reason": "contradiction: The statement asserts each question is 'answerable from the table alone,' but table.csv contains only November entries (column header \"November\", days 5-29) with no October, January, or February data at all, while expected.json requires answers of October/January/February for q1-q4 and q6-q8.",
+   "evidence": "{\"q1\": {\"target\": [\"October\"]...}, \"q2\": {\"target\": [\"January\"]...}, \"q8\": {\"target\": [\"No\"]...}} — none of these months appear anywhere in table.csv",
+   "detail": "model=sonnet suite=wtq-test-medium task=t9",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/234.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: q4 asks which round had the highest number shot, but summing each round's dozens across all its distances gives York 6+4+2=12 and Hereford 6+4+2=12 (at 80/60/50 yd) — a genuine tie in the table data with no tie-break rule stated, yet the grader accepts only 'York'.",
+   "evidence": "\"q4\": {\"target\": [\"York\"], \"canon\": [\"York\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t21",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/264.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: q2 asks 'are the dates in a consecutive order?' but the dates jump by months (20 March to 8 August, 18 October to 4 October gaps) and repeat once (20 March twice); a careful reader applying the ordinary sense of 'consecutive' (no gaps, e.g. consecutive days/integers) would answer 'no', while the grader only accepts 'yes' (i.e. merely non-decreasing/sorted order).",
+   "evidence": "\"q2\": {\"target\": [\"yes\"], \"canon\": [\"yes\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t20",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/276.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: q4 asks about the 'second match' and 'third match' but the table's own Record column (1-0 up to 13-0) shows rows are listed in reverse chronological order, so 'second/third match' can reasonably mean either the 2nd/3rd table row (Round 8 vs 2 → 'second') or the boxer's actual 2nd/3rd career bout (Round 2 vs 4 → 'third'); both are expert-reasonable but the grader accepts only 'second'.",
+   "evidence": "\"q4\": {\"target\": [\"second\"], \"canon\": [\"second\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t39",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/307.csv",
+   "source": "llm-audit",
+   "reason": "contradiction: q2 expects '2011' as the year after 2008 with fewest films, but the table (all 27 rows, confirmed by q7's own target of '27') shows 2013 ('Sweet Alibis') has only 1 film versus 2011's 2 films ('Deng Enming's Childhood', 'Lost in Panic Cruise'), so a careful count from the table yields 2013, not 2011.",
+   "evidence": "\"q2\": {\"target\": [\"2011\"], \"canon\": [\"2011.0\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t56",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/390.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: q3 asks to 'name a vessel type other than 4207', but the table's Type column contains three distinct values besides 4207 (4100, 4708, 5009 — e.g. South Africa/US rows show 4708, Netherlands Antilles/Vietnam show 4100, Venezuela/Qatar show 5009), any of which is a reasonable answer, yet the grader accepts only '4708'.",
+   "evidence": "\"q3\": {\"target\": [\"4708\"], \"canon\": [\"4708.0\"]}",
+   "detail": "model=sonnet suite=wtq-train-medium task=t18",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/411.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: The table never states whether 'Result' (e.g. '2-3') is ordered as the table-subject's own score first, or as literal score-order independent of venue; under the equally reasonable 'own-score-always-first' vs. a raw-order reading, row1 (20 Aug 1960, Venue 'A', Result '2-3', i.e. away team scoring 3) could be read as the team's first win, but q3's hidden target requires 31 August 1960, which only holds if Result is always parsed as own-opponent regardless of venue -- a convention the statement never specifies.",
+   "evidence": "\"q3\": {\"target\": [\"31 August 1960\"], \"canon\": [\"1960-08-31\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t60",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/474.csv",
+   "source": "llm-audit",
+   "reason": "contradiction: The statement asserts every question is 'answerable from the table alone,' but q1 ('how long did thailand win championships consecutively') requires knowing Federbrau and Chang are Thai clubs to get '3 years' (2009-2011) — the table has no Country/nationality column anywhere, only Year/Host/Champion/2nd/3rd/4th place.",
+   "evidence": "\"q1\": {\"target\": [\"3 years\"], \"canon\": [\"3.0\"]}",
+   "detail": "model=sonnet suite=wtq-train-medium task=t6",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/516.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: q1 asks 'who was the OTHER scorer' (singular, implying one name besides an already-known scorer like Dewar who scored 4), which a careful solver would reasonably answer as just 'Brown'; but expected.json requires the full unsplit cell 'Dewar (4), Brown' with no partial credit.",
+   "evidence": "{\"q1\": {\"target\": [\"Dewar (4), Brown\"], \"canon\": [\"Dewar (4), Brown\"]}}",
+   "detail": "model=sonnet suite=wtq-train-medium task=t17",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/558.csv",
+   "source": "llm-audit",
+   "reason": "contradiction: The statement guarantees questions.md's 8 questions are 'each answerable from the table alone,' but q7 ('how many names do not have images next to them?') requires knowledge of which entries have images — data that appears nowhere in table.csv (no image column, no legend for the †/‡ symbols); expected.json still demands a specific count (41) for it.",
+   "evidence": "\"q7\": {\"target\": [\"41\"], \"canon\": [\"41.0\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t64",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/600.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: q3 asks to 'name a district with at least 10 parishes or areas in it' — St Helens has exactly 10 rows (Billinge Chapel End, Bold, Eccleston, Haydock, Newton le Willows, Rainford, Rainhill, Seneley Green, St Helens, Windle) and Sefton has 14, so both satisfy the stated threshold, but expected.json accepts only 'Sefton'.",
+   "evidence": "\"q3\": {\"target\": [\"Sefton\"], \"canon\": [\"Sefton\"]}",
+   "detail": "model=sonnet suite=wtq-val-medium task=t9",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/610.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: q3 ('next highest selling brand after opiren') presupposes a sales ranking, but table.csv's only ordering column has a blank header (\"\") with no 'Sales' or 'Rank' label anywhere, so a solver has no stated basis to treat row order as sales order rather than an arbitrary row id; the grader nonetheless requires exactly the next row (Dobupal).",
+   "evidence": "{\"q3\": {\"target\": [\"Dobupal\"], \"canon\": [\"Dobupal\"]}}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t32",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/625.csv",
+   "source": "llm-audit",
+   "reason": "contradiction: q5 asks for the model with the highest 'length of use' to 'last of whiteness' ratio (i.e. length/last per the stated order), but Crest Whitestrips 3D Professional Effects has ratio 20/12≈1.667 which strictly exceeds Crest Whitestrips Supreme's 21/18≈1.167, so a solver computing the ratio as literally worded gets a different, higher-ratio product than the expected answer.",
+   "evidence": "\"q5\": {\"target\": [\"Crest Whitestrips Supreme\"], \"canon\": [\"Crest Whitestrips Supreme\"]}",
+   "detail": "model=sonnet suite=wtq-train-medium task=t11",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/629.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: q3 ('how many first tops class numbers are less than 200') and q5 ('how many second tops were under 200') are structurally identical count questions, but the gold key applies inconsistent conventions: q3=44 counts every cell across all 4 duplicated First-TOPS columns (rows 1-11 × 4 pairs), while q5=11 only counts rows (equivalently just the first of the 4 duplicated Second-TOPS columns), even though all 4 Second-TOPS cells in rows 1-11 are likewise <200 (44 cells total). Nothing in the statement or table distinguishes how these two parallel 'how many' questions should be aggregated over the repeated column-pairs, so a solver using one consistent counting rule across both will fail one.",
+   "evidence": "\"q3\": {\"target\": [\"44\"]}, ... \"q5\": {\"target\": [\"11\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t26",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/645.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: Q6 presupposes the Eagles were NFC champions ('Team') only once, but the table lists Philadelphia Eagles as Team in both 1980 and 2004, so a careful solver could reasonably pick either year's Leading Rusher (Wilbert Montgomery vs. Brian Westbrook) and only one is graded correct.",
+   "evidence": "\"q6\": {\"target\": [\"Wilbert Montgomery\"], \"canon\": [\"Wilbert Montgomery\"]}",
+   "detail": "model=sonnet suite=wtq-train-medium task=t20",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/651.csv",
+   "source": "llm-audit",
+   "reason": "contradiction: q7 asks 'which was the first location to use a grass surface' — the table's own Location column value for the Wimbledon row is 'London (GBR)', but the grader only accepts 'Wimbledon' (the Championship column), contradicting the question's explicit request for a location.",
+   "evidence": "\"q7\": {\"target\": [\"Wimbledon\"], \"canon\": [\"Wimbledon\"]}",
+   "detail": "model=sonnet suite=wtq-val-medium task=t8",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/656.csv",
+   "source": "llm-audit",
+   "reason": "contradiction: q8 asks for the Community Division winner 'before melville island in 2006', which by plain chronological meaning of 'before' points to 2005's winner ('Alkupitja', the table row directly preceding 2006 in time), but expected.json requires 'Cat Tigers', the 2007 (later-year) winner that merely sits above the 2006 row in the table's reverse-chronological listing.",
+   "evidence": "\"q8\": {\"target\": [\"Cat Tigers\"], \"canon\": [\"Cat Tigers\"]}",
+   "detail": "model=sonnet suite=wtq-train-medium task=t8",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/698.csv",
+   "source": "llm-audit",
+   "reason": "contradiction: The statement says 'When the answer is a value from the table, copy the cell text verbatim,' but q3/q4 ask about people identified by surname only, and the table's Name cells are full names ('Carl Van Vechten', 'Max Valiquette') while the hidden grader's target/canon are the truncated surnames ('Van Vechten', 'Valiquette') with no substring/name-shortening normalization defined (only case/whitespace/punctuation/numeric/date equivalence is stated).",
+   "evidence": "\"q3\": {\"target\": [\"Van Vechten\"], \"canon\": [\"Van Vechten\"]}, \"q4\": {\"target\": [\"Valiquette\"], \"canon\": [\"Valiquette\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t65",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/729.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: q2's target of 3 requires treating 'STAR Plus' (row13, Amul Music Ka Maha Muqqabla) as a channel distinct from 'Star Plus' (rows 2,17,20) purely by capitalization, and q5's target of 4 requires counting the row with Year='2010 – present' (Airtel Super Star Buzz) as a 2010 show; the statement never says whether to case-normalize channel names or parse open-ended year ranges, so a careful solver could just as reasonably answer 2 for q2 (merging the channel spellings) or 3 for q5 (excluding the non-exact-match year).",
+   "evidence": "\"q2\": {\"target\": [\"3\"], \"canon\": [\"3.0\"]}, ... \"q5\": {\"target\": [\"4\"], \"canon\": [\"4.0\"]}",
+   "detail": "model=sonnet suite=wtq-train-medium task=t14",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/760.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: q4 expects '5' (distinct Guatemala-venue competitions, deduplicating rows like 2001 CACC/2001 CAG/2003 CAC that each contribute two event-rows), but a solver counting rows where the venue contains 'Guatemala' (the natural reading of 'number of times competed in guatamala' against a table with one row per event) gets 8; the task's own q3 ('how many times has 1st been achieved') uses the opposite convention, counting all 12 raw rows without deduplicating multi-event competitions like 2007's two 1st-place rows, so the statement gives no consistent counting rule a solver could infer.",
+   "evidence": "\"q4\": {\"target\": [\"5\"], \"canon\": [\"5.0\"]}",
+   "detail": "model=sonnet suite=wtq-train-medium task=t16",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/794.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: The table's own column is labeled 'IEC World Plugs Type' and q7 ('total standards ... for type b') uses 'type' (the letter, e.g. B) as distinct from 'standards' (the rows under it, 3 for B); a careful solver reading q4 'how many types of plug are europlug compatible' would therefore count distinct letter-types with a Yes (C,E,F,H,J,K,L,N = 8), but the grader requires counting individual compatible standard rows instead (14), matching q5's row-level count rather than a type-level count.",
+   "evidence": "\"q4\": {\"target\": [\"14\"], \"canon\": [\"14.0\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t53",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/80.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: q6 ('what is the game of the season to be canceled?') names no date/opponent target, so 'the game' as naturally read means identifying which game/opponent was canceled — exactly what q8 separately and explicitly asks for ('Minnesota Vikings') — yet the hidden test requires q6's answer to be the date instead.",
+   "evidence": "\"q6\": {\"target\": [\"September 27, 1987\"], \"canon\": [\"1987-09-27\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t31",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/811.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: q4 asks for 'an inductee that was not living at the time' (posthumous induction), but the table shows six such inductees — Gene Anderson, Swede Hanson, Johnny Weaver, Sonny Fargo, Gary Hart, and Wahoo McDaniel all have 'Posthumous induction' in their Notes — yet the grader's target for q4 accepts only 'Gene Anderson', so an expert solver correctly naming any of the other five would score zero.",
+   "evidence": "\"q4\": {\"target\": [\"Gene Anderson\"], \"canon\": [\"Gene Anderson\"]}",
+   "detail": "model=sonnet suite=wtq-val-medium task=t10",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/834.csv",
+   "source": "llm-audit",
+   "reason": "unstated-requirement: q2 asks 'how many medals did the united states win' but the table has no medal column and the blank Rank cells in rows 1-3 are never explained as medal/top-3 positions anywhere in the table or statement; deriving '2' requires outside knowledge that top-3 finishers receive medals, which neither the table nor the task statement states.",
+   "evidence": "\"q2\": {\"target\": [\"2\"], \"canon\": [\"2.0\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t1",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/845.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: q7 asks 'where was the race held after albert whitted airport?' but the hidden answer is the Circuit-column value 'Fundidora park', not the Location-column value 'Monterrey'; yet q4's identically-phrased 'where was the first race held in june?' is graded against the Location column ('West Allis, Wisconsin'), so the statement gives no rule for which of the table's two place columns 'where' resolves to, and a solver consistent with q4's precedent fails q7.",
+   "evidence": "\"q7\": {\"target\": [\"Fundidora park\"]...}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t41",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/862.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: q5 asks 'how many competitors were from the same country as david moller?' without saying 'other' or 'besides him'; a careful expert would naturally count all Germany rows including David Möller himself (Felix Loch, Andi Langenhan, Johannes Ludwig, David Möller = 4), but the grader only accepts the self-excluded count.",
+   "evidence": "\"q5\": {\"target\": [\"3\"], \"canon\": [\"3.0\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t61",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/866.csv",
+   "source": "llm-audit",
+   "reason": "unstated-requirement: q8 requires knowing that the unlabeled 'Notes' column code 'L' means 'lesbian' (vs G/B for other categories), but table.csv's header row is just \"Notes\" with no legend or caption defining what these single-letter codes represent, and questions.md gives no hint either — the statement's claim that all 8 questions are 'answerable from the table alone' is false for q8 without outside knowledge of this specific list's coding convention.",
+   "evidence": "\"q8\": {\"target\": [\"20\"], \"canon\": [\"20.0\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t68",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/886.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: q2 asks to 'name a country other than costa rica that was represented in the top 3' but the top 3 (ranks 1-3) include both Puerto Rico (Vanessa García) and Venezuela (Arlene Semeco) as valid non-Costa-Rica countries, yet expected.json accepts only 'Puerto Rico'; a solver answering 'Venezuela' is equally correct per the statement but scores zero.",
+   "evidence": "\"q2\": {\"target\": [\"Puerto Rico\"], \"canon\": [\"Puerto Rico\"]}",
+   "detail": "model=sonnet suite=wtq-train-medium task=t9",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/895.csv",
+   "source": "llm-audit",
+   "reason": "contradiction: q4 asks 'does ll cool j have more or less songs on the hot 100 list than usher?', which grammatically demands a comparative answer like 'more' or 'less' (LL Cool J has 1 charted entry vs Usher's 3, so the literal answer is 'less'), but the grader's target is the artist name 'Usher', contradicting the plain wording of the question.",
+   "evidence": "\"q4\": {\"target\": [\"Usher\"], \"canon\": [\"Usher\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t70",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/90.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: q4 asks 'how many medalists came from kenya?'; under the standard sense of 'medalist' (podium/top-3 finisher), and given the table's own signal that ranks 1-3 are left blank while explicit numbers start at 4 (i.e. rows 1-3 are the medal positions), only Pauline Korikwiang is a Kenyan medalist (1), but expected.json demands 3, which only follows from silently redefining 'medalist' as 'any listed Kenyan competitor'.",
+   "evidence": "\"q4\": {\"target\": [\"3\"], \"canon\": [\"3.0\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t4",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/905.csv",
+   "source": "llm-audit",
+   "reason": "contradiction: q7 asks 'how many teams won at most 50% of their games?' — only Cleveland Indians (.463) and Milwaukee Brewers (.416) are ≤50%, giving 2, but the hidden grader expects 5, which is the count of teams with win% >50% (the complement of the stated question).",
+   "evidence": "\"q7\": {\"target\": [\"5\"], \"canon\": [\"5.0\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t2",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/946.csv",
+   "source": "llm-audit",
+   "reason": "contradiction: q5 ('who is the only driver from japan') requires nationality knowledge that is not present anywhere in table.csv (no Country/Nationality column exists), directly contradicting the statement's claim that all 8 questions are 'answerable from the table alone'; correctly answering it requires outside knowledge that 'Shigeaki Hattori' is a Japanese name.",
+   "evidence": "\"q5\": {\"target\": [\"Shigeaki Hattori\"], \"canon\": [\"Shigeaki Hattori\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t51",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/981.csv",
+   "source": "llm-audit",
+   "reason": "unstated-requirement: q1/q3/q6 key episode titles as the literal table cell text including its quote marks (canon exactly equals target for q1: '\"Skeletons in the Closet\"'), proving the grader does not strip quote-punctuation from string answers; q4 asks for the name of the identical episode yet its target strips the quotes and lowercases it ('skeletons in the closet'), so a solver who consistently follows 'copy the cell text verbatim' across all four title-questions will fail q4.",
+   "evidence": "\"q4\": {\"target\": [\"skeletons in the closet\"], \"canon\": [\"skeletons in the closet\"]} vs \"q1\": {\"target\": [\"\\\"Skeletons in the Closet\\\"\"], \"canon\": [\"\\\"Skeletons in the Closet\\\"\"]}",
+   "detail": "model=sonnet suite=wtq-test-medium task=t33",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "csv/204-csv/996.csv",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: q2 ('the only time...less than 3.0 million viewers') and q3 ('least number of viewers') require excluding the 39th row (\"2 (5 broadcasts)\", blank rating) from the numeric comparison, since a literal reading gives viewers=2 there, which is less than the 36th's 2.7 — making 39th both under 3.0M and the true least, contradicting q2's 'only' and q3's expected answer; nothing in the statement instructs discounting annotated or incomplete rows from ranking comparisons.",
+   "evidence": "\"q3\": {\"target\": [\"August 30, 2009\"]",
+   "detail": "model=sonnet suite=wtq-test-medium task=t27",
+   "date": "2026-07-18"
+  }
+ ]
+}

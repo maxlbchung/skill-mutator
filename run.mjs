@@ -7,7 +7,7 @@
 //   node run.mjs [--real] [--data-dir <dir>] [--serve] [--no-serve] [--sandbox none|omnigent] \
 //                [--skill-dir <seed>] --suite <suite> --val <suite> [--holdout <suite>] \
 //                [--model <id>] [--mutator-model <id>] [--replicates N] [--rounds N] [--run-nonce <id>] [--keep]
-//   node run.mjs --test-run <runId> --suite <suite> [--real]     # test the run's champion on demand
+//   node run.mjs --test-run <runId> --suite <suite> [--tests N] [--real]   # test the run's champion lineage on demand
 //
 // Three-way split (the only supported layout): --suite (train) is the mutator's evidence, --val
 // (validation, required + distinct) ranks candidates and gates KEEP/REJECT, test is on-demand only.
@@ -29,6 +29,7 @@
 // Env override still works: any seam you set yourself (SKILL_EVAL_DATA_DIR, SKILL_EVAL_CLAUDE_BIN,
 // SKILL_EVAL_MUTATOR_BIN) takes precedence over the launcher's defaults.
 
+import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -44,9 +45,16 @@ const real = has("--real");
 const serve = has("--serve");
 const suite = arg("--suite");
 
-// Data dir (the mutator's unified store: mutator.db + genomes/ + evals/). Defaults to ./data; pass
-// --data-dir to isolate an experiment. Resolved to absolute.
-const dataDir = path.resolve(arg("--data-dir") || process.env.SKILL_EVAL_DATA_DIR || path.join(ROOT, "data"));
+// Data dir (the mutator's unified store: mutator.db + genomes/ + evals/). Precedence: --data-dir >
+// SKILL_EVAL_DATA_DIR > config.json "dataDir" > ./data. data/ itself is a CONTAINER of stores
+// (data/<name>/mutator.db) — config.json names the active one so a flagless launch can never
+// create a store at the container root. Resolved to absolute.
+function configuredDataDir() {
+  try { return JSON.parse(fs.readFileSync(path.join(ROOT, "config.json"), "utf-8")).dataDir || null; }
+  catch { return null; }
+}
+const dataDir = path.resolve(ROOT,
+  arg("--data-dir") || process.env.SKILL_EVAL_DATA_DIR || configuredDataDir() || "data");
 process.env.SKILL_EVAL_DATA_DIR = dataDir;
 
 // Build + mutator agents. Env you set yourself wins; otherwise pick fakes (dry) or real (--real).

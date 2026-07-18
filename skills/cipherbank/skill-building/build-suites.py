@@ -11,13 +11,15 @@
 #
 # LITE ONLY — full suites are intentionally not built. Splits must be disjoint by PLAINTEXT
 # (every plaintext appears under all 9 ciphers, so reusing one across splits leaks answers),
-# which caps the disjoint instance pool at 262 — below the 300 tasks the nominal 60/30/210
-# full sizes need. Lite (6/3/21, the standard 2:1:7 ratio) fits comfortably.
+# which caps the disjoint instance pool at 262 — below the 300 tasks the nominal 60/60/180
+# full sizes need. Lite (6/6/18, the standard 1:1:3 ratio — val matches train because it
+# gates KEEP/REJECT every round) fits comfortably.
 #
 # Determinism: the stable id is the shared dataset row index (0-261); suitegen.split_hashed
 # over it (a sha256 shuffle of the index — deterministic, no RNG, no timestamps) assigns
-# disjoint 2:1:7 train/val/test splits uncorrelated with dataset order, and pick_evenly
-# selects targets inside each split.
+# disjoint 1:1:3 train/val/test splits uncorrelated with dataset order, and pick_evenly
+# selects targets inside each split. Rows recorded in skill-building/task-blocklist.json
+# are excluded before splitting.
 #
 # Task shape (mirrors the paper's 3-shot protocol): three demonstration plaintext/ciphertext
 # pairs under the SAME unnamed cipher, plus one target ciphertext to decrypt. The three demo
@@ -28,9 +30,9 @@
 # results: substitution/transposition easier than custom ciphers):
 #   train (6): one task each on Rot13, Atbash, Reverse, SwapPairs, Vigenere, ParityShift —
 #              six distinct transformation families for the loop to learn from.
-#   val   (3): Polybius, WordShift, DualAvgCode — the three families train never shows, so
-#              the holdout penalizes overfitting to train's specific ciphers.
-#   test  (21): all 9 algorithms, mid-heavy (6 easy / 11 medium / 4 hard).
+#   val   (6): Polybius, WordShift, DualAvgCode twice each — the three families train never
+#              shows, so the holdout penalizes overfitting to train's specific ciphers.
+#   test  (18): all 9 algorithms, two tasks each (6 easy / 8 medium / 4 hard).
 
 import json
 import os
@@ -57,12 +59,11 @@ DEMO_ROWS = [0, 1, 2]  # reserved as demonstration pairs; never targets
 
 QUOTA = {
     "train": ["Rot13", "Atbash", "Reverse", "SwapPairs", "Vigenere", "ParityShift"],
-    "val": ["Polybius", "WordShift", "DualAvgCode"],
+    "val": ["Polybius", "WordShift", "DualAvgCode", "Polybius", "WordShift", "DualAvgCode"],
     # interleaved so neighbouring tasks differ in cipher and difficulty
     "test": ["Rot13", "SwapPairs", "Vigenere", "ParityShift", "Atbash", "Polybius",
              "WordShift", "DualAvgCode", "Reverse", "SwapPairs", "Vigenere", "Rot13",
-             "Polybius", "DualAvgCode", "Atbash", "Vigenere", "WordShift", "ParityShift",
-             "Reverse", "SwapPairs", "Polybius"],
+             "Polybius", "DualAvgCode", "Atbash", "WordShift", "ParityShift", "Reverse"],
 }
 
 PROMPT = (
@@ -116,29 +117,58 @@ def load_rows():
     return rows
 
 
+def cipher_files(rows, demos, row_idx, algo):
+    row = rows[row_idx]
+    task_md = TASK_MD.format(
+        p1=demos[0]["plaintext"], c1=demos[0]["ciphertexts"][algo],
+        p2=demos[1]["plaintext"], c2=demos[1]["ciphertexts"][algo],
+        p3=demos[2]["plaintext"], c3=demos[2]["ciphertexts"][algo],
+        target=row["ciphertexts"][algo],
+    )
+    return {"task.md": task_md}, {"expected.json": {"plaintext": row["plaintext"]}}
+
+
 def main():
     rows = load_rows()
-    indices = [i for i in range(len(rows)) if i not in DEMO_ROWS]  # demo rows are never targets
-    windows = dict(zip(["train", "val", "test"], suitegen.split_hashed(indices, id_of=lambda i: i)))
+    skill_dir = os.path.normpath(os.path.join(HERE, ".."))
+    redeal = "--redeal" in sys.argv[1:]
+    manifest = None if redeal else suitegen.load_manifest(skill_dir)
     demos = [rows[i] for i in DEMO_ROWS]
 
+    if manifest is None:
+        # The SELECTION — runs only on --redeal or a first build
+        indices = [i for i in range(len(rows)) if i not in DEMO_ROWS]  # demo rows are never targets
+        indices = suitegen.apply_blocklist(indices, lambda i: i, suitegen.load_blocklist(skill_dir))
+        windows = dict(zip(["train", "val", "test"], suitegen.split_hashed(indices, id_of=lambda i: i)))
+        plan = {f"cipher-{split}-lite":
+                list(zip(suitegen.pick_evenly(windows[split], len(QUOTA[split])), QUOTA[split]))
+                for split in ["train", "val", "test"]}
+    else:
+        print("building from suite-manifest.json (recorded selection) — --redeal to recompute")
+        plan = {}
+        for suite, entries in manifest["suites"].items():
+            missing = [e["id"] for e in entries if not (0 <= int(e["id"]) < len(rows))]
+            if missing:
+                sys.exit(f"{suite}: manifest row indices {missing} not in raw data — "
+                         f"re-fetch the recorded files, or --redeal deliberately")
+            plan[suite] = [(int(e["id"]), e["algorithm"]) for e in entries]
+
+    record = {}
     for split in ["train", "val", "test"]:
-        quota = QUOTA[split]
-        eligible = windows[split]
-        chosen = suitegen.pick_evenly(eligible, len(quota))
-        w = suitegen.SuiteWriter(os.path.join(EVAL, f"cipher-{split}-lite"))
-        for i, (row_idx, algo) in enumerate(zip(chosen, quota), 1):
+        suite = f"cipher-{split}-lite"
+        w = suitegen.SuiteWriter(os.path.join(EVAL, suite))
+        record[suite] = []
+        for i, (row_idx, algo) in enumerate(plan[suite], 1):
+            model_files, grader_files = cipher_files(rows, demos, row_idx, algo)
+            sha = suitegen.task_sha(model_files, grader_files)
+            if manifest is not None:
+                suitegen.check_manifest_entry(suite, f"t{i}", manifest["suites"][suite][i - 1], sha)
+            record[suite].append({"id": row_idx, "algorithm": algo, "sha": sha})
             row = rows[row_idx]
-            task_md = TASK_MD.format(
-                p1=demos[0]["plaintext"], c1=demos[0]["ciphertexts"][algo],
-                p2=demos[1]["plaintext"], c2=demos[1]["ciphertexts"][algo],
-                p3=demos[2]["plaintext"], c3=demos[2]["ciphertexts"][algo],
-                target=row["ciphertexts"][algo],
-            )
             w.add_task(
                 f"t{i}", PROMPT.format(tid=f"t{i}"),
-                model_files={"task.md": task_md},
-                grader_files={"expected.json": {"plaintext": row["plaintext"]}},
+                model_files=model_files,
+                grader_files=grader_files,
                 required=["answer.txt"],
                 meta={
                     "algorithm": algo,
@@ -150,8 +180,10 @@ def main():
                 },
             )
         w.finish()
-        shutil.copyfile(GRADER, os.path.join(EVAL, f"cipher-{split}-lite", "run-eval.py"))
-        print(f"cipher-{split}-lite: grader copied")
+        shutil.copyfile(GRADER, os.path.join(EVAL, suite, "run-eval.py"))
+        print(f"{suite}: grader copied")
+    if manifest is None:
+        suitegen.write_manifest(skill_dir, "cipherbank", record)
 
 
 if __name__ == "__main__":

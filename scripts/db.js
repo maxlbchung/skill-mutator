@@ -193,6 +193,10 @@ export function openDb(dbPath) {
   // rounds_target: the loop re-reads it before every evaluation, so a change lands at the next evaluation
   // (never mid-eval) and persists for resume. NULL = no override → the launch --concurrency/config value.
   try { db.exec(`ALTER TABLE runs ADD COLUMN concurrency_override INTEGER`); } catch {}
+  // Migration: tests_target — the CURRENT test session's cap on lineage points (the dashboard's live
+  // test bar ± / stop). Written by the test runner at session start (from --tests) and re-read between
+  // points, the same control seam as rounds_target; each new session overwrites it. NULL = no session yet.
+  try { db.exec(`ALTER TABLE runs ADD COLUMN tests_target INTEGER`); } catch {}
   // Migration: display_name — the run's user-given name (the dashboard's "run name"). Pure display
   // metadata: never part of run identity (deriveRunId) or the genome; written by the server's name
   // endpoint over the same tiny-control-write seam as rounds_target. NULL = unnamed.
@@ -293,15 +297,23 @@ export function openDb(dbPath) {
       COMMIT;
     `);
   }
-  return new Db(db);
+  return new Db(db, path.dirname(path.resolve(dbPath)));
 }
 
 class Db {
-  constructor(db) {
+  constructor(db, storeRoot = null) {
     this.db = db;
+    // The store root (the dir holding mutator.db). evaluations.artifacts_dir is stored
+    // RELATIVE to it, so a store can be moved or renamed without breaking artifact links;
+    // resolveArtifacts() also passes through legacy absolute rows unchanged.
+    this.storeRoot = storeRoot;
   }
   close() {
     this.db.close();
+  }
+  resolveArtifacts(dir) {
+    if (!dir) return dir;
+    return this.storeRoot ? path.resolve(this.storeRoot, dir) : dir;
   }
   transaction(fn) {
     this.db.exec("BEGIN");
@@ -398,6 +410,18 @@ class Db {
 
   setConcurrencyOverride(id, n) {
     this.db.prepare(`UPDATE runs SET concurrency_override = ? WHERE id = ?`).run(n ?? null, id);
+  }
+
+  // The CURRENT test session's point cap (see the tests_target migration): stop once this many lineage
+  // points are COMPLETE on the session's suite at its replicate count. The test runner re-reads it
+  // between points, so the dashboard's ± / stop land at a point boundary — never mid-measurement.
+  testsTarget(id) {
+    const r = this.db.prepare(`SELECT tests_target FROM runs WHERE id = ?`).get(id);
+    return r && r.tests_target != null ? r.tests_target : null;
+  }
+
+  setTestsTarget(id, n) {
+    this.db.prepare(`UPDATE runs SET tests_target = ? WHERE id = ?`).run(n ?? null, id);
   }
 
   // The run's user-given display name (see the display_name migration). Pure UI metadata — never part
@@ -520,6 +544,12 @@ class Db {
   // `conditions` defaults to ['skill']. Cell identity = (condition, task, replicate) — model/replicates
   // live on the evaluation row, not the cells (design §5).
   insertEvaluation({ genomeHash, suiteId = null, split = null, model, replicates, evalFingerprint = null, conditions = ["skill"], tasks, artifactsDir = null }) {
+    // Store artifacts_dir relative to the store root (portable stores); readers go through
+    // resolveArtifacts(). Dirs outside the store (shouldn't happen) stay absolute.
+    if (artifactsDir && this.storeRoot && path.isAbsolute(artifactsDir)) {
+      const rel = path.relative(this.storeRoot, artifactsDir);
+      if (!rel.startsWith("..")) artifactsDir = rel;
+    }
     const evalId = crypto.randomBytes(12).toString("hex");
     const cfgLike = { matrix: { models: [model], conditions, replicates } };
     const cellList = enumerateCells(cfgLike, tasks);

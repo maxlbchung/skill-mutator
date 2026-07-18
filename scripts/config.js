@@ -11,9 +11,16 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const PROJECT_ROOT = path.resolve(__dirname, "..");
 export const CONFIG_PATH = path.join(PROJECT_ROOT, "config.json");
 
+// Precedence: SKILL_EVAL_DATA_DIR (per-launch isolation) > config.json "dataDir" (the active
+// store) > ./data. data/ is a CONTAINER of stores (data/<name>/mutator.db); config.json names
+// the active one so nothing ever creates a store at the container root.
+function configuredDataDir() {
+  try { return JSON.parse(fs.readFileSync(CONFIG_PATH, "utf-8")).dataDir || null; }
+  catch { return null; }
+}
 export const DATA_DIR = process.env.SKILL_EVAL_DATA_DIR
   ? path.resolve(process.env.SKILL_EVAL_DATA_DIR)
-  : path.join(PROJECT_ROOT, "data");
+  : path.resolve(PROJECT_ROOT, configuredDataDir() ?? "data");
 export const DB_PATH = path.join(DATA_DIR, "mutator.db");
 export const GENOMES_DIR = path.join(DATA_DIR, "genomes");
 export const EVALS_DIR = path.join(DATA_DIR, "evals"); // per-evaluation transient cell artifacts
@@ -98,10 +105,12 @@ const DEFAULTS = {
   solve: null,
   solveAttempts: 3,
   solveMinScore: 0.7,
-  // score.gateZ (pipeline §2, lenient variant): the KEEP gate's noise calibration. A candidate's
-  // mean PAIRED per-task composite delta must clear minImprovement − gateZ · SE(paired deltas) —
-  // a statistical tie is KEPT and only a decisive loss (more than gateZ standard errors of the
-  // observed replicate noise below the floor) is rejected. gateZ = 0 restores the raw
+  // score.gateZ (pipeline §2, lenient variant, pooled July 2026): the KEEP gate's noise
+  // calibration. A candidate's mean PAIRED per-task composite delta must clear
+  // minImprovement − t(df) · SE — SE is a robust (MAD) noise estimate pooled across the run's
+  // rounds, and t(df) is the Student-t quantile for gateZ at the pooled df (wide while the pool is
+  // small, converging to gateZ as evidence accumulates). A statistical tie is KEPT and only a
+  // decisive loss below the floor is rejected. gateZ = 0 restores the raw
   // minImprovement gate (pre-§2 behavior).
   score: { wCost: 0.1, wSteps: 0.02, minImprovement: 0.0, gateZ: 1.0 },
   suites: {},

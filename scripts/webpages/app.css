@@ -741,6 +741,8 @@ pre.log { background: #0b1220; border: 1px solid var(--line); border-radius: .45
 
 /* Home graphs view: per-skill grid of run graph cards (the old History grid's panel look) */
 .hm-head-actions { display: flex; align-items: center; gap: .6rem; flex: none; }
+.hm-newdb { display: inline-flex; align-items: center; gap: .35rem; }
+.hm-newdb-err { color: var(--fail); font-size: .78rem; max-width: 18rem; }
 /* the base .seg-btn is flex:1/min-width:0 (sized by its side-card); here the container is
    content-sized, so let each button take its label's width instead of collapsing to ellipsis */
 .hm-view-seg .seg-btn { flex: none; min-width: max-content; padding: .42rem 1rem; }
@@ -758,19 +760,9 @@ pre.log { background: #0b1220; border: 1px solid var(--line); border-radius: .45
 .hm-graph-empty { height: 100%; display: grid; place-items: center; color: var(--dim); font-size: .8rem; }
 @media (max-width: 720px) { .hm-graph-grid { grid-template-columns: 1fr; } }
 
-/* ── test controller (title card) + test timeline strip ──────────────────── */
-.tc-test { margin-top: .55rem; }
-.tc-test-row { display: flex; align-items: center; gap: .5rem; font-size: .85rem; }
-.tc-test-k { font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--dim); flex: none; }
-/* dark-themed form controls (the .lf-field styling, scoped to this row — it lives outside the drawer) */
-.tc-test-row select, .tc-test-row input[type=number] { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: .4rem; padding: .32rem .5rem; font-size: .82rem; font-family: inherit; box-sizing: border-box; }
-.tc-test-row select:focus, .tc-test-row input[type=number]:focus { outline: none; border-color: var(--run); }
-.tc-test-row select.test-suite-sel { flex: 1 1 auto; min-width: 0; max-width: 24rem; text-overflow: ellipsis; }
-.tc-test-reps { display: inline-flex; align-items: center; gap: .35rem; flex: none; }
-.tc-test-reps input { width: 3.4rem; }
-.tc-test-row .btn-primary { flex: none; }
-.tc-test-bar { flex: 1 1 auto; min-width: 0; }
-.test-status { font-size: .8rem; color: #fca5a5; }
+/* ── test controller (title card): the live test bar reuses the round controller's rc-* styling —
+   same track, striped running fill and ± / stop buttons — so no test-specific rules beyond spacing */
+#tc-test .rc { margin-top: .55rem; }
 
 /* the run-settings drawer (title card → ⚙ all settings): label/value grid per dr-section */
 .rd-grid { display: grid; grid-template-columns: max-content 1fr; gap: .45rem 1.3rem; font-size: .85rem; }

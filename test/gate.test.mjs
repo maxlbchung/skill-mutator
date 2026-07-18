@@ -1,6 +1,8 @@
 // gate.js (pipeline §2, lenient variant): the paired-noise KEEP gate — threshold =
-// minImprovement − gateZ·SE, i.e. a statistical tie is KEPT and only a decisive loss is rejected —
-// falling back to the raw minImprovement gate when gateZ is 0 or paired stats are absent.
+// minImprovement − t(df)·SE, i.e. a statistical tie is KEPT and only a decisive loss is rejected —
+// where t(df) is the Student-t quantile for gateZ at the pooled df (paired.df; wider band at low
+// df, → gateZ as df grow). paired.df absent → multiplier is gateZ exactly (legacy per-round SE);
+// gateZ 0 or paired stats absent → the raw minImprovement gate.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { gateDecision } from "../scripts/strategies/gate.js";
@@ -54,6 +56,21 @@ test("the noise band centers on the hand-set minImprovement floor", () => {
   assert.match(g.note, /statistical tie/);
   // below the band → rejected
   assert.equal(gateDecision(result(0.005, { mean: 0.005, se: 0.02, n: 8 }), ctx).kept, false);
+});
+
+test("pooled df widens the band beyond z·SE at low df and converges back to it", () => {
+  const ctx = { minImprovement: 0, gateZ: 1 };
+  // z·SE = 0.02, but at 3 pooled df the t multiplier ≈ 1.197 → threshold ≈ −0.0239: kept
+  const low = gateDecision(result(-0.022, { mean: -0.022, se: 0.02, n: 4, df: 3 }), ctx);
+  assert.equal(low.kept, true);
+  assert.match(low.note, /pooled df/);
+  assert.match(low.note, /statistical tie/);
+  // the same delta WITHOUT df (legacy z path): threshold −0.02 → rejected
+  assert.equal(gateDecision(result(-0.022, { mean: -0.022, se: 0.02, n: 4 }), ctx).kept, false);
+  // at huge df the multiplier is z again — threshold back at −0.02
+  const big = gateDecision(result(-0.022, { mean: -0.022, se: 0.02, n: 4, df: 1e6 }), ctx);
+  assert.ok(Math.abs(big.threshold - -0.02) < 1e-4);
+  assert.equal(big.kept, false);
 });
 
 test("missing paired stats (legacy resume) falls back to the raw gate; null delta never keeps", () => {

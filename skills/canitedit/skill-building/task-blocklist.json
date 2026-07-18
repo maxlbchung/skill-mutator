@@ -1,0 +1,213 @@
+{
+ "benchmark": "canitedit",
+ "entries": [
+  {
+   "id": "1",
+   "source": "llm-audit",
+   "reason": "unstated-requirement: The instruction only says caesar_cipher must create 'a new cipher in self.ciphers that shifts every letter by a given amount' and never specifies what key to store it under, yet the hidden tests require the exact key format 'caesar'+str(shift) (caesar0, caesar30, caesar5) and that each call adds a distinct entry (len==4) rather than overwriting a single key.",
+   "evidence": "cipher.caesar_cipher(0)\n    caesar1 = cipher.ciphers[\"caesar0\"]",
+   "detail": "model=sonnet suite=cie-test-medium task=t23",
+   "date": "2026-07-17"
+  },
+  {
+   "id": "101",
+   "source": "llm-audit",
+   "reason": "contradiction: The instruction says estimate_location picks the top 5 houses 'most similar...in terms of estimated price', but the hidden houses_more assertion only matches picking the 5 nearest houses by location/distance (house1's own estimate_price-based similarity ranking instead yields (70.0, 80.0), not the expected (50.0, 60.0)).",
+   "evidence": "assert house1.estimate_location(houses_more) == (50.0, 60.0)",
+   "detail": "model=sonnet suite=cie-train-medium task=t9",
+   "date": "2026-07-17"
+  },
+  {
+   "id": "112",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: The instruction frames windowing as 'given a window size w, precompute all 2^w powers' — the same pattern used to describe point_multiplication's own (k, P) parameters — so a careful expert could reasonably give windowed_point_multiplication a required w parameter and hardcode w only at the generate_keypair/validate_keypair call sites; but the hidden test calls windowed_point_multiplication with exactly two positional args, silently requiring w to be optional/internal, which would raise TypeError under the equally natural required-parameter reading.",
+   "evidence": "assert curve3.point_multiplication(i,point) == curve3.windowed_point_multiplication(i,point)",
+   "detail": "model=sonnet suite=cie-test-medium task=t35",
+   "date": "2026-07-17"
+  },
+  {
+   "id": "113",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: The statement only says hash_to_challenge must 'use the prover commitment, the public key, and the given prime to generate a secure challenge,' leaving the hash algorithm, byte/string encoding of the three integers, and any final reduction (mod p vs raw) completely unspecified; a correct, secure hash-based implementation could take many equally reasonable forms, yet the hidden tests demand one exact integer output.",
+   "evidence": "assert hash_to_challenge(9,1,11) == 0",
+   "detail": "model=sonnet suite=cie-test-medium task=t51",
+   "date": "2026-07-17"
+  },
+  {
+   "id": "115",
+   "source": "llm-audit",
+   "reason": "contradiction: The statement says to call combination() with arguments 'n-r+1 and n', but computing combination(n-r+1, n) raises ValueError (negative factorial) on every hidden case, e.g. combination_unlimited_rep(7,5) requires combination(11,7)=330 (n+r-1, not n-r+1) to satisfy the assert.",
+   "evidence": "assert combination_unlimited_rep(7, 5) == 330",
+   "detail": "model=sonnet suite=cie-val-medium task=t5",
+   "date": "2026-07-17"
+  },
+  {
+   "id": "116",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: Tests require every optexpr match to be wrapped as ParseTree([\"e\"],\"optexpr\") or ParseTree([\"expr\"],\"optexpr\"), but instruction.txt only says 'the token `e` represents the empty string' without giving any worked tree example; a careful expert could just as reasonably read that sentence as clarifying grammar notation only and emit ParseTree([],\"optexpr\") (or an unwrapped literal) for the empty case, since code.py's existing rules never establish how an epsilon-alternative should render.",
+   "evidence": "assert p.parse([\"for\", \"(\", \";\", \";\", \")\", \"other\"]) == ParseTree([\"for\", \"(\", ParseTree([\"e\"], \"optexpr\"), \";\", ParseTree([\"e\"], \"optexpr\"), \";\", ParseTree([\"e\"], \"optexpr\"), \")\", ParseTree([\"other\"], \"stmt\")], \"stmt\")",
+   "detail": "model=sonnet suite=cie-test-medium task=t43",
+   "date": "2026-07-17"
+  },
+  {
+   "id": "14",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: instruction.txt only says to 'check that dimension of matrices match using a helper method named same_size' — it never states what add/subtract should do on mismatch, yet tests.py requires them to raise exactly ValueError; an expert could just as reasonably raise a custom exception or use assert (AssertionError), which would fail the 'except ValueError' blocks.",
+   "evidence": "try:\n        mat1.add(mat3)\n        assert False\n    except ValueError:\n        pass",
+   "detail": "model=sonnet suite=cie-test-medium task=t6",
+   "date": "2026-07-17"
+  },
+  {
+   "id": "17",
+   "source": "llm-audit",
+   "reason": "unstated-requirement: instruction.txt only asks to add `self.skip_question()` and track `self.skipped`; it says nothing about changing `display_results()`, yet the hidden test requires that method's output to now mention 'skip'.",
+   "evidence": "assert \"skip\" in quiz.display_results().lower()",
+   "detail": "model=sonnet suite=cie-train-medium task=t5",
+   "date": "2026-07-17"
+  },
+  {
+   "id": "21",
+   "source": "llm-audit",
+   "reason": "contradiction: add_edge stores each edge symmetrically (self.edges[to_node].append((from_node, weight)) uses the same weight both ways), so graph2's C-D edge(-5) forms a genuine negative-weight closed walk C→D→C(-10) and a true undirected shortest path gives B=-1 via A→D→C→B(2-5+2); test 2 only matches an implementation that silently drops the reverse D→C edge (treating add_edge as directed, forward-declared-only), reproducing exactly A=0,B=1,C=3,D=-2 and, symmetrically, test 12's D-F/E-F negative edges only match a forward-only DAG traversal. This contradicts the statement's explicit instruction to keep 'unrelated behavior intact', since add_edge's undirected symmetric adjacency is pre-existing behavior no solver would infer must be selectively ignored.",
+   "evidence": "assert shortest_path2 == {'A': 0, 'B': 1,\n                              'C': 3, 'D': -2}, \"Test 2 failed!\"",
+   "detail": "model=sonnet suite=cie-test-medium task=t15",
+   "date": "2026-07-17"
+  },
+  {
+   "id": "22",
+   "source": "llm-audit",
+   "reason": "unstated-requirement: Hidden tests b2/b7 require correct output for inserting a distinct line between two identical before-lines — the exact structural pattern of instruction.txt's own 'Example 1' (hey/hey→hey/StarCoder/hey⇒'1<add>StarCoder'), presented as settled pre-existing notation. But running the provided code.py's create_rel_diff on that pattern raises IndexError (current_build has len(before_l)==2 valid indices 0-1, yet the peek-ahead accesses current_build[build_ptr+1]==current_build[2] once build_ptr reaches 1), a crash the instruction never signals needs fixing since it only asks the solver to add support for the single '0<add>' first-line-insert example.",
+   "evidence": "assert create_rel_diff(b2, a2) == \"1<add>hey\"",
+   "detail": "model=sonnet suite=cie-test-medium task=t26",
+   "date": "2026-07-17"
+  },
+  {
+   "id": "35",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: After removing node id5 (n6), both id1 (n1) and id4 (n5) simultaneously reach in-degree 0, so the DAG has multiple valid topological orders; the statement only says 'Fix the topological_sort function' with no tie-break rule, yet the test hard-codes one specific order.",
+   "evidence": "assert sorted_dag[1] == n1\n    assert sorted_dag[2] == n5",
+   "detail": "model=sonnet suite=cie-test-medium task=t32",
+   "date": "2026-07-17"
+  },
+  {
+   "id": "37",
+   "source": "llm-audit",
+   "reason": "contradiction: tests.py builds the graph with unguarded calls like `g.add_edge(Edge(n1, n2, 0))` and `g2.add_edge(Edge(n5, n6, 0))` (weight=0, src≠dest), but code.py's Edge.__init__ asserts `weight > 0` and `src == dest`, so any solver who obeys the instruction's 'keep... unrelated behavior intact' and leaves Edge untouched gets an AssertionError before any fibonacci assert runs.",
+   "evidence": "g.add_edge(Edge(n1, n2, 0))",
+   "detail": "model=sonnet suite=cie-test-medium task=t1",
+   "date": "2026-07-17"
+  },
+  {
+   "id": "39",
+   "source": "llm-audit",
+   "reason": "unstated-requirement: The instruction only asks to change diphthong handling, and the original vowel_count is case-sensitive (only lowercase letters in \"aeiouy\" count). The sentence in the capital-I test contains zero adjacent-vowel diphthong substrings, so reaching the expected 14 requires silently counting the capital \"I\" in \"In\" as a vowel — a case-insensitivity change never requested and not implied by preserving pre-existing behavior.",
+   "evidence": "assert vowel_count('In nova fert animus mut@tas dicere 7formas;') == 14",
+   "detail": "model=sonnet suite=cie-train-medium task=t10",
+   "date": "2026-07-17"
+  },
+  {
+   "id": "44",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: instruction.txt only says 'Add support for ... unordered lists' without specifying the markdown bullet syntax; CommonMark treats '*', '-', and '+' as equally valid unordered-list markers, but tests.py hard-codes '*' (e.g. exp_2), so an expert choosing '-' fails despite correctly implementing the stated feature.",
+   "evidence": "exp_2 = \"\"\"# Super awesome page\\n\\n* Item 1\\n* Item 2\\n\\n...",
+   "detail": "model=sonnet suite=cie-test-medium task=t47",
+   "date": "2026-07-17"
+  },
+  {
+   "id": "47",
+   "source": "llm-audit",
+   "reason": "contradiction: code.py's merge_sort has no return statement (falls through to implicit `return None`), so the pre-existing behavior of merge_sort([]) is None, not []; the hidden test 'assert merge_sort([]) == []' and all following equality asserts require a new return-the-sorted-list behavior, directly contradicting the task's instruction to keep the module's 'unrelated behavior intact' by preserving pre-existing behavior.",
+   "evidence": "assert merge_sort([]) == []",
+   "detail": "model=sonnet suite=cie-train-medium task=t3",
+   "date": "2026-07-17"
+  },
+  {
+   "id": "48",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: Test 2 requires (-1,3,3) for [-2,-3,-4,-1,-2,-1,-5,-3], but -1 occurs as a maximal single-element subarray at BOTH index 3 and index 5; the instruction only says to return '(sum, srt_idx, end_idx)' with no tie-breaking rule, so an expert solver whose implementation reports the last (or any other) maximal-sum occurrence, e.g. (-1,5,5), is equally faithful to the statement yet fails.",
+   "evidence": "assert max_sublstay_sum([-2, -3, -4, -1, -2, -1, -5, -3]) == (-1, 3, 3)",
+   "detail": "model=sonnet suite=cie-test-medium task=t14",
+   "date": "2026-07-17"
+  },
+  {
+   "id": "50",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: Type 3's phrasing 'a vowel followed by h at the end of a word followed by another vowel at the beginning of the next word' parallels Type 2's confirmed template ('Vm at end of word1' + 'V at start of word2'), so the natural expert reading is word1 ends in vowel+h; but passing 'mollia cum duris sine pondere habentia pondus'==16 requires treating pondere (ends in plain vowel 'e', no h) + habentia (starts 'h'+vowel) as the combo, i.e. h must belong to word2's start, not word1's end. Type 4's wording ('h and a vowel at the beginning of the next word') disambiguates that placement, but Type 3's own sentence structure does not, so a careful solver following Type 3 literally computes 17, not 16.",
+   "evidence": "assert syllable_count('mollia cum duris sine pondere habentia pondus') == 16",
+   "detail": "model=sonnet suite=cie-val-medium task=t2",
+   "date": "2026-07-17"
+  },
+  {
+   "id": "56",
+   "source": "llm-audit",
+   "reason": "contradiction: The instruction says ASeq is 'a sequence of two cexprs,' but the hidden tests repeatedly construct ASeq with an AExpr (not a CExpr) as the second argument — e.g. `a_let_c_lambda_c_app_seq = ASeq(CImmExpr(...), a_let_c_lambda_c_app)` where `a_let_c_lambda_c_app` is an ALet instance, and `ASeq(CImmExpr(...), ACExpr(...))` uses an ACExpr. Both ALet and ACExpr are explicitly defined as AExpr subclasses in code.py, never CExpr, directly contradicting the statement's 'two cexprs' description.",
+   "evidence": "a_let_c_lambda_c_app_seq = ASeq(CImmExpr(ImmExpr(\"x\", \"id\")),\n                                a_let_c_lambda_c_app)",
+   "detail": "model=sonnet suite=cie-test-medium task=t29",
+   "date": "2026-07-17"
+  },
+  {
+   "id": "57",
+   "source": "llm-audit",
+   "reason": "contradiction: instruction.txt states subject/verb/object are 'separated by \" \"' (a single space), implying message.split(\" \") yields exactly 3 tokens, but the hidden test string \"the cat  chased  the mouse\" uses a double space between components while the multi-word subject/object (\"the cat\", \"the mouse\") contain internal single spaces — a literal single-space split cannot recover the 3 parts, contradicting the stated separator.",
+   "evidence": "assert concatenate_nums(\"the cat  chased  the mouse\") == \"the mouse  chased  the cat\"",
+   "detail": "model=sonnet suite=cie-test-medium task=t11",
+   "date": "2026-07-17"
+  },
+  {
+   "id": "58",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: The test 'dup dep 4' requires PackageVersion([foo_constraint1, foo_constraint2]) to raise, even though these are two distinct SemverConstraint objects (different operators/versions, only the same target package 'foo') with no defined __eq__ making them equal; a solver reading 'duplicate dependencies' as 'identical constraint entries repeated' (consistent with how 'duplicate versions' uses Semver's __eq__) would pass dup-dep tests 1-3 but fail 4, since only 'same target package listed twice' triggers it here.",
+   "evidence": "# dup dep 4\n    try:\n        PackageVersion(Semver(0, 0, 1), [\n            foo_constraint1, foo_constraint2])\n    except:\n        pass\n    else:\n        assert False",
+   "detail": "model=sonnet suite=cie-test-medium task=t52",
+   "date": "2026-07-17"
+  },
+  {
+   "id": "67",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: The only text framed as an 'invariant' is the docstring's 'Name should be \"[first] [last]\" and pay should be positive,' so a careful expert could reasonably write test_worker_invariants as a pure, read-only state check on the given object's current fields. But the hidden WorkerMoneyFromNowhere/WorkerGetsNoRaise/WorkerGetsNoPayButCompanyLoses cases construct objects with valid name/pay/money and require the checker to itself invoke givePay()/giveRaise() and assert the resulting deltas match the method docstrings, which a state-only reading would never do and would thus fail to raise.",
+   "evidence": "class WorkerMoneyFromNowhere(Worker):\n    def givePay(self):\n        self.money += self.pay\n\nw = WorkerMoneyFromNowhere(\"John Doe\", 1, Employer(\"Acme\", 100))\nassert_raises(AssertionError, test_worker_invariants, w)",
+   "detail": "model=sonnet suite=cie-test-medium task=t9",
+   "date": "2026-07-17"
+  },
+  {
+   "id": "8",
+   "source": "llm-audit",
+   "reason": "contradiction: instruction.txt says cosine_similarity 'should return the angle between both vectors,' but tests.py requires it to return the raw cosine value (-1 for opposite vectors, ~0 for perpendicular), not an angle in degrees (180/90) or radians (π/π· 2); a solver who literally computes and returns the angle via acos fails 'assert v3.cosine_similarity(v5) == -1'.",
+   "evidence": "assert v3.cosine_similarity(v5) == -1",
+   "detail": "model=sonnet suite=cie-train-medium task=t2",
+   "date": "2026-07-17"
+  },
+  {
+   "id": "87",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: instruction.txt only says to \"Handle the case that a type annotation does not exist on an arg\" without specifying the output format; the file's own established convention for a missing annotation (return type) renders the literal string \"None\", so a careful solver mirroring that pattern for args would produce \"arg1: None, arg2: None\" — but tests.py requires the annotation suffix to be omitted entirely for unannotated args.",
+   "evidence": "('test_function_with_args(arg1, arg2): str', 'Test function with arguments.')",
+   "detail": "model=sonnet suite=cie-test-medium task=t38",
+   "date": "2026-07-17"
+  },
+  {
+   "id": "91",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: Instruction says fix compoundInterest to return 'the correct compound interest,' but tests require the total compounded amount (principal+interest), not the interest alone — inconsistent with the untouched sibling simpleInterest, which returns P*rate*periods (interest only, e.g. 4000 for 10000/.08/5), the standard textbook meaning of 'interest' as opposed to 'amount.' A careful expert following that same convention would implement compoundInterest as principal*((1+rate/freq)**(freq*periods)-1) = 4859.47, which fails every compoundInterest assert.",
+   "evidence": "assert abs(compoundInterest(10000, .08, 4, 5) - 14859.47) < .01",
+   "detail": "model=sonnet suite=cie-train-medium task=t8",
+   "date": "2026-07-17"
+  },
+  {
+   "id": "94",
+   "source": "llm-audit",
+   "reason": "unstated-requirement: The instruction scopes the fix to 'the k-nearest neighbors method on the Point class,' and the k=1/3/5 vote-count asserts can be satisfied purely inside knn (e.g. keying votes by label.name) without touching Label. But the hidden test also directly asserts Label equality semantics that only pass if Label's __eq__/__hash__ (currently always-True/constant-hash) are rewritten — a change to a different class never mentioned in the statement and not a 'preserve pre-existing behavior' case since it inverts that exact pre-existing behavior.",
+   "evidence": "assert Label(\"one\") != Label(\"two\")",
+   "detail": "model=sonnet suite=cie-test-medium task=t49",
+   "date": "2026-07-17"
+  },
+  {
+   "id": "97",
+   "source": "llm-audit",
+   "reason": "contradiction: instruction.txt explicitly specifies the method name as `nash_equilibrium(self) -> List[Tuple[str, str]]`, but every hidden test calls `game.nash_equilibriums()` (plural) instead — a solver implementing the exact name from the statement gets AttributeError on all such asserts.",
+   "evidence": "assert game.nash_equilibriums() == [(\"Y\", \"B\")]",
+   "detail": "model=sonnet suite=cie-test-medium task=t55",
+   "date": "2026-07-17"
+  }
+ ]
+}

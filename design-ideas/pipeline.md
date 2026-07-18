@@ -137,8 +137,15 @@ full in the DB) rather than incrementally editing the summary.
    `--gate-z 0` restores the raw gate). July 2026: the gate was flipped LENIENT — originally keep
    required clearing `max(minImprovement, gateZ·SE)` (strict ratchet); now keep requires only
    `> minImprovement − gateZ·SE`, i.e. statistical ties are kept and only decisive losses rejected,
-   trading monotonicity for plateau drift. Incumbent re-rolling is NOT implemented (evals are
-   cached by identity; would need a force-fresh-eval seam).
+   trading monotonicity for plateau drift. July 2026 (later): the noise estimate was POOLED — SE now
+   comes from a robust (MAD, blowup-resistant) estimate over ALL prior rounds' paired deltas, each
+   round centered on its own mean (`loop.js valNoisePool` + `strategies/noise.js`), and the
+   multiplier is the Student-t quantile for `gateZ` at the pooled df instead of `gateZ` itself: the
+   band starts wide (few df → fat tails → extra-lenient exploration) and converges to `gateZ·SE` as
+   rounds accumulate. The pool is rebuilt from the DB each round (no incremental state — a resume
+   reconstructs it identically; only complete val evals under the current cache fingerprint enter).
+   Incumbent re-rolling is NOT implemented (evals are cached by identity; would need a
+   force-fresh-eval seam).
 3. **Meta skill** (§3) — small, high leverage, and the enabler for parallel strategies.
    **DONE**: every `metaSkillEvery` rounds (`--meta-skill-every`, default off) the mutator-model agent
    rebuilds the FULL attempt log (from scratch, per the fossilization mitigation) into

@@ -3,7 +3,7 @@
 // timeline / curve regions repaint on the 1.5s poll. The "New run" launcher lives in lib/launcher.js.
 
 import { $, el, api, f4, apiPost, fmtWhen, shortModel, dispRound, switchToggle, helpIcon } from "../lib/util.js";
-import { nodeCard, clusterCard, baselineCard, solveCard, testCard, testStages, progressBar, curve, openNodeDrawer, openBaselineDrawer, openSolveDrawer, openTestDrawer, runNameEditor } from "../lib/components.js";
+import { nodeCard, clusterCard, baselineCard, solveCard, testCard, curve, openNodeDrawer, openBaselineDrawer, openSolveDrawer, openTestDrawer, runNameEditor } from "../lib/components.js";
 import { groupRounds } from "../lib/siblings.js";
 import { openLaunchDrawer } from "../lib/launcher.js";
 
@@ -87,14 +87,26 @@ function titleCard(ctx) {
 function testGate(ctx) {
   const detail = ctx.store.run;
   const run = detail?.run;
-  if (!run) return { run: null, active: null, st: null, disabled: true, why: "no run selected" };
+  if (!run) return { run: null, active: null, session: null, disabled: true, why: "no run selected" };
   const tests = detail?.testRuns ?? [];
   const options = detail?.testSuites?.options ?? [];
   const launchBusy = (ctx.store.launches || []).some((l) => l.status === "running");
   const FRESH_MS = 30 * 60 * 1000;
   const active = tests.find((t) => t.status === "running" && (launchBusy || Date.now() - Date.parse(t.created_at) < FRESH_MS));
-  const modelCount = run.models ? run.models.split(",").length : 1;
-  const st = active ? testStages(active, modelCount) : null;
+  // The live session's plan, feeding the test bar: distinct champions already COMPLETE on the active
+  // session's suite + replicate count (the runner's own done-set rule), the session cap
+  // (runs.tests_target — adjustable via the bar's ± / stop), and the lineage length (the cap's max).
+  let session = null;
+  if (active) {
+    const completed = new Set(tests
+      .filter((t) => t.suite === active.suite && t.replicates === active.replicates && t.status === "complete" && t.hash)
+      .map((t) => t.hash)).size;
+    session = {
+      completed,
+      target: Math.max(run.tests_target ?? completed + 1, completed + 1),
+      lineage: detail?.testSuites?.lineage ?? null,
+    };
+  }
 
   const mutating = run.status === "running";
   const noChampion = !run.champion;
@@ -103,15 +115,17 @@ function testGate(ctx) {
     : mutating ? "the run is still mutating — testing and mutating never run in parallel"
     : launchBusy ? "another run is in progress"
     : noChampion ? "no champion yet — nothing to test"
-    : !options.length ? "this skill ships no eval suites to test on"
-    : "evaluate the current champion on a test suite (opens a popup — spends tokens)";
-  return { run, active, st, disabled, why };
+    : !options.length ? "this skill ships no test-split suites to test on"
+    : "evaluate the champion lineage on a test suite (opens a popup — spends tokens)";
+  return { run, active, session, disabled, why };
 }
 
-// Keep the head's "▶ Run test" button enabled/disabled (tooltip = why), and render the LIVE test bar
-// in #tc-test while a test is measuring (the same fill style as the round cards, fed by the running
-// test's per-model cell rollups). Signature-gated like the round bar so an idle tick never touches the
-// DOM. The idle controls (suite / replicates / concurrency) live in the popup — openTestLaunchDrawer.
+// Keep the head's "▶ Run test" button enabled/disabled (tooltip = why), and render the LIVE test bar in
+// #tc-test while a test is measuring — the SAME bar as the round controller (rc-*: striped running fill,
+// centered "X/Y completed" label, − / ■ / + controls), counting lineage POINTS instead of rounds. The
+// per-point cell progress lives on the test timeline's card below. Signature-gated like the round bar so
+// an idle tick never touches the DOM (and never yanks a button mid-click). The idle controls (suite /
+// tests / replicates / concurrency) live in the popup — openTestLaunchDrawer.
 function updateTestControls(ctx) {
   const host = $("#tc-test");
   if (!host) return;
@@ -120,25 +134,69 @@ function updateTestControls(ctx) {
   if (btn) { btn.disabled = g.disabled; btn.title = g.why; }
   if (!g.run) { host.innerHTML = ""; host.dataset.sig = ""; return; }
 
-  const sig = [g.run.id, g.active ? `${g.active.seq}|${g.st.done}/${g.st.total}|${g.st.active}` : ""].join("|");
+  const sig = [g.run.id, g.active ? `${g.active.seq}|${g.session.completed}|${g.session.target}|${g.session.lineage}` : ""].join("|");
   if (host.dataset.sig === sig) return;
   host.dataset.sig = sig;
   host.innerHTML = "";
-  if (g.active && g.st) {
-    const bar = progressBar(g.st, `test ${g.active.seq} · ${g.active.suite} · ${g.active.replicates ?? "?"} rep${g.active.replicates === 1 ? "" : "s"} —`);
-    bar.classList.add("tc-test-bar");
-    host.append(el("div", { class: "tc-test-row" }, el("span", { class: "tc-test-k" }, "test"), bar));
+  if (g.active) host.append(testBar(ctx, g));
+}
+
+// The live TEST bar — the round bar's look, animation and controls (rc-*), on lineage points: the fill
+// spans the completed points plus the one being measured (the animated stripes say "in progress"), the
+// LABEL counts only COMPLETED points, and − / ■ / + adjust the session cap (runs.tests_target). The test
+// runner re-reads the cap between points, so every move lands at a point boundary — the in-flight point
+// always finishes (which is why − and ■ floor at completed + 1).
+function testBar(ctx, g) {
+  const { completed, target, lineage } = g.session;
+  const total = Math.max(target, 1);
+  const filled = Math.min(completed + 1, total); // the in-flight point rides the fill, not the label
+  const pct = Math.max(0, Math.min(100, (filled / total) * 100));
+  const fill = el("div", { class: "rc-fill running", style: `width:${pct.toFixed(1)}%` });
+  const line = el("div", { class: "rc-line", style: `left:${pct.toFixed(1)}%` });
+  const text = el("div", { class: "rc-label" }, `${completed}/${total} tests completed · test ${g.active.seq} (round ${dispRound(g.active.round)}) running`);
+  const bar = el("div", { class: "rc-bar", title: `${completed} of ${total} test points completed · measuring the round-${dispRound(g.active.round)} champion on ${g.active.suite}` }, fill, line, text);
+
+  const status = el("div", { class: "rc-status" });
+  async function act(action) {
+    status.textContent = "working…"; status.className = "rc-status";
+    try {
+      const res = await apiPost("/api/control", { runId: g.run.id, action });
+      if (!res.ok) { status.textContent = "✗ " + res.error; status.className = "rc-status err"; return; }
+      await ctx.reload(); // repaints the bar from fresh state (drops this status line)
+    } catch (e) { status.textContent = "✗ " + (e?.message || e); status.className = "rc-status err"; }
   }
+  const atFloor = target <= completed + 1;
+  const atCap = lineage != null && target >= lineage;
+  const minus = el("button", {
+    class: "rc-btn", disabled: atFloor ? "" : null,
+    title: atFloor ? "cannot lower below the points already measured or in flight" : "remove a test point — lower the cap",
+    onclick: () => act("test-remove"),
+  }, "–");
+  const stop = el("button", { class: "rc-btn stop", title: "stop after the current test point", onclick: () => act("test-stop") }, "■");
+  const plus = el("button", {
+    class: "rc-btn", disabled: atCap ? "" : null,
+    title: atCap ? "the whole champion lineage is already covered" : "add a test point — raise the cap",
+    onclick: () => act("test-add"),
+  }, "+");
+
+  return el("div", { class: "rc" },
+    el("div", { class: "rc-row" },
+      el("div", { class: "rc-barwrap" }, bar),
+      el("div", { class: "rc-btns" }, minus, stop, plus)),
+    status);
 }
 
 // ── the "Run test" popup (title card → ▶ Run test) ─────────────────────────────
 // Configure and start an on-demand test of the CHAMPION LINEAGE (every round's champion from the seed
 // to the current one; lineage points already measured on the suite at this replicate count are skipped,
-// so re-testing after more rounds only computes the new champions): suite (ONLY this skill's suites —
-// the server restricts the options), per-test replicates, and concurrency (how many task cells run at
-// the same time — rides to test-run.js as --concurrency). Replicates default to what the last test used
-// (else the run's own count) so a deliberate "cheap sanity test at 2, final at 10" choice sticks;
-// concurrency defaults to what the mutation run used. State is read fresh at open time.
+// so re-testing after more rounds only computes the new champions): suite (ONLY this skill's TEST-split
+// suites — the server restricts the options; the runner refuses anything else), how many tests to run
+// (new lineage points this session, capped at the lineage length — rides as --tests and seeds the live
+// bar's cap), per-test replicates, and concurrency (how many task cells run at the same time — rides as
+// --concurrency). Replicates default to what the last test used (else the run's own count) so a
+// deliberate "cheap sanity test at 2, final at 10" choice sticks; tests default to everything remaining
+// on the picked suite at the picked replicate count (recomputed when either changes); concurrency
+// defaults to what the mutation run used. State is read fresh at open time.
 function openTestLaunchDrawer(ctx) {
   const detail = ctx.store.run;
   const run = detail?.run;
@@ -147,6 +205,7 @@ function openTestLaunchDrawer(ctx) {
   const tests = detail?.testRuns ?? [];
   const options = detail?.testSuites?.options ?? [];
   const preferred = detail?.testSuites?.preferred;
+  const lineage = detail?.testSuites?.lineage ?? null;
   let spec = {};
   try { spec = JSON.parse(run.launch_json ?? "{}") || {}; } catch {}
 
@@ -157,18 +216,38 @@ function openTestLaunchDrawer(ctx) {
   const sel = el("select", { ...(options.length ? {} : { disabled: "" }) },
     ...(options.length
       ? options.map((o) => el("option", { value: o.value, ...(o.value === preferred ? { selected: "" } : {}) }, o.label))
-      : [el("option", { value: "" }, "(no suites)")]));
+      : [el("option", { value: "" }, "(no test suites)")]));
   const reps = el("input", { type: "number", min: "1", max: "20", value: String(tests[tests.length - 1]?.replicates ?? run.replicates ?? 5) });
+  // "tests to run": how many NEW lineage points this session measures (seed-first), capped at the
+  // champion lineage length. Defaults to everything REMAINING on the picked suite at the picked
+  // replicate count (already-measured points are skipped by the runner and don't count here), so it
+  // recomputes when either picker changes. The live bar's ± / stop can still adjust it mid-session.
+  const testsIn = el("input", { type: "number", min: "1", max: lineage != null ? String(lineage) : "999" });
+  const remaining = () => {
+    if (lineage == null) return null;
+    const suiteId = options.find((o) => o.value === sel.value)?.id ?? sel.value;
+    const r = Math.floor(Number(reps.value));
+    const done = new Set(tests
+      .filter((t) => t.suite === suiteId && t.replicates === r && t.status === "complete" && t.hash)
+      .map((t) => t.hash)).size;
+    return Math.max(1, lineage - done);
+  };
+  const syncTests = () => { const r = remaining(); if (r != null) testsIn.value = String(r); };
+  sel.addEventListener("change", syncTests);
+  reps.addEventListener("input", syncTests);
+  syncTests();
   const conc = el("input", { type: "number", min: "1", max: "32", value: String(run.concurrency_override ?? spec.concurrency ?? ctx.store.cfg?.concurrency ?? 6) });
   const status = el("div", { class: "lf-status" });
   const start = el("button", { class: "btn-primary", ...(g.disabled ? { disabled: "" } : {}), title: g.why, onclick: async () => {
     const n = Math.floor(Number(reps.value));
     if (!(n >= 1)) { status.textContent = "✗ replicates must be ≥ 1"; status.className = "lf-status err"; return; }
+    const k = Math.floor(Number(testsIn.value));
+    if (!(k >= 1)) { status.textContent = "✗ tests to run must be ≥ 1"; status.className = "lf-status err"; return; }
     const c = Math.floor(Number(conc.value));
     if (!(c >= 1)) { status.textContent = "✗ parallel cells must be ≥ 1"; status.className = "lf-status err"; return; }
     status.textContent = "starting…"; status.className = "lf-status";
     try {
-      const res = await apiPost("/api/launch", { testRun: run.id, suite: sel.value, replicates: n, concurrency: c });
+      const res = await apiPost("/api/launch", { testRun: run.id, suite: sel.value, tests: k, replicates: n, concurrency: c });
       if (!res.ok) { status.textContent = "✗ " + res.error; status.className = "lf-status err"; return; }
       ctx.closeDrawer();
       ctx.reload(); // the live test bar takes over in the title card
@@ -179,9 +258,11 @@ function openTestLaunchDrawer(ctx) {
     el("h3", {}, "Run test"),
     el("div", { class: "sub" }, "Measure the champion lineage — every round's champion from the seed to the current one — on a test suite, giving the full test curve. Points already measured at this replicate count are skipped, so re-testing after more rounds only computes the new champions. On-demand and report-only — results land on the test timeline and never steer the search. This spends tokens (one evaluation per new lineage point)."),
     el("div", { class: "lf-drawer" },
-      field("test suite", sel, "Which suite to evaluate the current champion on. Only this skill's suites are offered."),
+      field("test suite", sel, "Which suite to evaluate the champion lineage on. Only this skill's test-split suites are offered — the loop already owns the train and validation suites."),
       el("div", { class: "lf-row2" },
-        field("replicates / task", reps, `How many times each task is repeated (a cheap sanity test might use 2, a final one 10). The mutation run used ${run.replicates ?? "?"}.`),
+        field("tests to run", testsIn, `How many new lineage points (champion tests) to measure this session, seed-first — capped at the champion lineage (${lineage ?? "?"} point${lineage === 1 ? "" : "s"}). Points already measured on this suite at this replicate count are skipped and don't count. Adjustable live from the bar in the title card (− / ■ / +).`),
+        field("replicates / task", reps, `How many times each task is repeated (a cheap sanity test might use 2, a final one 10). The mutation run used ${run.replicates ?? "?"}.`)),
+      el("div", { class: "lf-row2" },
         field("parallel cells (concurrency)", conc, `How many task cells run at the same time. The mutation run used ${run.concurrency_override ?? spec.concurrency ?? ctx.store.cfg?.concurrency ?? "?"}.`)),
       g.disabled ? el("div", { class: "lf-status err" }, "✗ " + g.why) : null,
       start, status),
@@ -332,15 +413,18 @@ function updateRoundBar(ctx) {
   // runDetail doesn't compute `replayable`; the enriched runs list does — fall back to the run's own spec.
   const listed = (ctx.store.runs || []).find((r) => r.id === run.id);
   const replayable = listed ? !!listed.replayable : !!run.launch_json;
+  // Resume-identity verdict (server-side zero-spend probe): 'fork' means the current script/agent/
+  // suite/config bytes derive a DIFFERENT run id, so +/▶ can only fail — disable them and say why.
+  const resume = ctx.store.run?.resume ?? null;
 
-  const sig = `${run.id}|${maxRound}|${doneRounds}|${liveRound}|${cap}|${running}|${replayable}`;
+  const sig = `${run.id}|${maxRound}|${doneRounds}|${liveRound}|${cap}|${running}|${replayable}|${resume?.state ?? ""}:${resume?.derivedRunId ?? ""}`;
   if (host.dataset.sig === sig) return; // unchanged — leave the DOM (and the live animation) alone
   host.dataset.sig = sig;
   host.innerHTML = "";
-  host.append(roundBar(ctx, { runId: run.id, maxRound, cap, running, replayable, doneRounds, liveRound }));
+  host.append(roundBar(ctx, { runId: run.id, maxRound, cap, running, replayable, doneRounds, liveRound, resume }));
 }
 
-function roundBar(ctx, { runId, maxRound, cap, running, replayable, doneRounds = null, liveRound = null }) {
+function roundBar(ctx, { runId, maxRound, cap, running, replayable, doneRounds = null, liveRound = null, resume = null }) {
   // Rounds display 1-based (seed = round 1): internal r = 0..cap inclusive ⇒ cap + 1 rounds, shown as
   // rounds 1..cap+1. The fill spans one unit per round with a row — INCLUDING the one being worked on
   // (the animated stripes say "in progress") — but the LABEL counts only SETTLED rounds (doneRounds:
@@ -379,16 +463,20 @@ function roundBar(ctx, { runId, maxRound, cap, running, replayable, doneRounds =
     title: running ? "remove a round — lower the cap" : "lower the cap (only while the run is live)",
     onclick: () => act("remove"),
   }, "–");
+  // Identity fork (resume.state === 'fork'): a resume would derive a different run id, so +/▶ can
+  // only fail — disabled, with the server's reason as the tooltip. Only meaningful while parked:
+  // on a RUNNING run + is a pure cap bump the live loop picks up, no respawn involved.
+  const forked = !running && resume?.state === "fork" ? resume.reason : null;
   const plus = el("button", {
-    class: "rc-btn", disabled: replayable ? null : "",
-    title: replayable ? "add a round — raise the cap" : "legacy run — restart with “New run” to add rounds",
+    class: "rc-btn", disabled: replayable && !forked ? null : "",
+    title: forked ?? (replayable ? "add a round — raise the cap" : "legacy run — restart with “New run” to add rounds"),
     onclick: () => act("add"),
   }, "+");
   const toggle = running
     ? el("button", { class: "rc-btn stop", title: "stop after this round", onclick: () => act("stop") }, "■")
     : el("button", {
-        class: "rc-btn resume", disabled: replayable ? null : "",
-        title: replayable ? "resume — continue toward the cap, or add a round if it's already reached (spends tokens)" : "legacy run — restart with “New run” to resume",
+        class: "rc-btn resume", disabled: replayable && !forked ? null : "",
+        title: forked ?? (replayable ? "resume — continue toward the cap, or add a round if it's already reached (spends tokens)" : "legacy run — restart with “New run” to resume"),
         onclick: () => act("resume"),
       }, "▶");
 

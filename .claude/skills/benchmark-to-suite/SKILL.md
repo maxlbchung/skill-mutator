@@ -8,7 +8,8 @@ description: Convert an external benchmark into a skill folder with train/test e
 Turn an external benchmark (HuggingFace dataset, published eval, generated task family) into
 `skills/<name>/` with a seed skill and SIX eval suites the mutation loop can run:
 three disjoint splits — train (optimize on), val (holdout during evolution), test (touch only
-for final reporting) — at a **2:1:7 task-count ratio**, each in two sizes — **lite** (fewer
+for final reporting) — at a **1:1:3 task-count ratio** (val matches train in size: it gates
+KEEP/REJECT every round, so a starved val decides runs on noise), each in two sizes — **lite** (fewer
 tasks, cheap iteration) and **full** (final numbers), with lite a nested subset of full so
 lite scores predict full. Naming: `<name>-<split>-<size>`, e.g. `lcb-train-small`. The harness
 accepts `split: train|test|val` in suite.md.
@@ -35,6 +36,45 @@ validation.
   intended tier in the suite.md prose.
 - **Uniform subset** — filter to instances one grader can score identically (e.g. LCB was
   filtered to stdin/stdout problems, dropping functional-call ones).
+
+## Suite manifest — the recorded selection
+
+`skills/<name>/skill-building/suite-manifest.json` (committed) is the OUTCOME of the
+curation: which source instances landed in which suite, in task order, with content
+hashes and any measured deal covariates (e.g. cie's before_pass_rate — measured under a
+time limit, so re-measuring is NOT guaranteed to reproduce; the manifest freezes the
+value actually used). eval/ trees are gitignored, so this file is what makes the suites
+reconstructable from a clone: `build-suites.py` **reproduces the manifest by default** —
+no re-filtering, no gold re-check, no re-split — and hard-fails if a recorded id is
+missing or a task's content hash drifted (upstream data changed; a silent rebuild would
+not be our suites). Re-dealing (ratio change, new blocklist entries) is the explicit act
+`build-suites.py --redeal`, which recomputes the selection and rewrites the manifest.
+Reference implementation: `skills/canitedit/skill-building/build-suites.py`
+(compute_plan / plan_from_manifest / task_sha per task).
+
+## Task-quality registry
+
+`skills/<name>/skill-building/task-blocklist.json` (committed, human-editable) records
+faulty benchmark instances by STABLE source id — the same id the splitters hash, never
+per-suite t-numbers. Every adapter passes its pool through `suitegen.apply_blocklist`
+before splitting, so a recorded instance is never dealt into any suite again. Entries
+carry their reason and provenance (`source`: `gold-check` | `llm-audit` | `manual`);
+delete an entry to re-admit the instance on the next build. Three feeders:
+
+- **Gold check** (build-time, mechanical): where the benchmark ships reference solutions,
+  the adapter grades them against the hidden tests — gold must score solved=1.0 (and,
+  where meaningful, the unedited input must NOT) — and records failures via
+  `suitegen.record_faulty`. See `skills/canitedit`'s `verify_pool`.
+- **LLM spec audit** (one-time, per pool):
+  `node .claude/skills/benchmark-to-suite/scripts/audit-tasks.mjs <suite-dir>...`
+  shows a judge model each task's instruction+inputs beside its hidden grader files and
+  flags contradictions, unstated requirements, and ambiguous specs (conservative: fair
+  difficulty is not faultiness). Audit the largest built tier of all three splits (that
+  covers the pool), review the flags, then rebuild so exclusions take effect.
+- **Manual**: autopsied defects go in by hand with `source: "manual"`.
+
+A new blocklist entry takes effect at the next `--redeal` (default builds keep
+reproducing the committed manifest, which records the selection the entry predates).
 
 ## Workflow
 
@@ -64,9 +104,9 @@ validation.
      round-robin over an independent salted hash; pass `key=` a difficulty covariate from
      the raw data (a difficulty label, a build-time measured floor) so train and val carry
      matched profiles of it, and tier picks come out covariate-stratified.
-   - Sizes per suite honor the ratio at both scales: lite ≈ 30 tasks total (6/3/21); the
-     full build targets a size tier — **small ≈ 50 (10/5/35), medium ≈ 100 (20/10/70),
-     large ≈ 200 (40/20/140)**. Pick the largest tier the pool supports; a ~50-instance
+   - Sizes per suite honor the ratio at both scales: lite ≈ 30 tasks total (6/6/18); the
+     full build targets a size tier — **small ≈ 50 (10/10/30), medium ≈ 100 (20/20/60),
+     large ≈ 200 (40/40/120)**. Pick the largest tier the pool supports; a ~50-instance
      pool covers small and a ~100 pool covers medium, so modest benchmarks still ship full.
      A pool smaller than even the small total → scale counts down proportionally, keeping
      the ratio; never exhaust one split to hit a quota. Mind cost: each task costs
@@ -89,12 +129,16 @@ validation.
    everything in the skill dir except eval/ and skill-building/ ships in the genome.
 5. **Wire** `config.json`: add all six suites under `"suites"` as
    `"<prefix>-<split>-<size>": "skills/<name>/eval/<prefix>-<split>-<size>"`.
-6. **Verify** (all three must pass before declaring done):
+6. **Verify** (all four must pass before declaring done):
    - `node .claude/skills/benchmark-to-suite/scripts/validate.mjs skills/<name>/eval/*` (all six).
    - `python .claude/skills/benchmark-to-suite/scripts/smoke.py <suite-dir> t1 <known-correct-solution>` → solved 1.0.
      Hand-solve the easiest task to produce this solution; also run a known-wrong one (expect
      partial credit) and `--empty` (expect 0, not a crash).
    - Spot-read 2-3 fixtures: statement complete, samples present, answer key plausible.
+   - Run the LLM spec audit over the largest tier of all three splits (see Task-quality
+     registry above), review flags, and rebuild if any landed — a suite shipped with a
+     contradictory or unstated-requirement task headlines the mutator's failure evidence
+     with an unwinnable target.
 
 ## Launch
 

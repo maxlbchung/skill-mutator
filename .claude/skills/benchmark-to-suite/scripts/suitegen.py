@@ -7,7 +7,8 @@ Two roles:
   2. Scaffold CLI — lays out the whole skill skeleton with templates:
        python suitegen.py scaffold skills/<name> [--prefix <name>] [--grader run-program|match-json]
      Creates SIX suites: {train,val,test} x {lite,full}, named <prefix>-<split>-<size>.
-     Splits hold disjoint instances at a 2:1:7 train:val:test ratio; lite is a nested
+     Splits hold disjoint instances at a 1:1:3 train:val:test ratio (val must carry as
+     much decision signal as train — it gates KEEP/REJECT every round); lite is a nested
      subset of full (same split, fewer tasks) so lite scores predict full.
 
 Everything here is deterministic by construction: no RNG, no timestamps. Suite selection
@@ -78,7 +79,7 @@ def shuffle_hashed(items, id_of):
     return sorted(items, key=lambda it: hashlib.sha256(str(id_of(it)).encode("utf-8")).hexdigest())
 
 
-def split_hashed(items, id_of, ratio=(2, 1, 7)):
+def split_hashed(items, id_of, ratio=(1, 1, 3)):
     """DEFAULT splitter. Partition into disjoint (train, val, test) at the given ratio,
     assigning instances pseudo-randomly via shuffle_hashed. Contiguous windows over any
     meaningful order (date, id, source section) turn drift along that order into a
@@ -87,7 +88,7 @@ def split_hashed(items, id_of, ratio=(2, 1, 7)):
     return _windows(shuffle_hashed(items, id_of), ratio)
 
 
-def split_hashed_trainval(items, id_of, ratio=(2, 1, 7), salt="tv1", key=None):
+def split_hashed_trainval(items, id_of, ratio=(1, 1, 3), salt="tv1", key=None):
     """split_hashed with the train/val boundary drawn INDEPENDENTLY of the test boundary.
     The test window is cut exactly as split_hashed cuts it, so re-cutting train/val can
     never move an instance into or out of test. The train+val remainder is re-ordered by
@@ -118,7 +119,7 @@ def split_hashed_trainval(items, id_of, ratio=(2, 1, 7), salt="tv1", key=None):
     return train, val, test_w
 
 
-def split_chrono(items, ratio=(2, 1, 7)):
+def split_chrono(items, ratio=(1, 1, 3)):
     """Partition an ALREADY-SORTED list (oldest first) into contiguous (train, val, test)
     windows at the given ratio; test gets the NEWEST instances. Only for still-live
     benchmarks where the test split must isolate post-cutoff instances for contamination
@@ -141,6 +142,122 @@ def cap_tests(tests, max_tests=25, max_bytes=2_000_000, size_of=None):
         kept.append(t)
         size += cost
     return kept, len(tests)
+
+
+# ─── task-quality registry ───────────────────────────────────────────────────────────────────────
+
+def blocklist_path(skill_dir):
+    return os.path.join(skill_dir, "skill-building", "task-blocklist.json")
+
+
+def load_blocklist(skill_dir):
+    """Registry of faulty benchmark instances (committed, human-editable):
+    skills/<name>/skill-building/task-blocklist.json. Keys are STABLE source ids — the same
+    ids the splitters hash, never per-suite t-numbers. Builders must pass every pool through
+    apply_blocklist BEFORE splitting, so a recorded instance is never dealt into a suite
+    again. Entries come from the build-time gold check (source "gold-check"), the LLM spec
+    audit (audit-tasks.mjs, source "llm-audit"), or by hand (source "manual"); delete an
+    entry to re-admit the instance on the next build."""
+    path = blocklist_path(skill_dir)
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8") as f:
+        return {str(e["id"]): e for e in json.load(f).get("entries", [])}
+
+
+def record_faulty(skill_dir, benchmark, entries):
+    """Idempotently merge entries ({id, source, reason, ...extras}) into the registry. An id
+    already present is left untouched — first diagnosis wins; delete the entry by hand to
+    re-open — so re-running a build or audit never duplicates or clobbers. New entries are
+    stamped with today's date (registry metadata for humans; suite content stays fully
+    deterministic — builds depend only on the committed registry state). Returns the number
+    of entries actually added."""
+    import datetime
+    path = blocklist_path(skill_dir)
+    data = {"benchmark": benchmark, "entries": []}
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    known = {str(e["id"]) for e in data["entries"]}
+    fresh = [dict(e, id=str(e["id"]), date=datetime.date.today().isoformat())
+             for e in entries if str(e["id"]) not in known]
+    if fresh:
+        data["entries"] = sorted(data["entries"] + fresh, key=lambda e: (e["source"], e["id"]))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(data, f, indent=1)
+            f.write("\n")
+    return len(fresh)
+
+
+def apply_blocklist(pool, id_of, bl):
+    """Drop blocklisted instances from a pool, loudly — silent exclusion would read as a
+    smaller dataset. Call before splitting."""
+    kept = []
+    for it in pool:
+        entry = bl.get(str(id_of(it)))
+        if entry:
+            print(f"  BLOCKLISTED id {id_of(it)} ({entry['source']}): {entry['reason']}")
+        else:
+            kept.append(it)
+    return kept
+
+
+# ─── suite manifest (the recorded selection) ─────────────────────────────────────────────────────
+#
+# eval/ trees are gitignored, so without a record the curated OUTPUT of a build — which
+# instances were selected, how they were dealt into splits and tiers, in what order — exists
+# only as a process to re-run. skill-building/suite-manifest.json (committed) writes that
+# outcome down: {suite_name: [entry, ...]} in task order (entry k builds t{k+1}), each entry
+# {"id": <stable source id>, "sha": <task content hash>, ...adapter extras (deal covariates
+# like before_pass_rate, per-table question picks)}. Builders REPRODUCE the manifest by
+# default — no blocklist filtering, no gold re-check, no re-split, and a missing id or a sha
+# mismatch is a hard error (upstream data drifted; the rebuild would not be our suites).
+# Re-dealing (new ratio, new blocklist entries) is the explicit act `build-suites.py
+# --redeal`, which recomputes the selection and rewrites the manifest. The manifest is
+# byte-stable across identical re-deals so git diffs show only real selection changes.
+
+def manifest_path(skill_dir):
+    return os.path.join(skill_dir, "skill-building", "suite-manifest.json")
+
+
+def load_manifest(skill_dir):
+    """Full manifest doc {"benchmark", "extra"?, "suites"} or None if never dealt."""
+    path = manifest_path(skill_dir)
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def write_manifest(skill_dir, benchmark, suites, extra=None):
+    """suites: {suite_name: [entry dicts with "id" (+ adapter extras)]}, in task order.
+    extra: adapter-level facts of the deal (window counts, pool span) that prose needs and
+    a manifest-mode rebuild cannot recompute."""
+    doc = {"benchmark": benchmark, **({"extra": extra} if extra else {}), "suites": suites}
+    with open(manifest_path(skill_dir), "w", encoding="utf-8", newline="\n") as f:
+        json.dump(doc, f, indent=1)
+        f.write("\n")
+    print(f"manifest: {sum(len(v) for v in suites.values())} task slots recorded "
+          f"in {os.path.relpath(manifest_path(skill_dir))}")
+
+
+def task_sha(model_files, grader_files):
+    """Content hash of one task as the solver and grader see it (meta excluded)."""
+    h = hashlib.sha256()
+    for name in sorted({**model_files, **grader_files}):
+        blob = {**model_files, **grader_files}[name]
+        h.update(name.encode("utf-8"))
+        h.update((blob if isinstance(blob, str) else json.dumps(blob, sort_keys=True)).encode("utf-8"))
+    return h.hexdigest()[:12]
+
+
+def check_manifest_entry(suite, tid, entry, sha):
+    """Hard-fail on content drift when rebuilding from a manifest."""
+    if entry.get("sha") and entry["sha"] != sha:
+        sys.exit(f"{suite}/{tid}: content hash {sha} != manifest {entry['sha']} — upstream "
+                 f"data changed under id {entry['id']}; refusing to ship a drifted rebuild "
+                 f"(re-fetch the recorded data version, or --redeal deliberately)")
 
 
 # ─── suite writing ───────────────────────────────────────────────────────────────────────────────
@@ -207,7 +324,7 @@ TODO provenance: source benchmark + version, subset filter, deterministic select
 (hash-shuffled split assignment via suitegen.split_hashed — or split_chrono with a
 contamination note if the test split must hold the newest / post-cutoff instances), and
 what the grader scores (name the continuous partial-credit test and the all-or-nothing one).
-Splits are disjoint at a 2:1:7 train:val:test ratio; the lite suite is a nested subset of
+Splits are disjoint at a 1:1:3 train:val:test ratio; the lite suite is a nested subset of
 the full one (same split, fewer tasks) — use lite while iterating, full for final
 numbers.
 
@@ -247,22 +364,33 @@ import suitegen  # noqa: E402
 DATA = os.path.join(HERE, "data")
 EVAL = os.path.normpath(os.path.join(HERE, "..", "eval"))
 
-# Tasks per suite, honoring the 2:1:7 train:val:test ratio at both sizes: lite ~30 tasks
+# Tasks per suite, honoring the 1:1:3 train:val:test ratio at both sizes: lite ~30 tasks
 # total; the full build targets a size tier — small ~50, medium ~100, large ~200. Pick the
 # largest tier the pool supports (a ~50 pool covers small, a ~100 pool covers medium). If the
 # pool is smaller than even the small total, scale ALL counts down proportionally (keep the
 # ratio) rather than exhausting one split.
 TIERS = {
-    "small":  {"train": 10, "val": 5,  "test": 35},
-    "medium": {"train": 20, "val": 10, "test": 70},
-    "large":  {"train": 40, "val": 20, "test": 140},
+    "small":  {"train": 10, "val": 10, "test": 30},
+    "medium": {"train": 20, "val": 20, "test": 60},
+    "large":  {"train": 40, "val": 40, "test": 120},
 }
 FULL = TIERS["large"]  # TODO: pick the tier by pool size
-LITE = {"train": 6, "val": 3, "test": 21}
+LITE = {"train": 6, "val": 6, "test": 18}
 
 # TODO: load raw data, filter to the uniform subset one grader can score, and make sure every
 # instance carries a STABLE id (dataset id, source path — never a list position).
 items = []  # TODO
+
+# Faulty instances recorded by the gold check, the LLM spec audit (audit-tasks.mjs), or by
+# hand are never dealt into a suite. See suitegen.load_blocklist.
+SKILL = os.path.normpath(os.path.join(HERE, ".."))
+items = suitegen.apply_blocklist(items, lambda it: it["id"], suitegen.load_blocklist(SKILL))  # TODO stable id
+
+# TODO manifest flow (see skills/canitedit/skill-building/build-suites.py for the pattern):
+# reproduce suitegen.load_manifest(SKILL) by default (check each task with suitegen.task_sha
+# + check_manifest_entry); recompute the selection only under --redeal, then
+# suitegen.write_manifest(SKILL, "<benchmark>", record). The manifest — not this script's
+# split logic — is what makes a clone rebuild the exact committed suites.
 
 # split_hashed assigns instances to splits by a deterministic hash shuffle of their stable
 # ids — difficulty-balanced across splits in expectation. Use suitegen.split_chrono (over a

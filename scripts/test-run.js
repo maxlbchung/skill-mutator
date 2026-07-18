@@ -12,7 +12,7 @@
 // is still mutating — testing and mutating never run in parallel.
 //
 //   node run.mjs --test-run <runId> --suite <name|path> [--real] [--keep] [--replicates N]
-//        [--sandbox none|omnigent] [--concurrency N] [--max-turns N]
+//        [--tests N] [--sandbox none|omnigent] [--concurrency N] [--max-turns N]
 //
 // (via run.mjs so the env seams — data dir, build/mutator agents — are wired identically to the loop.)
 // Everything not given on the CLI comes from the run row / its launch spec: models, replicates,
@@ -20,6 +20,9 @@
 // including cost/steps normalization to the SEED's TRAIN means (read from the cached seed eval).
 // --replicates overrides the TEST's replicate count only (a cheap 2-rep sanity test vs a 10-rep final
 // measurement); the seed-train normalization refs always come from the run's own replicate count.
+// --tests N caps how many NEW lineage points this session measures (default: all remaining). The cap is
+// persisted as runs.tests_target and RE-READ between points — the same control seam as the loop's
+// rounds_target — so the dashboard's live test bar (± / stop) lands at a point boundary.
 
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -46,7 +49,7 @@ export async function runTest() {
   const runId = arg("--test-run");
   const suiteArg = arg("--suite");
   if (!runId || !suiteArg) {
-    console.error("Usage: node run.mjs --test-run <runId> --suite <name|path> [--real] [--keep] [--sandbox none|omnigent] [--concurrency N] [--max-turns N] [--build-timeout-ms N] [--build-heartbeat-ms N]");
+    console.error("Usage: node run.mjs --test-run <runId> --suite <name|path> [--real] [--keep] [--tests N] [--sandbox none|omnigent] [--concurrency N] [--max-turns N] [--build-timeout-ms N] [--build-heartbeat-ms N]");
     process.exit(1);
   }
 
@@ -78,6 +81,10 @@ export async function runTest() {
   // The TEST's replicate count — overridable per test run; the run's own count is only the default.
   const replicates = Number(arg("--replicates", run.replicates));
   if (!(Number.isInteger(replicates) && replicates >= 1)) { console.error("--replicates must be an integer ≥ 1"); process.exit(1); }
+  // How many NEW lineage points this session may measure (null = all remaining; clamped below).
+  const testsArg = arg("--tests");
+  const testsWanted = testsArg == null ? null : Math.floor(Number(testsArg));
+  if (testsArg != null && !(Number.isInteger(testsWanted) && testsWanted >= 1)) { console.error("--tests must be an integer ≥ 1"); process.exit(1); }
   let spec = {};
   try { spec = JSON.parse(run.launch_json ?? "{}"); } catch {}
   const sandboxMode = arg("--sandbox", spec.sandbox ?? cfg.sandbox);
@@ -129,6 +136,12 @@ export async function runTest() {
   );
   const todo = lineage.filter((a) => !done.has(a.candidate_hash));
 
+  // The session's point cap: already-measured points + the NEW points --tests asks for (default: all
+  // remaining). Persisted so the dashboard's live test bar can read it and adjust it (± / stop); the
+  // loop below re-reads it before every point, so every adjustment lands at a point boundary.
+  const target = done.size + Math.min(testsWanted ?? todo.length, todo.length);
+  db.setTestsTarget(runId, target);
+
   // Per-model cost/steps refs from the CACHED seed train eval rows (pure DB reads — no re-eval, and no
   // need to re-resolve the train suite, whose original path may have moved). Always the RUN's replicate
   // count — the normalization reference is the run's own seed measurement, whatever this test uses.
@@ -142,7 +155,7 @@ export async function runTest() {
   const { scoreAcrossModels } = makeEvaluator({ db, cfg: runtimeCfg, launcher, models, replicates, concurrency, maxTurns, keep, formula });
 
   const last = lineage[lineage.length - 1];
-  console.log(`test run — run ${runId}  lineage: ${lineage.length} champion(s), seed → round ${last.round} (${last.candidate_hash.slice(0, 12)})  ·  ${lineage.length - todo.length} already measured, ${todo.length} to test`);
+  console.log(`test run — run ${runId}  lineage: ${lineage.length} champion(s), seed → round ${last.round} (${last.candidate_hash.slice(0, 12)})  ·  ${lineage.length - todo.length} already measured, ${todo.length} to test${target - done.size < todo.length ? ` (capped at ${target - done.size} this session)` : ""}`);
   console.log(`suite=${suiteId}  models=${models.join(", ")}  replicates=${replicates}  formula: ${proseFor(formula)}`);
   if (!todo.length) {
     console.log("nothing to do — every champion in the lineage already has a completed test on this suite at this replicate count.");
@@ -151,7 +164,15 @@ export async function runTest() {
     return;
   }
 
+  let completed = done.size;
   for (let i = 0; i < todo.length; i++) {
+    // Re-read the cap each point (the dashboard's test bar ± / stop writes it), same seam as the
+    // loop's rounds_target — so a lowered cap stops HERE, after the in-flight point, never mid-eval.
+    const cap = db.testsTarget(runId) ?? target;
+    if (completed >= cap) {
+      console.log(`\ntest cap reached (${completed}/${cap}) — stopping; ${todo.length - i} lineage point(s) left unmeasured (re-run the test to continue)`);
+      break;
+    }
     const att = todo[i];
     if (!fs.existsSync(genomeDir(att.candidate_hash))) {
       console.error(`  round ${att.round} (${att.candidate_hash.slice(0, 12)}): genome missing from the store — skipped`);
@@ -161,6 +182,7 @@ export async function runTest() {
     try {
       const scored = await scoreAcrossModels(att.candidate_hash, suite, refByModel);
       db.finishTestRun(runId, seq, "complete");
+      completed++;
       const a = scored.avg;
       console.log(`\ntest #${seq} — round ${att.round} champion (${att.candidate_hash.slice(0, 12)}): ${models.length > 1 ? "AVG " : ""}eval ${f4(a.eval)}  cost ${f4(a.cost)}  steps ${f4(a.steps)}  composite ${f4(a.composite)}`);
       if (models.length > 1) for (const m of models) {

@@ -1,7 +1,8 @@
 // Greedy hill-climb — today's algorithm, wrapped in the Strategy interface (design v4 §3.2). One
 // candidate per round rooted at the current incumbent; keep unless the composite delta falls below
-// the lenient paired-noise gate (gate.js — minImprovement − gateZ·SE, ties kept; gateZ=0 restores
-// the raw minImprovement gate, the byte-parity target for §7 back-compat).
+// the lenient paired-noise gate (gate.js — minImprovement − t(df)·SE with SE pooled across the
+// run's rounds, ties kept; gateZ=0 restores the raw minImprovement gate, the byte-parity target
+// for §7 back-compat).
 
 import { gateDecision } from "./gate.js";
 

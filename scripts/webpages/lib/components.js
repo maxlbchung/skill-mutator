@@ -865,24 +865,29 @@ export async function cellDrawerNodes(evalId, c, { onBack, pricing } = {}) {
 // fetched text is cached per key, so a rebuilt element starts out with the previous content (no flash,
 // full height for the scroll restore), and the outgoing element's own scroll position is carried onto
 // its replacement — pinned at the tail keeps following the tail (follow: true), anywhere else stays put.
+// Carrying the position is not enough while the user is actively scrolling — swapping the node cancels
+// the gesture (wheel momentum, scrollbar drag) — so openNodeDrawer skips the rebuild entirely when the
+// transcript is the only live content and nothing else changed (see its data-logsig gate), calling
+// logSetText on the existing element instead.
 const _logCache = new Map(); // key -> last fetched text (bounded; only a handful of rounds are ever live)
+const atLogTail = (p) => p.scrollHeight - p.scrollTop - p.clientHeight < 24;
+function logSetText(pre, text, follow) {
+  const key = pre.dataset.logkey;
+  if (_logCache.size > 8 && !_logCache.has(key)) _logCache.delete(_logCache.keys().next().value);
+  _logCache.set(key, text);
+  if (pre.textContent === text) return; // unchanged — leave the DOM (and its scroll) alone
+  const pinned = atLogTail(pre), top = pre.scrollTop;
+  pre.textContent = text;
+  pre.scrollTop = follow && pinned ? pre.scrollHeight : top;
+}
 function logPre(key, { placeholder, follow = false } = {}) {
   const prev = document.querySelector(`#drawer-body pre.log[data-logkey="${key}"]`);
-  const atTail = (p) => p.scrollHeight - p.scrollTop - p.clientHeight < 24;
-  const carried = prev ? { top: prev.scrollTop, pinned: atTail(prev) } : { top: 0, pinned: follow };
+  const carried = prev ? { top: prev.scrollTop, pinned: atLogTail(prev) } : { top: 0, pinned: follow };
   const pre = el("pre", { class: "log", "data-logkey": key }, _logCache.get(key) ?? placeholder);
   // The new element gets its layout when the drawer body is swapped (later in this same tick) — apply
   // the carried-over scroll right after that, once it can actually scroll.
   queueMicrotask(() => { pre.scrollTop = follow && carried.pinned ? pre.scrollHeight : carried.top; });
-  const setText = (text) => {
-    if (_logCache.size > 8 && !_logCache.has(key)) _logCache.delete(_logCache.keys().next().value);
-    _logCache.set(key, text);
-    if (pre.textContent === text) return; // unchanged — leave the DOM (and its scroll) alone
-    const pinned = atTail(pre), top = pre.scrollTop;
-    pre.textContent = text;
-    pre.scrollTop = follow && pinned ? pre.scrollHeight : top;
-  };
-  return { pre, setText, hasCache: _logCache.has(key) };
+  return { pre, setText: (text) => logSetText(pre, text, follow), hasCache: _logCache.has(key) };
 }
 
 // ── the round popup, shared by Home and Lineage (identical content) ───────────
@@ -896,6 +901,27 @@ export function openNodeDrawer(ctx, round, seq = null) {
   const a = (seq != null && sibs.find((x) => (x.sequence ?? 0) === seq)) || representative(sibs);
   const aseq = a.sequence ?? 0;
   const v = verdict(a);
+  const isFail = (a.note || "").startsWith("mutate failed") || (a.note || "").startsWith("broken reference");
+  const isMutating = !a.candidate_hash && a.note === "mutating";
+  // Transcript views (mid-mutate, failed round): rebuilding the drawer swaps the <pre>, and even with
+  // its scroll position carried over the swap cancels an in-progress scroll gesture (wheel momentum,
+  // scrollbar drag) — every poll tick, while the user is trying to read. When the drawer already shows
+  // this exact transcript and nothing else it renders has changed, refresh the text in place and leave
+  // the DOM alone; any real change (verdict flip, new sibling, scores landing) misses the signature
+  // and falls through to the full rebuild.
+  const logKey = `${ctx.store.runId}|${a.round}|${aseq}`;
+  const logSig = (isMutating || isFail)
+    ? JSON.stringify(sibs.map((s) => [s.sequence ?? 0, s.note, s.candidate_hash, s.accepted, s.composite, s.val?.eval]))
+    : null;
+  if (logSig != null) {
+    const live = document.querySelector(`#drawer.open pre.log[data-logkey="${logKey}"]`);
+    if (live && live.dataset.logsig === logSig) {
+      api(`/api/mutate-log/${a.round}?seq=${aseq}`)
+        .then((d) => { if (d?.text) logSetText(live, d.text, isMutating); })
+        .catch(() => {}); // transient fetch error: keep the last text
+      return;
+    }
+  }
   const actions = el("div", { class: "dr-actions-top" },
     a.candidate_hash ? el("button", { class: "btn-ghost sm", onclick: () => { ctx.go("run", { run: ctx.store.runId, round: a.round, seq: aseq }); ctx.closeDrawer(); } }, "Detailed analysis →") : null,
     a.candidate_hash ? el("button", { class: "btn-ghost sm", onclick: () => { ctx.go("lineage", { run: ctx.store.runId, focus: a.candidate_hash }); ctx.closeDrawer(); } }, "Lineage") : null);
@@ -916,13 +942,12 @@ export function openNodeDrawer(ctx, round, seq = null) {
       actions),
   ];
   if (switcher) nodes.push(switcher);
-  const isFail = (a.note || "").startsWith("mutate failed") || (a.note || "").startsWith("broken reference");
-  const isMutating = !a.candidate_hash && a.note === "mutating";
   // Mid-mutate: the agent is editing the skill right now — show the streaming transcript instead of
   // a summary (there is none yet). mutate.log is written live and the poll's reopen refreshes this
   // drawer in place; logPre keeps the refresh flash-free and scroll-stable (see its comment).
   if (isMutating) {
-    const { pre, setText, hasCache } = logPre(`${ctx.store.runId}|${a.round}|${aseq}`, { placeholder: "loading live transcript…", follow: true });
+    const { pre, setText, hasCache } = logPre(logKey, { placeholder: "loading live transcript…", follow: true });
+    pre.dataset.logsig = logSig;
     nodes.push(el("div", { class: "dr-section" },
       el("h4", {}, "Mutation in progress"),
       el("div", { class: "sub" }, "the mutator agent is editing the skill — the transcript below streams live and follows the tail (scroll up to hold your place)"),
@@ -944,7 +969,8 @@ export function openNodeDrawer(ctx, round, seq = null) {
   // Same logPre treatment (same key, so a mutate→fail transition carries the text over seamlessly): a
   // failed round's drawer is still rebuilt by the live poll while the RUN keeps running.
   if (isFail) {
-    const { pre, setText, hasCache } = logPre(`${ctx.store.runId}|${a.round}|${aseq}`, { placeholder: "loading transcript…" });
+    const { pre, setText, hasCache } = logPre(logKey, { placeholder: "loading transcript…" });
+    pre.dataset.logsig = logSig;
     nodes.push(el("div", { class: "dr-section" },
       el("h4", {}, "Failure"),
       el("div", { class: "reason", style: "color:#fcd34d;margin-bottom:.6rem" }, failNote(a.note, "mutation failed")),

@@ -75,8 +75,9 @@ and what is kept**.
 ### `greedy` — hill-climb (default)
 
 One candidate per round, always rooted at the incumbent; keep unless the composite falls below the
-lenient noise gate (`minImprovement − gateZ·SE` — statistical ties are kept, only decisive losses
-rejected). Cheapest strategy (1 mutate + 1 evaluate per round); the lenient gate lets it drift
+lenient noise gate (`minImprovement − t·SE` — SE is a robust noise estimate pooled across the run's
+rounds, `t` the Student-t quantile for `gateZ` at the pooled df, so the band starts wide and
+converges to `gateZ·SE`; statistical ties are kept, only decisive losses rejected). Cheapest strategy (1 mutate + 1 evaluate per round); the lenient gate lets it drift
 across score plateaus instead of getting stuck, at the cost of strict monotonicity.
 
 ```
@@ -142,7 +143,7 @@ Options: `{"pool": 4, "children": 2, "crossoverRate": 0.5}`.
 
 | strategy | mutates/round | validation evals | train evals | keeps |
 |---|---|---|---|---|
-| `greedy` | 1 | 1 | 0 or 1 | candidate unless Δ composite ≤ `minImprovement − gateZ·SE` |
+| `greedy` | 1 | 1 | 0 or 1 | candidate unless Δ composite ≤ `minImprovement − t·SE` |
 | `branching` | K (`width`) | K | 0 or 1 | best sibling unless it fails the gate |
 | `population` | M (`children`) | M | pool-surviving children only | children surviving pool truncation; incumbent = pool leader |
 
@@ -286,7 +287,7 @@ From `config.json`, overridable per run with the matching flag.
 | `score.wCost` | — | weight on cost (relative to the seed's cost) | bigger = more pressure to make the skill cheaper. 0.1 ≈ "a 50% cost cut is worth +0.05 eval" |
 | `score.wSteps` | — | weight on step count | keep ≪ wCost; a minor tie-breaker |
 | `score.minImprovement` | `--min-improvement` | the center of the KEEP gate's noise band | a hand-set floor; usually leave at 0 and let `gateZ` set the band width from observed noise |
-| `score.gateZ` | `--gate-z` | noise calibration of the lenient KEEP gate: a change is kept unless it falls below `minImprovement − gateZ·SE` where SE comes from the **paired per-task deltas** vs the incumbent | 1.0 (default) keeps anything within ~1 standard error of the incumbent (statistical ties drift forward); 0 restores the raw `minImprovement` gate |
+| `score.gateZ` | `--gate-z` | noise calibration of the lenient KEEP gate: a change is kept unless it falls below `minImprovement − t·SE` where SE comes from the **paired per-task deltas** vs the incumbent, pooled robustly (MAD) across the run's rounds, and `t` is the Student-t quantile for `gateZ` at the pooled df (wide early, → `gateZ` as rounds accumulate) | 1.0 (default) keeps anything within ~1 standard error of the incumbent (statistical ties drift forward); 0 restores the raw `minImprovement` gate |
 | `metaSkillEvery` | `--meta-skill-every` | every N rounds, rebuild the run's **meta skill** — cross-round lessons from the full attempt log, prepended to the mutator briefing (unrelated to the solve-phase distillation) | 0 (default) = off; 4–6 is a good cadence — one cheap mutator-model call per N rounds, most valuable for branching/population runs where siblings share no other memory |
 | `solve` | `--solve` / `--no-solve` | the one-time **solve phase**: before round 0 the MUTATOR model solves every train task itself, bare (no skill), graded by the same graders; the retained thinking-preserving transcripts ride every briefing as **expert demonstrations** the mutator distills into the skill | auto (default): ON for `--real` runs, off for fakes. Costs `#tasks × attempts-used` mutator-model cells, once per run; not part of the run id, so it can be turned on over an existing run |
 | `solveAttempts` | `--solve-attempts` | total solve passes per task (imperfect tasks retry; solved tasks are skipped) | 3 (default); raise for flaky/hard suites |

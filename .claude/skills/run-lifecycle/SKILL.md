@@ -11,21 +11,33 @@ description: Launch, monitor, stop, resume, or extend a mutation run; check whet
 node .claude/hooks/run-status.mjs
 ```
 
+Run it FRESH at decision time — never reuse the SessionStart hook's verdict from the top of the
+conversation (a snapshot from session open; runs start and finish after it). This probe is
+read-only and subsecond (the SessionStart hook runs the same script unconditionally), so it is
+safe to run even while a round is in flight — it is the exception to the mid-round no-shell rule,
+not covered by it.
+
 Three verdicts, and what each one changes about how you work:
 
-- **ACTIVE** — a loop process is alive. It may be spending real tokens. Do NOT kill node
-  processes, restart the dashboard, or delete anything under a data dir. Edits to `scripts/*.js`
-  will NOT affect it (code was loaded at startup). The DB has a single writer — the loop; read
-  freely, never write.
-- **STALE** — `runs.status = 'running'` rows exist but no loop process does. `finishRun` only
-  settles the row when the loop ends cleanly, so a crashed/killed loop leaves `'running'` rows
-  forever. This is NOT an active run. Re-running the same launch command resumes it (see Resume).
-- **IDLE** — nothing running; proceed freely.
+- **ACTIVE** — a fresh **work lease** exists: the loop/test worker heartbeats `work_leases` every
+  5s (TTL 30s), so a fresh lease means a worker is ADVANCING right now, possibly spending real
+  tokens. Do NOT kill node processes, restart the dashboard, or delete anything under a data dir.
+  Edits to `scripts/*.js` will NOT affect it (code was loaded at startup). The DB has a single
+  writer — the loop; read freely, never write.
+- **STALE** — `runs.status = 'running'` rows exist but no fresh lease. `finishRun` only settles
+  the row when the loop ends cleanly, so a crashed/killed loop leaves `'running'` rows forever.
+  This is NOT an active run — even if a loop-shaped PROCESS still exists (run-status prints its
+  PID): a process without a lease is orphaned or wedged, not advancing; kill it by PID before
+  resuming. Re-running the same launch command resumes the run (see Resume).
+- **IDLE** — no worker live. NOT the same as "no run to continue": run-status prints each store's
+  latest run (id, suite, status, rounds_target) — a finished/stopped run there resumes via its
+  original launch command or `/api/control` `add`/`resume`.
 
-Why you can't trust any single signal: the DB row is a claim, not a heartbeat; the dashboard can
-be up with no loop; a loop can run with no dashboard. The script cross-checks all three (DB rows
-across every discovered store, `/api/health` + `/api/launches` on the dashboard port, and actual
-`node.exe` command lines).
+Why you can't trust any single signal: the DB row is a claim, not a heartbeat; a process can
+exist without advancing; the dashboard can be up with no loop; a loop can run with no dashboard.
+The script cross-checks all of them (work leases + 'running' rows across every discovered store —
+including `data/<name>/` multi-stores and the config.json `dataDir` — `/api/health` +
+`/api/launches` on the dashboard port, and `node.exe` command lines as secondary evidence).
 
 ## Launching
 
@@ -114,7 +126,9 @@ Code itself too).
 
 - Dashboard: `http://localhost:5210` — Home page shows the live round timeline; the store picker
   auto-jumps to a store with a running run.
-- `/api/launches` — dashboard-spawned child runs with live output tails.
+- `/api/launches` — dashboard-spawned child runs with live output tails. All `/api/*` endpoints
+  are localhost-only: reach them with shell curl/node — WebFetch CANNOT fetch localhost (it fails
+  with "Invalid URL"; don't try it).
 - Mutator transcript (live-streamed, survives timeouts): `<data-dir>/mutator-work/round-N/mutate.log`
   (stores predating the container layout: `round-N.mutate.log`).
 - The exact briefing the mutator saw: `<data-dir>/.briefing.md`.

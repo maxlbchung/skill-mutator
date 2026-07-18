@@ -138,7 +138,7 @@ export function makeEvaluator({ db, cfg, launcher, models, replicates, concurren
       const have = new Set(db.cellsFor(found.evalId).map((c) => c.condition));
       const missing = conditions.filter((c) => !have.has(c));
       if (missing.length) {
-        const workDir = db.evaluationById(found.evalId).artifacts_dir
+        const workDir = db.resolveArtifacts(db.evaluationById(found.evalId).artifacts_dir)
           ?? path.join(EVALS_DIR, `${hash.slice(0, 16)}__${s.suiteId ?? s.split ?? "default"}`);
         db.addCells(found.evalId, { model: mdl, replicates, conditions: missing, tasks: s.tasks.map((t) => t.id) });
         await runAndSettle(found.evalId, hash, s, mdl, missing, workDir);
@@ -148,7 +148,7 @@ export function makeEvaluator({ db, cfg, launcher, models, replicates, concurren
 
     const workDir =
       found?.evalId
-        ? db.evaluationById(found.evalId).artifacts_dir
+        ? db.resolveArtifacts(db.evaluationById(found.evalId).artifacts_dir)
         : evaluationArtifactsDir({ hash, suiteId: s.suiteId, split: s.split, model: mdl, replicates, fingerprint: evalFingerprint });
 
     const evalId =

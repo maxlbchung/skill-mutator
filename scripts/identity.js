@@ -39,6 +39,7 @@ const OPTIMIZER_PROTOCOL_FILES = [
   "scripts/strategies/gate.js",
   "scripts/strategies/greedy.js",
   "scripts/strategies/index.js",
+  "scripts/strategies/noise.js",
   "scripts/strategies/population.js",
 ];
 
