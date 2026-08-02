@@ -1,0 +1,36 @@
+{
+ "benchmark": "multipl-e-humaneval-rkt",
+ "entries": [
+  {
+   "id": "HumanEval_116_sort_array",
+   "source": "llm-audit",
+   "reason": "contradiction: The statement's own worked example states `(sort_array (list 1 5 2 3 4))` must equal `(list 1 2 3 4 5)` (plain ascending sort), but the hidden test for that exact input asserts the result must be `(list 1 2 4 3 5)` (grouped by popcount then value); the same contradiction recurs for the third example (0 2 4 3 vs 0 1 2 3 4).",
+   "evidence": "(check-within (candidate (list 1 5 2 3 4)) (list 1 2 4 3 5) 0.001)",
+   "detail": "model=sonnet suite=rkt-test-full task=t53",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "HumanEval_128_prod_signs",
+   "source": "llm-audit",
+   "reason": "contradiction: The statement's own worked example states `(prod_signs (list 1 2 2 -4))` returns 9, but the hidden test checks the identical call against -9, directly contradicting the spec's plain-text example output.",
+   "evidence": "(check-within (candidate (list 1 2 2 -4)) -9 0.001)",
+   "detail": "model=sonnet suite=rkt-test-full task=t44",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "HumanEval_75_is_multiply_prime",
+   "source": "llm-audit",
+   "reason": "contradiction: The statement states as a precondition 'Knowing that (a) is less than 100', but six of the ten hidden cases use a >= 100 (105, 125, 126, 729, 891, 1001), directly contradicting the stated input domain a solver is told to assume.",
+   "evidence": "(check-within (candidate 105) #t 0.001)\n    (check-within (candidate 729) #f 0.001)\n    (check-within (candidate 1001) #t 0.001)",
+   "detail": "model=sonnet suite=rkt-train-full task=t1",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "HumanEval_92_any_int",
+   "source": "manual",
+   "reason": "ambiguous-spec (mirrored from the multipl-lua llm-audit flag on the same source instance): the statement says 'all numbers are integers' but never disambiguates exactness from mathematical integrality; Racket's (integer? 3.0) is #t, so a reasonable solver using integer? returns true for (candidate 3.0 4 7) while the hidden test mirrors Python's isinstance(int) strictness and expects #f — only exact-integer? passes, which nothing in the spec states.",
+   "detail": "same defect as skills/multipl-lua task-blocklist entry; recorded manually pending the rkt llm-audit rerun",
+   "date": "2026-07-18"
+  }
+ ]
+}

@@ -1,0 +1,797 @@
+{
+ "benchmark": "spreadsheetbench",
+ "suites": {
+  "ssb-train-medium": [
+   {
+    "id": "57117",
+    "sha": "6bdf23cdc039",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "58701",
+    "sha": "94424fd57a92",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "48365",
+    "sha": "7df43747544d",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "44389",
+    "sha": "ae5cfc9409f0",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "54717",
+    "sha": "b8082640adbe",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "6239",
+    "sha": "0ecf4e230cb1",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "9569",
+    "sha": "5ee75dc1c32b",
+    "floor": 0.001,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "43657",
+    "sha": "35bce8193b85",
+    "floor": 0.143,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "50811",
+    "sha": "d67851618521",
+    "floor": 0.333,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "56378",
+    "sha": "cac9328d2082",
+    "floor": 0.5,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "59160",
+    "sha": "c67c02e97633",
+    "floor": 0.5,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "54144",
+    "sha": "611fa3b65718",
+    "floor": 0.5,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "53167",
+    "sha": "c5b2db575da7",
+    "floor": 0.538,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "39046",
+    "sha": "3b6ee4fc47c1",
+    "floor": 0.6,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "534-26",
+    "sha": "a876d4fd662c",
+    "floor": 0.0,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "280-17",
+    "sha": "fed9bd46a40f",
+    "floor": 0.042,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "262-17",
+    "sha": "321834cf4493",
+    "floor": 0.25,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "469-9",
+    "sha": "c576bd3d0508",
+    "floor": 0.45,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "374-18",
+    "sha": "c4e6962bd52f",
+    "floor": 0.543,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "353-29",
+    "sha": "ec4c473d5ff0",
+    "floor": 0.656,
+    "instruction_type": "Sheet-Level Manipulation"
+   }
+  ],
+  "ssb-train-lite": [
+   {
+    "id": "57117",
+    "sha": "6bdf23cdc039",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "44389",
+    "sha": "ae5cfc9409f0",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "9569",
+    "sha": "5ee75dc1c32b",
+    "floor": 0.001,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "59160",
+    "sha": "c67c02e97633",
+    "floor": 0.5,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "39046",
+    "sha": "3b6ee4fc47c1",
+    "floor": 0.6,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "262-17",
+    "sha": "321834cf4493",
+    "floor": 0.25,
+    "instruction_type": "Sheet-Level Manipulation"
+   }
+  ],
+  "ssb-val-medium": [
+   {
+    "id": "54675",
+    "sha": "c45f4d127af7",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "9726",
+    "sha": "58b8258d04cf",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "54590",
+    "sha": "fc5373835dd9",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "53994",
+    "sha": "9d6789a1ca65",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "56563",
+    "sha": "256f581ea921",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "48982",
+    "sha": "9d62deb487be",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "55427",
+    "sha": "0e3402ca7073",
+    "floor": 0.032,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "57033",
+    "sha": "ab1a30453e8e",
+    "floor": 0.167,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "41969",
+    "sha": "09bd2c7f2d76",
+    "floor": 0.333,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "3413",
+    "sha": "59b2653ec1a3",
+    "floor": 0.5,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "17111",
+    "sha": "f402a4e6b80b",
+    "floor": 0.5,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "38462",
+    "sha": "246082b01d5e",
+    "floor": 0.5,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "59224",
+    "sha": "b50eccaf671f",
+    "floor": 0.545,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "48620",
+    "sha": "08a23fc26a14",
+    "floor": 0.667,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "188-39",
+    "sha": "a16ee400b49f",
+    "floor": 0.0,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "302-1",
+    "sha": "2d25e9d79cc3",
+    "floor": 0.077,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "203-15",
+    "sha": "4fe7552a079e",
+    "floor": 0.308,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "585-41",
+    "sha": "67ee30729c70",
+    "floor": 0.5,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "353-6",
+    "sha": "c81d38b85716",
+    "floor": 0.556,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "263-1",
+    "sha": "2c48157c06fd",
+    "floor": 0.667,
+    "instruction_type": "Sheet-Level Manipulation"
+   }
+  ],
+  "ssb-val-lite": [
+   {
+    "id": "54675",
+    "sha": "c45f4d127af7",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "53994",
+    "sha": "9d6789a1ca65",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "55427",
+    "sha": "0e3402ca7073",
+    "floor": 0.032,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "17111",
+    "sha": "f402a4e6b80b",
+    "floor": 0.5,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "48620",
+    "sha": "08a23fc26a14",
+    "floor": 0.667,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "203-15",
+    "sha": "4fe7552a079e",
+    "floor": 0.308,
+    "instruction_type": "Sheet-Level Manipulation"
+   }
+  ],
+  "ssb-test-medium": [
+   {
+    "id": "8942",
+    "sha": "04e91415ebf2",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "15380",
+    "sha": "bfb46d85dc5a",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "51354",
+    "sha": "685a1f1b5d3a",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "56599",
+    "sha": "a04fc3b33550",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "49945",
+    "sha": "392465f01bde",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "50631",
+    "sha": "3f3e9fc9d85f",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "6698",
+    "sha": "15deb9f2d70c",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "41589",
+    "sha": "54125b390fbe",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "59358",
+    "sha": "07133b017f60",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "9448",
+    "sha": "4ef70a1a9986",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "55979",
+    "sha": "5fb695f219d1",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "56786",
+    "sha": "5b94bdc4d5f3",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "51431",
+    "sha": "3e55d1633a32",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "55468",
+    "sha": "99e87a7b3364",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "31628",
+    "sha": "75b8b8f22ae2",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "59129",
+    "sha": "3abe32a86cca",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "31011",
+    "sha": "982cc10b5be6",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "46167",
+    "sha": "4bded40fe77d",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "44296",
+    "sha": "840dcebb079f",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "49333",
+    "sha": "68a63ee0a11c",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "41348",
+    "sha": "38b2dc05fd85",
+    "floor": 0.1,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "55085",
+    "sha": "b21b62155b07",
+    "floor": 0.167,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "36097",
+    "sha": "d490214b8f20",
+    "floor": 0.25,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "51262",
+    "sha": "aa29ee11a55b",
+    "floor": 0.333,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "50088",
+    "sha": "194658df605b",
+    "floor": 0.333,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "59511",
+    "sha": "07f85ae93a2a",
+    "floor": 0.4,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "57262",
+    "sha": "d727590d419f",
+    "floor": 0.444,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "2768",
+    "sha": "ffae506e5973",
+    "floor": 0.471,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "48257",
+    "sha": "11efd23b1165",
+    "floor": 0.5,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "48527",
+    "sha": "e0245edd273c",
+    "floor": 0.5,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "50526",
+    "sha": "8937385b76f3",
+    "floor": 0.5,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "35742",
+    "sha": "45772bf59b2a",
+    "floor": 0.5,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "56920",
+    "sha": "9a13bc8e9082",
+    "floor": 0.5,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "51359",
+    "sha": "c122e05bee73",
+    "floor": 0.5,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "57445",
+    "sha": "3459c03f0b29",
+    "floor": 0.5,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "49857",
+    "sha": "083c228a8a00",
+    "floor": 0.571,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "34033",
+    "sha": "a459606ce9fd",
+    "floor": 0.6,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "46240",
+    "sha": "b1e74becebf3",
+    "floor": 0.667,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "37554",
+    "sha": "3b2a5c4f51e3",
+    "floor": 0.938,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "51-12",
+    "sha": "a60444e161bb",
+    "floor": 0.0,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "486-17",
+    "sha": "1bd80e36dafc",
+    "floor": 0.0,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "333-29",
+    "sha": "ca0c7976cf28",
+    "floor": 0.0,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "17-35",
+    "sha": "fa800b1c4aa2",
+    "floor": 0.003,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "334-11",
+    "sha": "c1bb0b505863",
+    "floor": 0.143,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "247-24",
+    "sha": "0bac2a99d7bc",
+    "floor": 0.224,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "382-10",
+    "sha": "70b0e6dfe77f",
+    "floor": 0.316,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "516-46",
+    "sha": "9894523f3cf9",
+    "floor": 0.333,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "463-17",
+    "sha": "e8d3d0ad19f1",
+    "floor": 0.378,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "367-23",
+    "sha": "bd13576c3332",
+    "floor": 0.4,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "547-43",
+    "sha": "1464569d48d8",
+    "floor": 0.5,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "109-21",
+    "sha": "d3869aba0940",
+    "floor": 0.513,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "130-9",
+    "sha": "fb652338a1bd",
+    "floor": 0.568,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "325-44",
+    "sha": "056f1212c1ec",
+    "floor": 0.6,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "141-20",
+    "sha": "c12e4c5c5598",
+    "floor": 0.632,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "577-40",
+    "sha": "06a056d22d5c",
+    "floor": 0.652,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "13-1",
+    "sha": "3cae217b8faa",
+    "floor": 0.683,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "60-7",
+    "sha": "96154d671d1a",
+    "floor": 0.75,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "279-23",
+    "sha": "447b02ea5b13",
+    "floor": 0.792,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "192-22",
+    "sha": "6fc28266aff1",
+    "floor": 0.871,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "388-47",
+    "sha": "737cccafd2d3",
+    "floor": 0.943,
+    "instruction_type": "Sheet-Level Manipulation"
+   }
+  ],
+  "ssb-test-lite": [
+   {
+    "id": "8942",
+    "sha": "04e91415ebf2",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "56599",
+    "sha": "a04fc3b33550",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "6698",
+    "sha": "15deb9f2d70c",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "55979",
+    "sha": "5fb695f219d1",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "55468",
+    "sha": "99e87a7b3364",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "31011",
+    "sha": "982cc10b5be6",
+    "floor": 0.0,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "41348",
+    "sha": "38b2dc05fd85",
+    "floor": 0.1,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "51262",
+    "sha": "aa29ee11a55b",
+    "floor": 0.333,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "57262",
+    "sha": "d727590d419f",
+    "floor": 0.444,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "50526",
+    "sha": "8937385b76f3",
+    "floor": 0.5,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "51359",
+    "sha": "c122e05bee73",
+    "floor": 0.5,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "34033",
+    "sha": "a459606ce9fd",
+    "floor": 0.6,
+    "instruction_type": "Cell-Level Manipulation"
+   },
+   {
+    "id": "486-17",
+    "sha": "1bd80e36dafc",
+    "floor": 0.0,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "334-11",
+    "sha": "c1bb0b505863",
+    "floor": 0.143,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "516-46",
+    "sha": "9894523f3cf9",
+    "floor": 0.333,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "109-21",
+    "sha": "d3869aba0940",
+    "floor": 0.513,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "141-20",
+    "sha": "c12e4c5c5598",
+    "floor": 0.632,
+    "instruction_type": "Sheet-Level Manipulation"
+   },
+   {
+    "id": "60-7",
+    "sha": "96154d671d1a",
+    "floor": 0.75,
+    "instruction_type": "Sheet-Level Manipulation"
+   }
+  ]
+ }
+}

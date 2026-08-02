@@ -74,7 +74,14 @@ function loadTasks(suiteDir) {
     const files = fs.readdirSync(fdir);
     const metaPath = path.join(fdir, "meta.json");
     const meta = fs.existsSync(metaPath) ? JSON.parse(fs.readFileSync(metaPath, "utf-8")) : null;
-    const read = n => fs.readFileSync(path.join(fdir, n), "utf-8");
+    // Binary fixtures (xlsx, sqlite, …) can't go in a text prompt: builders ship a
+    // grader-side text rendering (e.g. audit_preview.txt) for the judge instead.
+    const read = n => {
+      const buf = fs.readFileSync(path.join(fdir, n));
+      return buf.includes(0)
+        ? `[binary file, ${buf.length} bytes — see the suite's text preview file if present]`
+        : buf.toString("utf-8");
+    };
     const modelFiles = row.inputs.map(n => ({ name: n, text: read(n) }));
     const graderFiles = files
       .filter(n => !row.inputs.includes(n) && n !== "meta.json")

@@ -1,0 +1,44 @@
+{
+ "benchmark": "multipl-lua",
+ "entries": [
+  {
+   "id": "HumanEval_116_sort_array",
+   "source": "llm-audit",
+   "reason": "contradiction: spec.lua's own worked example states 'sort_array({1, 5, 2, 3, 4})' must produce '{1, 2, 3, 4, 5}' (plain ascending order), but the hidden test for that exact input requires '{1, 2, 4, 3, 5}' (grouped by bit-count then value) \u2014 the same contradiction recurs for the -2..-6 and {1,0,2,3,4} worked examples.",
+   "evidence": "function() lu.assertEquals(candidate({1, 5, 2, 3, 4}), {1, 2, 4, 3, 5}) end",
+   "detail": "model=sonnet suite=lua-test-full task=t53",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "HumanEval_128_prod_signs",
+   "source": "llm-audit",
+   "reason": "contradiction: The statement's own worked example states `prod_signs({1, 2, 2, -4})` returns `9`, but the hidden test's first check asserts `candidate({1, 2, 2, -4}) == -9` \u2014 a direct contradiction on the exact same input given in the spec.",
+   "evidence": "function() lu.assertEquals(candidate({1, 2, 2, -4}), -9) end,",
+   "detail": "model=sonnet suite=lua-test-full task=t44",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "HumanEval_37_sort_even",
+   "source": "llm-audit",
+   "reason": "contradiction: The statement says l' is identical to l at odd indices and sorted only at even indices, but hidden check 2 (and check 3) require the opposite under Lua's natural 1-based indexing: positions 1,3,5,7,9,11 (odd) are replaced with sorted values while positions 2,4,6,8,10 (even) stay identical to the input.",
+   "evidence": "function() lu.assertEquals(candidate({5, 3, -5, 2, -3, 3, 9, 0, 123, 1, -10}), {-10, 3, -5, 2, -3, 3, 5, 0, 9, 1, 123}) end",
+   "detail": "model=sonnet suite=lua-test-full task=t58",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "HumanEval_92_any_int",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: The statement only says 'all numbers are integers' and its own examples (3.6, -2.2, 2.2) only test values with actual fractional parts, never disambiguating Lua's integer/float subtype from mathematical integrality; a reasonable solver checking whole-number-ness (e.g. x % 1 == 0) would treat 3.0 as an integer and return true for candidate(3.0,4,7), but the hidden test requires math.type-style strict-subtype checking so it returns false.",
+   "evidence": "function() lu.assertEquals(candidate(3.0, 4, 7), false) end",
+   "detail": "model=sonnet suite=lua-train-full task=t4",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "HumanEval_75_is_multiply_prime",
+   "source": "manual",
+   "reason": "contradiction (mirrored from the multipl-racket llm-audit flag on the same source instance; the lua judge passed it but the defect is identical): the statement states as a precondition 'Knowing that (a) is less then 100', but six of the ten hidden cases use a >= 100 (105, 125, 126, 729, 891, 1001) \u2014 a solver exploiting the stated domain fails cases the spec says cannot occur.",
+   "detail": "same defect as skills/multipl-racket task-blocklist entry HumanEval_75",
+   "date": "2026-07-18"
+  }
+ ]
+}

@@ -1,0 +1,589 @@
+{
+ "benchmark": "spreadsheetbench",
+ "entries": [
+  {
+   "id": "13284",
+   "source": "gold-check",
+   "reason": "cannot canonicalize: expected 1 init + 1 golden xlsx, found 0+0",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "1818",
+   "source": "gold-check",
+   "reason": "golden has 100/132 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "208-20",
+   "source": "gold-check",
+   "reason": "golden has 28/222 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "283-32",
+   "source": "gold-check",
+   "reason": "cannot canonicalize: sheet 'Sheet3!A:G,Sheet4' not in golden workbook",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "30930",
+   "source": "gold-check",
+   "reason": "golden has 54/65 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "31915",
+   "source": "gold-check",
+   "reason": "golden has 6/10 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "32023",
+   "source": "gold-check",
+   "reason": "cannot canonicalize: expected 1 init + 1 golden xlsx, found 0+0",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "32255",
+   "source": "gold-check",
+   "reason": "golden has 4/12 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "32789",
+   "source": "gold-check",
+   "reason": "cannot canonicalize: expected 1 init + 1 golden xlsx, found 0+0",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "35739",
+   "source": "gold-check",
+   "reason": "golden has 47/99 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "37229",
+   "source": "gold-check",
+   "reason": "golden has 41/60 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "37378",
+   "source": "gold-check",
+   "reason": "golden has 2/5 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "38537",
+   "source": "gold-check",
+   "reason": "golden has 15/34 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "38703",
+   "source": "gold-check",
+   "reason": "golden has 20/23 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "39190",
+   "source": "gold-check",
+   "reason": "golden has 22/35 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "39667",
+   "source": "gold-check",
+   "reason": "golden has 5/7 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "40892",
+   "source": "gold-check",
+   "reason": "golden has 6/16 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "41-47",
+   "source": "gold-check",
+   "reason": "cannot canonicalize: sheet 'OUT CAS!A2:C1529,OUT CAS!E2:G586,OUT CAS!I2:K13,OUT CAS' not in golden workbook",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "41420",
+   "source": "gold-check",
+   "reason": "golden has 13/35 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "42354",
+   "source": "gold-check",
+   "reason": "golden has 1/7 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "44266",
+   "source": "gold-check",
+   "reason": "golden has 8/11 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "44913",
+   "source": "gold-check",
+   "reason": "golden has 9/12 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "45063",
+   "source": "gold-check",
+   "reason": "golden has 3/5 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "455-35",
+   "source": "gold-check",
+   "reason": "answer range too large: 104110 cells > 50000",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "45707",
+   "source": "gold-check",
+   "reason": "golden has 66/68 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "49667",
+   "source": "gold-check",
+   "reason": "golden has 42/60 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "50051",
+   "source": "gold-check",
+   "reason": "golden has 29/32 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "50193",
+   "source": "gold-check",
+   "reason": "golden has 475/602 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "50768",
+   "source": "gold-check",
+   "reason": "golden has 6/9 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "51289",
+   "source": "gold-check",
+   "reason": "golden has 4/8 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "51556",
+   "source": "gold-check",
+   "reason": "golden has 3/5 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "52220",
+   "source": "gold-check",
+   "reason": "golden has 1/2 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "524-31",
+   "source": "gold-check",
+   "reason": "golden has 7/53 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "52575",
+   "source": "gold-check",
+   "reason": "golden has 87/91 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "53449",
+   "source": "gold-check",
+   "reason": "golden has 13/15 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "53647",
+   "source": "gold-check",
+   "reason": "golden has 8/10 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "54085",
+   "source": "gold-check",
+   "reason": "golden has 1/4 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "54638",
+   "source": "gold-check",
+   "reason": "golden has 140/149 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "54925",
+   "source": "gold-check",
+   "reason": "golden has 28/39 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "55708",
+   "source": "gold-check",
+   "reason": "golden has 1/3 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "56419",
+   "source": "gold-check",
+   "reason": "golden has 16/26 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "56427",
+   "source": "gold-check",
+   "reason": "golden has 304/324 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "57113",
+   "source": "gold-check",
+   "reason": "golden has 1/4 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "57743",
+   "source": "gold-check",
+   "reason": "golden has 17/18 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "58032",
+   "source": "gold-check",
+   "reason": "golden has 8/34 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "58109",
+   "source": "gold-check",
+   "reason": "cannot canonicalize: expected 1 init + 1 golden xlsx, found 0+0",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "58484",
+   "source": "gold-check",
+   "reason": "golden has 13/22 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "58942",
+   "source": "gold-check",
+   "reason": "golden has 10/20 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "58949",
+   "source": "gold-check",
+   "reason": "golden has 20/32 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "59639",
+   "source": "gold-check",
+   "reason": "golden has 8/24 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "59884",
+   "source": "gold-check",
+   "reason": "golden has 16/28 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "73-45",
+   "source": "gold-check",
+   "reason": "cannot canonicalize: unparseable range 'BD2:308'",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "80-42",
+   "source": "gold-check",
+   "reason": "answer range too large: 95988 cells > 50000",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "9111",
+   "source": "gold-check",
+   "reason": "golden has 1/6 uncached formula cells",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "12864",
+   "source": "llm-audit",
+   "reason": "contradiction: instruction.txt explicitly asks to retrieve 'corresponding dates from Column B on sheet 2' via INDEX/MATCH, but the hidden golden values placed at 'Sheet2'!B2:B12 are frequency labels ('Monthly','Daily','Quarterly'), not dates or date serials as the statement describes and as the grading rule ('dates as Excel serial numbers') would require.",
+   "evidence": "— golden values at 'Sheet2'!B2:B12:\n  r2: Monthly\n  r3: Monthly\n  r4: Daily\n  r5: Daily\n  r6: Quarterly",
+   "detail": "model=sonnet suite=ssb-test-medium task=t11",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "146-49",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: The statement never specifies which word of a pair (the one containing 'S' vs the vowel-substituted one) goes in column G vs column H; the golden data always puts the S-word in G and the vowel-word in H even when that is NOT alphabetical order within the pair (e.g. 'ALEXINE' < 'ALEXINS' case-insensitively, yet golden row 1 is G=ALEXINS, H=ALEXINE), so a solver who alphabetizes each pair's two words or swaps the columns would fail despite finding every correct pair and sorting rows ascending as instructed.",
+   "evidence": "r1: ALEXINS | ALEXINE",
+   "detail": "model=sonnet suite=ssb-val-medium task=t15",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "177-6",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: The instruction groups '0s should display as blanks' with the number-format requests ('2 decimals and without commas'), which a careful Excel/VBA expert would naturally implement via a custom number format (e.g. '0.00;-0.00;;') that hides zero while leaving the underlying value 0 — but the grader reads cached raw values, so that reasonable reading produces 0 where golden has an actual empty cell.",
+   "evidence": "golden r2: '305 | 55.1 | 200 |  | 400 | 550 | 305 | 55.1 | 200 | ' vs statement: 'they should be output with 2 decimals and without commas, and 0s should display as blanks'",
+   "detail": "model=sonnet suite=ssb-test-medium task=t55",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "183-8",
+   "source": "llm-audit",
+   "reason": "contradiction: The instruction explicitly restricts the solver to 'Only write formulas in J3:L6', but the answer_position and gold.json grade range 'I3:L7', requiring correct non-error values in J7:L7 (currently cached as #DIV/0! in the input). A solver following the stated restriction literally leaves row 7 untouched and fails the hidden comparison against golden row 7 values.",
+   "evidence": "golden values at 'Sheet1'!I3:L7: ... r7: 3356937163 | 21.019654949963844 | 93.94813229785908 | 98.70828712647197",
+   "detail": "model=sonnet suite=ssb-test-medium task=t45",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "22-47",
+   "source": "llm-audit",
+   "reason": "contradiction: The statement repeatedly requires J-listed names to be grouped first in source order ('the first entries written in column J are shown first... keep their original order... do not sort within the group'), but the golden F2:H10 output is simply every deduped row sorted ascending by column H (REF) with no J-grouping at all — e.g. HASSONA (not in J) lands at row2 while HASSAN (first in J) is split across rows4 and 6 instead of leading the list.",
+   "evidence": "r2: 1 | HASSONA | 123344555 / r3: 2 | HAMMED | 123344577 / r4: 3 | HASSAN | 123444441 ... r6: 5 | HASSAN | 133444422 (REF values strictly ascending, ignoring J priority)",
+   "detail": "model=sonnet suite=ssb-test-medium task=t47",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "230-16",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: The statement says to move the substring 'starting from the first letter' out of each cell of column A into B and delete it from A, with no header exception; applied literally to A1 ('data', which is pure letters, so the first letter is position 1) the whole cell should be extracted, leaving A1 blank, yet golden keeps 'Before'!A1 unchanged as 'data'. A solver who treats 'each cell of column A' literally (including the header) fails a test that silently assumes the header row is exempt.",
+   "evidence": "golden values at 'Before'!A1:A12:\n  r1: data",
+   "detail": "model=sonnet suite=ssb-test-medium task=t47",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "269-44",
+   "source": "llm-audit",
+   "reason": "contradiction: The instruction's algorithm is literally 'delete the four rows located immediately before each instance of Chassis,' which only removes rows 2-5 and 11-14, leaving the blank filler rows 7-10 (between the two Chassis rows) untouched — that would place Chassis at A2 and A7. But the golden requires Chassis at A2 and A3, meaning rows 7-10 must also be deleted even though they are not 'immediately before' any Chassis instance, contradicting the stated deletion rule.",
+   "evidence": "r2: Chassis\n  r3: Chassis",
+   "detail": "model=sonnet suite=ssb-test-medium task=t50",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "32093",
+   "source": "llm-audit",
+   "reason": "unstated-requirement: instruction.txt only describes a fallback chain ('pulls the name ... from C, D, or E if any exist, but if no new employee names are present, default to B') with no mention of what to do when MULTIPLE of C/D/E are simultaneously populated, yet the hidden grader requires F6 to literally equal 'ERROR' for row 172 where D='Jeremy' and E='Kathy' are both present. A careful solver implementing the stated coalesce-with-default logic (e.g. IF(C<>\"\",C,IF(D<>\"\",D,IF(E<>\"\",E,B)))) would output 'Jeremy' for F6, not 'ERROR'.",
+   "evidence": "r6: 172 | Connor |  | Jeremy | Kathy | ERROR | Connor | This should return an error or a caution",
+   "detail": "model=sonnet suite=ssb-val-medium task=t12",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "32562",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: The instruction's phrase 'counting its order of occurrences' paired with the description of manually building 'an ascending list, such as from 1 to 10,000' most naturally evokes the classic total-frequency-count-via-reference-list technique (same tally value repeated for every instance of a number), but the hidden golden requires a running per-row occurrence rank instead (1st, 2nd, 3rd appearance).",
+   "evidence": "r13: 374 | 0 ... r14: 374 ... r15: 374 with golden r13:1, r14:2, r15:3 (not 3,3,3 as the total-count reading implied by the 'ascending list' framing would produce)",
+   "detail": "model=sonnet suite=ssb-val-medium task=t7",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "35747",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: instruction.txt gives two conflicting specs for the M2 formula: the opening question lists four criteria (value>100, date>=M1, date<N1, Asset ID matches L2), but the appended 'Count how many values in B2:J11 if:' list enumerates only two ('B2:J11 > 100', 'B1:J1 >= M1'), omitting the N1 upper bound and the L2 asset match — a careful solver could reasonably follow the explicit itemized list and produce a COUNTIFS over the whole grid instead of the Asset-5, Jan1-Jan6 subset the grader expects.",
+   "evidence": "golden values at 'Sheet1'!M2:\n  r2: 5",
+   "detail": "model=sonnet suite=ssb-train-medium task=t4",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "374-31",
+   "source": "llm-audit",
+   "reason": "contradiction: The statement says to delete only the *blank* rows above the 'Code' row (preserving non-blank ones), but row 3 of the input has a non-blank column-A value (44449.47810185186, a date) — not a blank row — yet golden.xlsx deletes it along with the genuinely blank rows 1-2, shifting 'Code' up to row 1. A solver who deletes only rows with blank column A would leave row 3 in place and fail the grader.",
+   "evidence": "r3: 44449.47810185186 |  |  (input) vs golden r1: Code | Name | Address1 |  — row 3's non-blank A-cell was removed despite the instruction to preserve non-blank rows",
+   "detail": "model=sonnet suite=ssb-test-medium task=t49",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "37900",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: The instruction only says the formula should 'return a value based on the current day's date,' never specifying whether the Date/Value table should be treated as a chronological timeline (approximate-match lookup, since Current Date 2025-10-24 falls after every row) or as a recurring monthly template (match by month only); the golden picks the former (Dec 2024 row -> 2000) while an equally reasonable month-cyclic reading yields the Oct 2024 row (5000).",
+   "evidence": "r4: Date | Value |  | Current Date | 2025-10-24 00:00:00 ... golden values at 'Sheet1'!E5: r5: 2000",
+   "detail": "model=sonnet suite=ssb-test-medium task=t19",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "384-4",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: The statement never specifies output order and describes the Source-vs-Source2 difference rule first with the value-2 exception as a separate, later-stated special case, so a careful solver could reasonably place 2 after the ordinary differences (e.g. 4,5,2); the hidden grader instead requires the exact position-sensitive order 2,4,5 in A2:A4.",
+   "evidence": "— golden values at 'Result'!A2:A8:\n  r2: 2\n  r3: 4\n  r4: 5",
+   "detail": "model=sonnet suite=ssb-test-medium task=t52",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "3911",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: The instruction only says to 'distribute 120 different currency notes among employees based on their salaries' with no statement that employees must draw from one shared, depleting note pool processed in a specific row order; a reasonable expert solver would instead compute each employee's salary as an independent standard greedy denomination breakdown (e.g. for salary 2938, using a 500-note since 938>=500), but the hidden golden requires the 500-column to stay 0 for every employee and a specific order-dependent, pool-constrained greedy (e.g. row H2:P8 r4 = '2|0|4|1|0|1|1|1|3', skipping the 500 denomination) derived from consuming the pre-existing DENOMINATION/COUNT totals in row order.",
+   "evidence": "r4: 2 | 0 | 4 | 1 | 0 | 1 | 1 | 1 | 3",
+   "detail": "model=sonnet suite=ssb-val-medium task=t4",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "39903",
+   "source": "llm-audit",
+   "reason": "contradiction: The statement's own worked example equates each qualifying location entry with a count of 1 ('...indicates one position'), and this reading exactly reproduces golden C2=1, C3=1, C4=0, C5=0; but for C6 the field 'B-01-A-02-C-02.D: 6, B-01-A-02-C-03.D: 6' has two non-X/Z entries, which by the stated per-entry counting rule must yield 2, yet the hidden golden requires 6.",
+   "evidence": "r6: 6 (golden values at 'SKUs as Bins'!C2:C6) vs instruction.txt: \"A-01-A-02-C-04.D: 5 indicates one position\"",
+   "detail": "model=sonnet suite=ssb-test-medium task=t18",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "402-43",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: instruction.txt explicitly poses two options as an open question — 'whether the duplicated rows can be inserted directly below the existing row or at the bottom of the dataset' — without ever choosing one, yet the golden output commits to only the 'directly below' interpretation.",
+   "evidence": "r4: test | test | 2694091 | Q ... Jones ... Company  r5: test | test | 2694091 | Q ... Jones ... Company (duplicate immediately follows its source row rather than being grouped at the bottom of the dataset)",
+   "detail": "model=sonnet suite=ssb-train-medium task=t15",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "408-5",
+   "source": "llm-audit",
+   "reason": "unstated-requirement: The instruction only asks to sum Column D where Column E=0 and insert that single total 'next to the row containing BR1 Sales in Column C' — it never mentions a second summary row. The golden answer requires an additional row with C='Total Zero' and the same total duplicated in D, which a solver following the statement's stated single insertion point would have no way to produce.",
+   "evidence": "r4:  |  | Total Zero | -74.95999999999415 | ",
+   "detail": "model=sonnet suite=ssb-test-medium task=t43",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "42216",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: The statement never defines how Group A's numbered columns (1..19+) map to specific calendar dates in Group B, nor how dropping -9999/'M' values affects that alignment; a natural reading (column N = day N of that Year-Month) would place row3's col4 value (35) at 1951-01-04 (B22), but the golden data places it at 1951-01-05 (B23) instead, with the same +1 offset holding for col6=100→B25, col7=10→B26, and col19=12→B38.",
+   "evidence": "r3: 1951-01 | 0 | 0 | 0 | 35 | 0 | 100 | 10 ... vs golden 'B22: 0, B23: 35, B24: 0, B25: 100, B26: 10 ... B38: 12' — a systematic one-row shift from the direct column-to-day reading the statement implies.",
+   "detail": "model=sonnet suite=ssb-test-medium task=t12",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "43436",
+   "source": "llm-audit",
+   "reason": "contradiction: The statement defines open as 'not closed before the first day of the month,' which would count record 3 (Dept B, closed 2022-05-27) as open through end-of-May since 5/27 is not before 5/1, but the golden Dept B value for end-of-May is 3, not 4 — only reproducible by using 'not closed after the last day of the month' (Closed>EOM) instead of the stated BOM condition; this holds consistently across the June (4) and July (2) columns as well.",
+   "evidence": "r3: 3 | 4 | 2",
+   "detail": "model=sonnet suite=ssb-test-medium task=t19",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "440-24",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: The statement says to 'automatically replace... with expanded values' (implying correct range expansion of column A) while also saying B must become 'the same as... column H'; at row 6 these diverge because column H's pre-existing value is itself truncated (missing the FB2000 item), so a solver who correctly expands 'FB1500, FB1600-FB1603, FB2000' produces a 6th item that the hidden test rejects.",
+   "evidence": "r6: FB1500, FB1600, FB1601, FB1602, FB1603,  (golden, matching flawed input column H, versus input column A's 'FB1500, FB1600-FB1603, FB2000' which correctly expands to include FB2000)",
+   "detail": "model=sonnet suite=ssb-test-medium task=t42",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "44017",
+   "source": "llm-audit",
+   "reason": "contradiction: Statement says 'Only show values when the column date is on or after the effective date,' implying blank cells for columns before the effective date, but golden row 17 (effective date 2022-09-01) shows AD17/AE17 exactly equal to the unmultiplied old-rate values (105525.012 and 291685.7865, matching P01/P02 old rate 105525.012 and 291685.7864999999) instead of blank, for what are presumably pre-effective-date months.",
+   "evidence": "r17: 105525.012 | 291685.7865 | 249220.33686 | ... (golden AD17:AO17) vs input r17 P01/P02 old rate 105525.012 | 291685.7864999999, with effective date 2022-09-01 and statement text 'Only show values when the column date is on or after the effective date.'",
+   "detail": "model=sonnet suite=ssb-test-medium task=t3",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "45738",
+   "source": "llm-audit",
+   "reason": "contradiction: The statement explicitly instructs '\"-\" for non-payment dates' in E6:AB25, but the golden values in that exact range use numeric 0 for non-payment cells (e.g. row 6: '0 | 0 | 0 | 0 | 0 | 0 | 0 | 1000 | 0 | ...'), so a solver following the stated text literally would write a non-numeric dash that fails the numeric comparison.",
+   "evidence": "— golden values at 'Sheet1'!E6:AB25:\n  r6: 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1000 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 101000",
+   "detail": "model=sonnet suite=ssb-val-medium task=t7",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "45944",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: The statement gives '=IF(Table1[@[PARTICIPANT_NAME]]=D4,IF(Table1[@[START_DATE]]>=E4,TRUE()),)' and asks for the 'right formula' that works when positions don't match, which any solver reads as anchoring the lookup on Table1's own row (Table1[@...] can only resolve to the table's current physical row) and searching the outside D:E range for the matching name. Computing that reading against the block-2 data (table Person2/2021-06-30 vs table Person3/2021-07-01) yields G12=True and G13=False, but the hidden golden requires G12=False and G13=True, which only matches the opposite anchor (searching the table for the name found in that row's D/E cell) — a second, equally reasonable reading the statement never distinguishes.",
+   "evidence": "— golden values at 'Sheet1'!G11:G13:\n  r11: True\n  r12: False\n  r13: True",
+   "detail": "model=sonnet suite=ssb-test-medium task=t24",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "48745",
+   "source": "llm-audit",
+   "reason": "contradiction: The statement explicitly and twice states the mixed-group output word is 'BOTH' ('...with \"Group 1\", \"Group 2\", or \"BOTH\" as potential outcomes...' and '...different groups resulting in \"BOTH\"'), but the hidden golden values for the same mixed-group rows (D9, D10) require the literal string 'Group 1, Group 2', not 'BOTH'.",
+   "evidence": "r9: Group 1, Group 2\n  r10: Group 1, Group 2",
+   "detail": "model=sonnet suite=ssb-val-medium task=t12",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "49036",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: The statement's own formatting guidance is self-contradictory: it calls for 'an integer percentage (e.g., 67% WIN RATE)' (a whole-number, no-decimal display) 'with .00 decimal' (implying two decimal places), so a solver could reasonably round to a whole-number percent per the example, but the hidden golden requires exactly two decimal places.",
+   "evidence": "golden values at 'Dashboard'!B8: r8: 66.67% WIN RATE",
+   "detail": "model=sonnet suite=ssb-test-medium task=t16",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "493-5",
+   "source": "llm-audit",
+   "reason": "unstated-requirement: instruction.txt only specifies a row-deletion rule (matching Column A, the C/D swap, and Column F); it never mentions Column E ('Net Balance') or any Debit/Credit computation, yet golden.xlsx fills E2:E8 with Debit-Credit for every surviving row — including rows r2-r5 that are never touched by the deletion logic — while the input has Net Balance blank for all 9 rows with no worked example to infer the formula from.",
+   "evidence": "input r2: 624515 | 2020-01-10 00:00:00 | 0 | 1736.522 |  | JTY02 FI Pol ANNUITY  vs  golden r2: 624515 | 2020-01-10 00:00:00 | 0 | 1736.522 | -1736.522 | JTY02 FI Pol ANNUITY",
+   "detail": "model=sonnet suite=ssb-val-medium task=t19",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "50486",
+   "source": "llm-audit",
+   "reason": "contradiction: The statement instructs the solver to display the text 'Chep' or 'Loscam' (mixed case, as literally quoted), but the hidden golden values at Sheet1!A2:A5 are 'CHEP' and 'LOSCAM' (all caps), matching the column headers instead of the instruction's quoted casing.",
+   "evidence": "— golden values at 'Sheet1'!A2:A5:\n  r2: CHEP\n  r3: CHEP\n  r4: LOSCAM\n  r5: LOSCAM",
+   "detail": "model=sonnet suite=ssb-val-medium task=t11",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "51680",
+   "source": "llm-audit",
+   "reason": "contradiction: The statement says to 'fill out the rest of the table,' implying rows 2-7 (already populated with G values by the user) are pre-existing content to leave alone, per the eval's own preserve-input default; but the hidden golden overwrites those already-filled cells anyway (e.g. G5 'Red purple'→'Red Purple', G3/G6 'Green,'→'Green ,'), contradicting 'the rest' and requiring the solver to also recompute rows the statement implies are already done.",
+   "evidence": "r5: N | N | N | Y | N | N | Red purple ... golden r5: Red Purple",
+   "detail": "model=sonnet suite=ssb-val-medium task=t8",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "54474",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: Instruction only says to 'collect specific information ... for different sites' with no indication whether pre-existing non-blank values in the target range should be recomputed/overwritten or preserved as already-correct; the golden overwrites cells that already held plausible non-blank data (e.g. LTU 0→18, YTD 1→0 for Barking; Dis 3→1, YTD 3→2 for Barnsbury), so a solver reasonably preserving already-populated cells and only filling blanks fails.",
+   "evidence": "input r7: ... | .. | 0 | 1 (Dis blank, LTU 0, YTD 1) vs golden r7: 1 | 18 | 0 — non-blank LTU/YTD values are replaced wholesale, not merely supplemented",
+   "detail": "model=sonnet suite=ssb-train-medium task=t11",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "55976",
+   "source": "llm-audit",
+   "reason": "contradiction: Instruction explicitly states question 2 is tallied into column F ('marks x ... for questions 2, 4, 6, 10, 17, etc... column F'), but the workbook's own embedded category-lookup table (row4 F=3, not 2) is what the golden F25=2 actually reflects: question 3 (marked Yes) is credited to F while question 2 (per the stated example) is never in any column's list at all. A solver following the stated 2,4,6,10,17... set (the real, textbook Honey-Mumford Activist key) would omit question 3 from F and score F25=1, failing grading.",
+   "evidence": "r4: Number | Statement | Yes | No |  | 3 | 7 | 1 | 5 ... golden values at 'Sheet1'!F25:I25: r25: 2 | 0 | 2 | 1",
+   "detail": "model=sonnet suite=ssb-test-medium task=t20",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "55977",
+   "source": "llm-audit",
+   "reason": "ambiguous-spec: The statement only says 'Column C is the actual day of the week corresponding to the Date in Column A' without specifying abbreviated vs. full weekday names, and the lone hint ('change the format to \\'DDD\\'') is embedded in a story about a failed troubleshooting attempt, not a positive output spec — a careful expert could reasonably write full names ('Monday') via TEXT(A2,\"dddd\"), which the exact-text grader would reject against the golden's 3-letter abbreviations.",
+   "evidence": "golden values at 'WEEKDAY'!C2:C16: r2: Mon / r3: Tue / r4: Sun ... (abbreviated), vs. statement's only wording 'Column C is the actual day of the week corresponding to the Date in Column A'",
+   "detail": "model=sonnet suite=ssb-val-medium task=t5",
+   "date": "2026-07-19"
+  },
+  {
+   "id": "56225",
+   "source": "manual",
+   "reason": "upstream exclude: ignore, initial file already passes verification",
+   "date": "2026-07-18"
+  },
+  {
+   "id": "56274",
+   "source": "manual",
+   "reason": "upstream exclude: golden has data validation dropdown set to a completely different value",
+   "date": "2026-07-18"
+  }
+ ]
+}

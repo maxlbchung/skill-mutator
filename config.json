@@ -52,6 +52,24 @@
     "cie-test-medium": "skills/canitedit/eval/cie-test-medium",
     "spider-train-medium": "skills/spider/eval/spider-train-medium",
     "spider-val-medium": "skills/spider/eval/spider-val-medium",
-    "spider-test-medium": "skills/spider/eval/spider-test-medium"
+    "spider-test-medium": "skills/spider/eval/spider-test-medium",
+    "lua-train-lite": "skills/multipl-lua/eval/lua-train-lite",
+    "lua-train-full": "skills/multipl-lua/eval/lua-train-full",
+    "lua-val-lite": "skills/multipl-lua/eval/lua-val-lite",
+    "lua-val-full": "skills/multipl-lua/eval/lua-val-full",
+    "lua-test-lite": "skills/multipl-lua/eval/lua-test-lite",
+    "lua-test-full": "skills/multipl-lua/eval/lua-test-full",
+    "rkt-train-lite": "skills/multipl-racket/eval/rkt-train-lite",
+    "rkt-train-full": "skills/multipl-racket/eval/rkt-train-full",
+    "rkt-val-lite": "skills/multipl-racket/eval/rkt-val-lite",
+    "rkt-val-full": "skills/multipl-racket/eval/rkt-val-full",
+    "rkt-test-lite": "skills/multipl-racket/eval/rkt-test-lite",
+    "rkt-test-full": "skills/multipl-racket/eval/rkt-test-full",
+    "ssb-train-lite": "skills/spreadsheetbench/eval/ssb-train-lite",
+    "ssb-train-medium": "skills/spreadsheetbench/eval/ssb-train-medium",
+    "ssb-val-lite": "skills/spreadsheetbench/eval/ssb-val-lite",
+    "ssb-val-medium": "skills/spreadsheetbench/eval/ssb-val-medium",
+    "ssb-test-lite": "skills/spreadsheetbench/eval/ssb-test-lite",
+    "ssb-test-medium": "skills/spreadsheetbench/eval/ssb-test-medium"
   }
 }
