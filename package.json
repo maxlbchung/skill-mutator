@@ -10,9 +10,5 @@
   "scripts": {
     "mutate": "node run.mjs",
     "test": "node --test \"test/*.test.mjs\""
-  },
-  "dependencies": {
-    "exceljs": "^4.4.0",
-    "xlsx": "^0.18.5"
   }
 }
