@@ -608,7 +608,7 @@ function updateTimeline(ctx) {
   const modelCount = detail.run?.models ? detail.run.models.split(",").length : 1;
   if (!dragging) reconcileCards(tree, detail.attempts || [], ctx, detail.baseline, modelCount, detail.solve); // mid-drag: leave cards as-is
   cv.innerHTML = "";
-  cv.append(curve(detail.attempts, (round) => openNode(ctx, round), { suite: detail.run?.suite, valSuite: detail.run?.val, tests: detail.testRuns, baseline: detail.baseline }));
+  cv.append(curve(detail.attempts, (round) => openNode(ctx, round), { suite: detail.run?.suite, valSuite: detail.run?.val, tests: detail.testRuns, baseline: detail.baseline, onPickTest: (seq) => openTestDrawer(ctx, seq) }));
 }
 
 // ── the test timeline strip (under the mutation timeline) ──────────────────────

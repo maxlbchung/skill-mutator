@@ -32,7 +32,24 @@
 import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
+import { spawn } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
+
+// Keep Windows awake while a REAL run is in flight — a sleep mid-build severs the API stream
+// ("Connection closed mid-response" failed cells). A detached PowerShell child holds
+// SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) and waits on our PID; the OS
+// releases the state the moment the child exits (even if we crash), so nothing to clean up.
+// Display may still sleep — only system suspend is inhibited.
+function stayAwake() {
+  if (process.platform !== "win32") return;
+  const ps =
+    `Add-Type -Name P -Namespace Win32 -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'; ` +
+    // 0x80000003 = ES_CONTINUOUS | ES_SYSTEM_REQUIRED (decimal: PS 5.1 parses hex literals as Int32)
+    `[Win32.P]::SetThreadExecutionState([uint32]2147483651) | Out-Null; ` +
+    `Wait-Process -Id ${process.pid} -ErrorAction SilentlyContinue`;
+  spawn("powershell", ["-NoProfile", "-NonInteractive", "-Command", ps], { stdio: "ignore", detached: true }).unref();
+  console.log("[run] system sleep inhibited for the duration of this run");
+}
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const arg = (n, fb = null) => {
@@ -127,6 +144,7 @@ if (wantDashboard) {
 // evaluate the run's current champion on --suite and append a row to its test timeline. Same env seams
 // as the loop (dry = fake build agent, --real = real claude), so a dry store tests dry.
 const testRunId = arg("--test-run");
+if (real && (testRunId || suite)) stayAwake();
 if (testRunId) {
   const { runTest } = await import(pathToFileURL(path.join(ROOT, "scripts", "test-run.js")).href);
   await runTest();

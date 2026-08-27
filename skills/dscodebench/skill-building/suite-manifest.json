@@ -1,0 +1,541 @@
+{
+ "benchmark": "dscodebench",
+ "extra": {
+  "pool": 149,
+  "windows": "train=30, val=30, test=89"
+ },
+ "suites": {
+  "dsc-train-medium": [
+   {
+    "id": "lightgbm_18",
+    "sha": "1aa099ca85b6"
+   },
+   {
+    "id": "lightgbm_3",
+    "sha": "02f5771945ee"
+   },
+   {
+    "id": "lightgbm_36",
+    "sha": "7d24ed9e51a1"
+   },
+   {
+    "id": "numpy_3",
+    "sha": "2c923393f1c1"
+   },
+   {
+    "id": "numpy_42",
+    "sha": "d1bb134f45d3"
+   },
+   {
+    "id": "numpy_12",
+    "sha": "03e7e593e9c1"
+   },
+   {
+    "id": "numpy_24",
+    "sha": "54bc6a7a5979"
+   },
+   {
+    "id": "numpy_27",
+    "sha": "e4423391e0c7"
+   },
+   {
+    "id": "numpy_31",
+    "sha": "4de4ac35c58b"
+   },
+   {
+    "id": "pandas_76",
+    "sha": "2cb0b6882444"
+   },
+   {
+    "id": "pandas_12",
+    "sha": "f6492f2e243d"
+   },
+   {
+    "id": "pandas_52",
+    "sha": "aefe9a510af4"
+   },
+   {
+    "id": "scipy_0",
+    "sha": "8820ba36da8a"
+   },
+   {
+    "id": "scipy_9",
+    "sha": "5d5e457725aa"
+   },
+   {
+    "id": "scipy_66",
+    "sha": "eba497c66c45"
+   },
+   {
+    "id": "scipy_12",
+    "sha": "5d84b1d29876"
+   },
+   {
+    "id": "scipy_94",
+    "sha": "7a704bcdd363"
+   },
+   {
+    "id": "sklearn_68",
+    "sha": "5ce505c80f0a"
+   },
+   {
+    "id": "sklearn_38",
+    "sha": "781d5ebffde4"
+   },
+   {
+    "id": "sklearn_29",
+    "sha": "eb8c4dcfaae5"
+   }
+  ],
+  "dsc-train-lite": [
+   {
+    "id": "lightgbm_18",
+    "sha": "1aa099ca85b6"
+   },
+   {
+    "id": "numpy_3",
+    "sha": "2c923393f1c1"
+   },
+   {
+    "id": "numpy_24",
+    "sha": "54bc6a7a5979"
+   },
+   {
+    "id": "pandas_12",
+    "sha": "f6492f2e243d"
+   },
+   {
+    "id": "scipy_9",
+    "sha": "5d5e457725aa"
+   },
+   {
+    "id": "scipy_94",
+    "sha": "7a704bcdd363"
+   }
+  ],
+  "dsc-val-medium": [
+   {
+    "id": "lightgbm_9",
+    "sha": "f4a3ce6450e1"
+   },
+   {
+    "id": "lightgbm_42",
+    "sha": "1719cbca3517"
+   },
+   {
+    "id": "lightgbm_51",
+    "sha": "4cd492b29e96"
+   },
+   {
+    "id": "numpy_48",
+    "sha": "fd22ee9b85f6"
+   },
+   {
+    "id": "numpy_127",
+    "sha": "a24efcc20067"
+   },
+   {
+    "id": "numpy_54",
+    "sha": "ed1f1da1b1c0"
+   },
+   {
+    "id": "numpy_69",
+    "sha": "df2e87b719e6"
+   },
+   {
+    "id": "numpy_66",
+    "sha": "14ae1fc6f341"
+   },
+   {
+    "id": "pandas_73",
+    "sha": "972e0f91873d"
+   },
+   {
+    "id": "pandas_27",
+    "sha": "6aa0ea53370e"
+   },
+   {
+    "id": "pandas_88",
+    "sha": "3f428a50e843"
+   },
+   {
+    "id": "pandas_24",
+    "sha": "dc8984cd8a75"
+   },
+   {
+    "id": "scipy_3",
+    "sha": "dd67c43bc4c5"
+   },
+   {
+    "id": "scipy_63",
+    "sha": "43714eabb9f2"
+   },
+   {
+    "id": "scipy_48",
+    "sha": "22d424edddc5"
+   },
+   {
+    "id": "scipy_6",
+    "sha": "5ff22e4de411"
+   },
+   {
+    "id": "scipy_78",
+    "sha": "2e3dd899ac5b"
+   },
+   {
+    "id": "sklearn_59",
+    "sha": "8d72f5e7eda0"
+   },
+   {
+    "id": "sklearn_71",
+    "sha": "ab97e0a2befa"
+   },
+   {
+    "id": "sklearn_75",
+    "sha": "a25b8009705b"
+   }
+  ],
+  "dsc-val-lite": [
+   {
+    "id": "lightgbm_9",
+    "sha": "f4a3ce6450e1"
+   },
+   {
+    "id": "numpy_48",
+    "sha": "fd22ee9b85f6"
+   },
+   {
+    "id": "numpy_69",
+    "sha": "df2e87b719e6"
+   },
+   {
+    "id": "pandas_88",
+    "sha": "3f428a50e843"
+   },
+   {
+    "id": "scipy_63",
+    "sha": "43714eabb9f2"
+   },
+   {
+    "id": "scipy_78",
+    "sha": "2e3dd899ac5b"
+   }
+  ],
+  "dsc-test-medium": [
+   {
+    "id": "lightgbm_33",
+    "sha": "01e15ea3d4c7"
+   },
+   {
+    "id": "lightgbm_12",
+    "sha": "db887c12fdf4"
+   },
+   {
+    "id": "lightgbm_0",
+    "sha": "a11ba93a7086"
+   },
+   {
+    "id": "lightgbm_6",
+    "sha": "b9cdf77ef839"
+   },
+   {
+    "id": "lightgbm_27",
+    "sha": "993ce378c51b"
+   },
+   {
+    "id": "lightgbm_39",
+    "sha": "d0fa7a3e9602"
+   },
+   {
+    "id": "lightgbm_15",
+    "sha": "72f21c217bb6"
+   },
+   {
+    "id": "numpy_118",
+    "sha": "44b612839cbf"
+   },
+   {
+    "id": "numpy_111",
+    "sha": "e9da8dbe9f89"
+   },
+   {
+    "id": "numpy_60",
+    "sha": "597660b8d444"
+   },
+   {
+    "id": "numpy_75",
+    "sha": "1551db29667d"
+   },
+   {
+    "id": "numpy_63",
+    "sha": "491384dcd9f3"
+   },
+   {
+    "id": "numpy_84",
+    "sha": "f6197f32e1d1"
+   },
+   {
+    "id": "numpy_45",
+    "sha": "0143422af170"
+   },
+   {
+    "id": "numpy_93",
+    "sha": "6c4a624b7aae"
+   },
+   {
+    "id": "numpy_18",
+    "sha": "0d10f8e4dd78"
+   },
+   {
+    "id": "numpy_39",
+    "sha": "bc0cd115f065"
+   },
+   {
+    "id": "numpy_121",
+    "sha": "676ad1b05205"
+   },
+   {
+    "id": "numpy_21",
+    "sha": "da9b3879fe6f"
+   },
+   {
+    "id": "numpy_105",
+    "sha": "ec6db5a8f082"
+   },
+   {
+    "id": "numpy_87",
+    "sha": "820b63796d93"
+   },
+   {
+    "id": "numpy_108",
+    "sha": "a9ca263dd93c"
+   },
+   {
+    "id": "numpy_102",
+    "sha": "4ac02183424c"
+   },
+   {
+    "id": "pandas_64",
+    "sha": "a9549ddfaf6a"
+   },
+   {
+    "id": "pandas_3",
+    "sha": "96c06ea2c611"
+   },
+   {
+    "id": "pandas_0",
+    "sha": "326b9beb121b"
+   },
+   {
+    "id": "pandas_9",
+    "sha": "0f40dc6e34ab"
+   },
+   {
+    "id": "pandas_33",
+    "sha": "f53d42942546"
+   },
+   {
+    "id": "pandas_55",
+    "sha": "65d9e26b7bd9"
+   },
+   {
+    "id": "pandas_6",
+    "sha": "870afd7bb6c6"
+   },
+   {
+    "id": "pandas_67",
+    "sha": "6df79a8a434f"
+   },
+   {
+    "id": "pandas_58",
+    "sha": "5888c1821abf"
+   },
+   {
+    "id": "pandas_70",
+    "sha": "1b4c93dcad38"
+   },
+   {
+    "id": "scipy_109",
+    "sha": "a50af75f2448"
+   },
+   {
+    "id": "scipy_100",
+    "sha": "7be7c1c94f49"
+   },
+   {
+    "id": "scipy_36",
+    "sha": "457c2b50e73a"
+   },
+   {
+    "id": "scipy_18",
+    "sha": "daab42673125"
+   },
+   {
+    "id": "scipy_42",
+    "sha": "6c4be5e00159"
+   },
+   {
+    "id": "scipy_30",
+    "sha": "b4f12f6c79a8"
+   },
+   {
+    "id": "scipy_54",
+    "sha": "9aa56c3095e2"
+   },
+   {
+    "id": "scipy_27",
+    "sha": "ba603248024c"
+   },
+   {
+    "id": "scipy_69",
+    "sha": "a6bf222a68a1"
+   },
+   {
+    "id": "scipy_81",
+    "sha": "2c4619f3c967"
+   },
+   {
+    "id": "scipy_33",
+    "sha": "e0104b8ec357"
+   },
+   {
+    "id": "scipy_60",
+    "sha": "6719bc0f3bf4"
+   },
+   {
+    "id": "scipy_87",
+    "sha": "31d537933530"
+   },
+   {
+    "id": "scipy_90",
+    "sha": "63abfaffe0c7"
+   },
+   {
+    "id": "sklearn_9",
+    "sha": "57cc6e7c6d5f"
+   },
+   {
+    "id": "sklearn_32",
+    "sha": "778648e910ee"
+   },
+   {
+    "id": "sklearn_92",
+    "sha": "f46e9039e54e"
+   },
+   {
+    "id": "sklearn_89",
+    "sha": "67ef62e60532"
+   },
+   {
+    "id": "sklearn_55",
+    "sha": "348c37cc9d37"
+   },
+   {
+    "id": "sklearn_26",
+    "sha": "72d01d0a2ecf"
+   },
+   {
+    "id": "sklearn_52",
+    "sha": "bd5c2dd3ce7c"
+   },
+   {
+    "id": "sklearn_86",
+    "sha": "589e46139a11"
+   },
+   {
+    "id": "sklearn_23",
+    "sha": "0ec9f9614dfc"
+   },
+   {
+    "id": "sklearn_35",
+    "sha": "23b932f9f241"
+   },
+   {
+    "id": "sklearn_47",
+    "sha": "bb8c2dafbb70"
+   },
+   {
+    "id": "sklearn_105",
+    "sha": "78ee06627be1"
+   },
+   {
+    "id": "sklearn_3",
+    "sha": "c4cef3f136e5"
+   }
+  ],
+  "dsc-test-lite": [
+   {
+    "id": "lightgbm_33",
+    "sha": "01e15ea3d4c7"
+   },
+   {
+    "id": "lightgbm_6",
+    "sha": "b9cdf77ef839"
+   },
+   {
+    "id": "lightgbm_15",
+    "sha": "72f21c217bb6"
+   },
+   {
+    "id": "numpy_75",
+    "sha": "1551db29667d"
+   },
+   {
+    "id": "numpy_45",
+    "sha": "0143422af170"
+   },
+   {
+    "id": "numpy_39",
+    "sha": "bc0cd115f065"
+   },
+   {
+    "id": "numpy_87",
+    "sha": "820b63796d93"
+   },
+   {
+    "id": "pandas_64",
+    "sha": "a9549ddfaf6a"
+   },
+   {
+    "id": "pandas_9",
+    "sha": "0f40dc6e34ab"
+   },
+   {
+    "id": "pandas_67",
+    "sha": "6df79a8a434f"
+   },
+   {
+    "id": "scipy_109",
+    "sha": "a50af75f2448"
+   },
+   {
+    "id": "scipy_18",
+    "sha": "daab42673125"
+   },
+   {
+    "id": "scipy_27",
+    "sha": "ba603248024c"
+   },
+   {
+    "id": "scipy_33",
+    "sha": "e0104b8ec357"
+   },
+   {
+    "id": "scipy_90",
+    "sha": "63abfaffe0c7"
+   },
+   {
+    "id": "sklearn_89",
+    "sha": "67ef62e60532"
+   },
+   {
+    "id": "sklearn_52",
+    "sha": "bd5c2dd3ce7c"
+   },
+   {
+    "id": "sklearn_35",
+    "sha": "23b932f9f241"
+   }
+  ]
+ }
+}

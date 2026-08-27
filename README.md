@@ -19,8 +19,7 @@ node run.mjs --serve --suite clean-train --val clean-val --holdout clean-test
 node run.mjs --serve
 ```
 
-**Restarting after a code change.** The server loads `scripts/*.js` once at startup, and `run.mjs
---serve` **reuses** a dashboard that is already running on the port instead of starting a second one —
+**Restarting after a code change.** The server loads `scripts/*.js` once at startup, and `run.mjs --serve` **reuses** a dashboard that is already running on the port instead of starting a second one —
 so after editing any server-side script you must stop the old process first, or you'll silently
 reattach to stale code (the red banner in the dashboard tells you when this has happened):
 
@@ -141,11 +140,11 @@ Options: `{"pool": 4, "children": 2, "crossoverRate": 0.5}`.
 
 ### Cost per round, at a glance
 
-| strategy | mutates/round | validation evals | train evals | keeps |
-|---|---|---|---|---|
-| `greedy` | 1 | 1 | 0 or 1 | candidate unless Δ composite ≤ `minImprovement − t·SE` |
-| `branching` | K (`width`) | K | 0 or 1 | best sibling unless it fails the gate |
-| `population` | M (`children`) | M | pool-surviving children only | children surviving pool truncation; incumbent = pool leader |
+| strategy       | mutates/round    | validation evals | train evals                  | keeps                                                       |
+| -------------- | ---------------- | ---------------- | ---------------------------- | ----------------------------------------------------------- |
+| `greedy`     | 1                | 1                | 0 or 1                       | candidate unless Δ composite ≤`minImprovement − t·SE` |
+| `branching`  | K (`width`)    | K                | 0 or 1                       | best sibling unless it fails the gate                       |
+| `population` | M (`children`) | M                | pool-surviving children only | children surviving pool truncation; incumbent = pool leader |
 
 Strategies that merge (population's cross-children) hand the mutator extra parents via
 repeated `--ref <dir>` flags — an array seam, so a future strategy can merge from any number of
@@ -239,8 +238,7 @@ Build cells use a progress-aware watchdog because the supervisor itself has no w
 `stream.jsonl` starts growing. Defaults are 10 and 5 minutes; both are also configurable in
 `config.json` or with `SKILL_EVAL_BUILD_TIMEOUT_MS` / `SKILL_EVAL_BUILD_HEARTBEAT_MS`.
 
-Launcher flags: `--real` (default off → fakes), `--serve` (start the dashboard), `--sandbox
-none|omnigent` (default `none`), `--data-dir <dir>` (default `./data`; a fresh dir isolates an
+Launcher flags: `--real` (default off → fakes), `--serve` (start the dashboard), `--sandbox none|omnigent` (default `none`), `--data-dir <dir>` (default `./data`; a fresh dir isolates an
 experiment — the DB accumulates many runs otherwise). Any env seam you set yourself overrides the launcher.
 
 ## The dashboard
@@ -277,21 +275,21 @@ with a **running** run, so an in-progress run shows up even if you launched it e
 
 From `config.json`, overridable per run with the matching flag.
 
-| Setting | Flag | What it does | How to pick |
-|---|---|---|---|
-| build model | `--model` | the model the **skill is tested against** | optimize for the model you care about; weaker models (haiku) show bigger skill effects and cost least → best for development |
-| mutator model | `--mutator-model` | the agent that **edits** the skill and reads the history | use the most capable (`claude-opus-4-8`) |
-| `replicates` | `--replicates` | repeats per cell (averages model noise) | the cost↔confidence dial; more → steadier scores, fewer wrong keep/reject calls, linearly more spend. Start 3–5. |
-| `rounds` | `--rounds` | how many change attempts | each round is one agent change + one evaluation; the loop rejects only decisive regressions, so extra rounds explore more |
-| `sandbox` | `--sandbox` | isolation around every agent spawn | `none` (default) for skills/suites you authored and trust; `omnigent` (Omnibox, needs WSL2 on Windows) for untrusted code or a provable "never touched the test data" guarantee |
-| `score.wCost` | — | weight on cost (relative to the seed's cost) | bigger = more pressure to make the skill cheaper. 0.1 ≈ "a 50% cost cut is worth +0.05 eval" |
-| `score.wSteps` | — | weight on step count | keep ≪ wCost; a minor tie-breaker |
-| `score.minImprovement` | `--min-improvement` | the center of the KEEP gate's noise band | a hand-set floor; usually leave at 0 and let `gateZ` set the band width from observed noise |
-| `score.gateZ` | `--gate-z` | noise calibration of the lenient KEEP gate: a change is kept unless it falls below `minImprovement − t·SE` where SE comes from the **paired per-task deltas** vs the incumbent, pooled robustly (MAD) across the run's rounds, and `t` is the Student-t quantile for `gateZ` at the pooled df (wide early, → `gateZ` as rounds accumulate) | 1.0 (default) keeps anything within ~1 standard error of the incumbent (statistical ties drift forward); 0 restores the raw `minImprovement` gate |
-| `metaSkillEvery` | `--meta-skill-every` | every N rounds, rebuild the run's **meta skill** — cross-round lessons from the full attempt log, prepended to the mutator briefing (unrelated to the solve-phase distillation) | 0 (default) = off; 4–6 is a good cadence — one cheap mutator-model call per N rounds, most valuable for branching/population runs where siblings share no other memory |
-| `solve` | `--solve` / `--no-solve` | the one-time **solve phase**: before round 0 the MUTATOR model solves every train task itself, bare (no skill), graded by the same graders; the retained thinking-preserving transcripts ride every briefing as **expert demonstrations** the mutator distills into the skill | auto (default): ON for `--real` runs, off for fakes. Costs `#tasks × attempts-used` mutator-model cells, once per run; not part of the run id, so it can be turned on over an existing run |
-| `solveAttempts` | `--solve-attempts` | total solve passes per task (imperfect tasks retry; solved tasks are skipped) | 3 (default); raise for flaky/hard suites |
-| `solveMinScore` | `--solve-min-score` | the abort floor: if any task's BEST solve score is still below this after the attempts, the run ABORTS ("mutator model is not capable enough") before any seed-eval spend | set per suite — 0.7 (default) tolerates partial credit; 0.999 demands perfect demonstrations |
+| Setting                  | Flag                         | What it does                                                                                                                                                                                                                                                                                                                                               | How to pick                                                                                                                                                                                    |
+| ------------------------ | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| build model              | `--model`                  | the model the**skill is tested against**                                                                                                                                                                                                                                                                                                             | optimize for the model you care about; weaker models (haiku) show bigger skill effects and cost least → best for development                                                                  |
+| mutator model            | `--mutator-model`          | the agent that**edits** the skill and reads the history                                                                                                                                                                                                                                                                                              | use the most capable (`claude-opus-4-8`)                                                                                                                                                     |
+| `replicates`           | `--replicates`             | repeats per cell (averages model noise)                                                                                                                                                                                                                                                                                                                    | the cost↔confidence dial; more → steadier scores, fewer wrong keep/reject calls, linearly more spend. Start 3–5.                                                                            |
+| `rounds`               | `--rounds`                 | how many change attempts                                                                                                                                                                                                                                                                                                                                   | each round is one agent change + one evaluation; the loop rejects only decisive regressions, so extra rounds explore more                                                                      |
+| `sandbox`              | `--sandbox`                | isolation around every agent spawn                                                                                                                                                                                                                                                                                                                         | `none` (default) for skills/suites you authored and trust; `omnigent` (Omnibox, needs WSL2 on Windows) for untrusted code or a provable "never touched the test data" guarantee            |
+| `score.wCost`          | —                           | weight on cost (relative to the seed's cost)                                                                                                                                                                                                                                                                                                               | bigger = more pressure to make the skill cheaper. 0.1 ≈ "a 50% cost cut is worth +0.05 eval"                                                                                                  |
+| `score.wSteps`         | —                           | weight on step count                                                                                                                                                                                                                                                                                                                                       | keep ≪ wCost; a minor tie-breaker                                                                                                                                                             |
+| `score.minImprovement` | `--min-improvement`        | the center of the KEEP gate's noise band                                                                                                                                                                                                                                                                                                                   | a hand-set floor; usually leave at 0 and let`gateZ` set the band width from observed noise                                                                                                   |
+| `score.gateZ`          | `--gate-z`                 | noise calibration of the lenient KEEP gate: a change is kept unless it falls below`minImprovement − t·SE` where SE comes from the **paired per-task deltas** vs the incumbent, pooled robustly (MAD) across the run's rounds, and `t` is the Student-t quantile for `gateZ` at the pooled df (wide early, → `gateZ` as rounds accumulate) | 1.0 (default) keeps anything within ~1 standard error of the incumbent (statistical ties drift forward); 0 restores the raw`minImprovement` gate                                             |
+| `metaSkillEvery`       | `--meta-skill-every`       | every N rounds, rebuild the run's**meta skill** — cross-round lessons from the full attempt log, prepended to the mutator briefing (unrelated to the solve-phase distillation)                                                                                                                                                                      | 0 (default) = off; 4–6 is a good cadence — one cheap mutator-model call per N rounds, most valuable for branching/population runs where siblings share no other memory                       |
+| `solve`                | `--solve` / `--no-solve` | the one-time**solve phase**: before round 0 the MUTATOR model solves every train task itself, bare (no skill), graded by the same graders; the retained thinking-preserving transcripts ride every briefing as **expert demonstrations** the mutator distills into the skill                                                                   | auto (default): ON for`--real` runs, off for fakes. Costs `#tasks × attempts-used` mutator-model cells, once per run; not part of the run id, so it can be turned on over an existing run |
+| `solveAttempts`        | `--solve-attempts`         | total solve passes per task (imperfect tasks retry; solved tasks are skipped)                                                                                                                                                                                                                                                                              | 3 (default); raise for flaky/hard suites                                                                                                                                                       |
+| `solveMinScore`        | `--solve-min-score`        | the abort floor: if any task's BEST solve score is still below this after the attempts, the run ABORTS ("mutator model is not capable enough") before any seed-eval spend                                                                                                                                                                                  | set per suite — 0.7 (default) tolerates partial credit; 0.999 demands perfect demonstrations                                                                                                  |
 
 `--val` (required, distinct from `--suite`) names the **validation suite — ranking + the KEEP/REJECT
 gate, evaluated first for every candidate**. Validation decides which candidate wins
@@ -329,11 +327,11 @@ Suites play exactly three roles — the **three-way split** is the only supporte
 validation are both required and must be different suites; the loop refuses to start otherwise) — and
 the contamination rules differ per role:
 
-| role | which suite | who sees what |
-|---|---|---|
-| **train** | `--suite`, selected candidates (greedy: every candidate, rejected or not) | the mutator's full-detail evidence (per-task failures, transcripts) + the dashboard headline curve — **never the gate** |
-| **validation** | `--val`, every candidate, first | **ranking + the KEEP/REJECT gate** — picks the winner among siblings (branching/population) and decides keep/reject; the mutator sees only validation *aggregates* per change (Δcomposite decomposed into Δeval/Δcost/Δsteps — how much each metric moved, never which tasks) |
-| **test** | `--holdout` (or any suite), on demand | you, during development — champion score via **▶ Run test**; the final reported number, run once on the frozen system; never gates, never in the briefing |
+| role                 | which suite                                                                 | who sees what                                                                                                                                                                                                                                                                               |
+| -------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **train**      | `--suite`, selected candidates (greedy: every candidate, rejected or not) | the mutator's full-detail evidence (per-task failures, transcripts) + the dashboard headline curve —**never the gate**                                                                                                                                                               |
+| **validation** | `--val`, every candidate, first                                           | **ranking + the KEEP/REJECT gate** — picks the winner among siblings (branching/population) and decides keep/reject; the mutator sees only validation *aggregates* per change (Δcomposite decomposed into Δeval/Δcost/Δsteps — how much each metric moved, never which tasks) |
+| **test**       | `--holdout` (or any suite), on demand                                     | you, during development — champion score via**▶ Run test**; the final reported number, run once on the frozen system; never gates, never in the briefing                                                                                                                            |
 
 ### Anatomy of a suite
 
@@ -362,10 +360,10 @@ you need to resolve.
 
 **Quick prototyping** (debugging the loop, fakes or a cheap model):
 
-| suite | tasks | replicates |
-|---|---|---|
-| train | 10–12 (below ~10 the gate is a coin flip — you can't tell if gating even works) | 2 |
-| holdout | 6–8 | 2 |
+| suite   | tasks                                                                             | replicates |
+| ------- | --------------------------------------------------------------------------------- | ---------- |
+| train   | 10–12 (below ~10 the gate is a coin flip — you can't tell if gating even works) | 2          |
+| holdout | 6–8                                                                              | 2          |
 
 ~25–35 rollouts per round, minutes per round. Judge these runs by whether the **machinery** did the
 right thing (evidence rendered, rejects logged, holdout untouched) — at this size a real +5-point
@@ -374,11 +372,11 @@ almost nothing.
 
 **Scientific runs** (public-benchmark tasks — tasks are free, compute is the constraint):
 
-| suite | tasks | replicates | why |
-|---|---|---|---|
-| train | 30–50 | 3–5 | evaluated EVERY round for the mutator's evidence → part of your per-round bill; rich evidence per task beats breadth here |
-| validation | 20–40 | 3–5 | evaluated EVERY round as the gate → the rest of your per-round bill; needs replicate spread for `gateZ`'s noise estimate on the paired deltas |
-| test | 100–150 (300+ for small effects) | 2–3 | on-demand, paid ~once; task count is what tightens the final claim |
+| suite      | tasks                             | replicates | why                                                                                                                                             |
+| ---------- | --------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| train      | 30–50                            | 3–5       | evaluated EVERY round for the mutator's evidence → part of your per-round bill; rich evidence per task beats breadth here                      |
+| validation | 20–40                            | 3–5       | evaluated EVERY round as the gate → the rest of your per-round bill; needs replicate spread for`gateZ`'s noise estimate on the paired deltas |
+| test       | 100–150 (300+ for small effects) | 2–3       | on-demand, paid ~once; task count is what tightens the final claim                                                                              |
 
 The sizing anchor for test: the headline is a paired delta with SE ≈ σ/√N (σ ≈ 0.3–0.45 for
 pass/fail-ish scoring), so ~75 tasks resolves only ~10-point effects, **~150 resolves the typical
@@ -386,6 +384,7 @@ pass/fail-ish scoring), so ~75 tasks resolves only ~10-point effects, **~150 res
 at 400 — reviewers discount within-benchmark task count far faster than benchmark diversity.
 
 Rules of thumb that fall out of the variance math:
+
 - **Tasks measure, replicates decide.** At a fixed rollout budget, more tasks always gives a tighter
   estimate of generalization (test); replicates only help where a *decision* is being made on a fixed
   task set (the gate — they feed `gateZ`'s SE) or where the mutator needs to tell a flaky failure

@@ -574,6 +574,14 @@
    "date": "2026-07-19"
   },
   {
+   "id": "534-26",
+   "source": "manual",
+   "reason": "time-anchored instruction: 'delete the entire column if the Date value is earlier than the current month and year' gives no date anchor — the golden (all 35 date columns deleted, I1:AQ1 blank) encodes the dataset author's wall-clock date; a solver anchoring 'current' to the data's era (dates end Oct 2021) keeps recent columns and fails deterministically. Found via solve-phase abort: claude-fable-5 scored an identical 0.229 on all 3 attempts (run 4364ae8c7412d11d, ssb-train-medium t15).",
+   "evidence": "init I1:S1: dates Sep 2014..Nov 2019 ... golden I1:AQ1 all blank; model kept Dec 2020+ columns",
+   "detail": "model=claude-fable-5 suite=ssb-train-medium task=t15 (solve phase)",
+   "date": "2026-08-11"
+  },
+  {
    "id": "56225",
    "source": "manual",
    "reason": "upstream exclude: ignore, initial file already passes verification",

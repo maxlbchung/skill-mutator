@@ -70,6 +70,24 @@
     "ssb-val-lite": "skills/spreadsheetbench/eval/ssb-val-lite",
     "ssb-val-medium": "skills/spreadsheetbench/eval/ssb-val-medium",
     "ssb-test-lite": "skills/spreadsheetbench/eval/ssb-test-lite",
-    "ssb-test-medium": "skills/spreadsheetbench/eval/ssb-test-medium"
+    "ssb-test-medium": "skills/spreadsheetbench/eval/ssb-test-medium",
+    "trc-train-lite": "skills/traceeval/eval/trc-train-lite",
+    "trc-train-medium": "skills/traceeval/eval/trc-train-medium",
+    "trc-val-lite": "skills/traceeval/eval/trc-val-lite",
+    "trc-val-medium": "skills/traceeval/eval/trc-val-medium",
+    "trc-test-lite": "skills/traceeval/eval/trc-test-lite",
+    "trc-test-medium": "skills/traceeval/eval/trc-test-medium",
+    "mmtu-train-lite": "skills/mmtu/eval/mmtu-train-lite",
+    "mmtu-train-medium": "skills/mmtu/eval/mmtu-train-medium",
+    "mmtu-val-lite": "skills/mmtu/eval/mmtu-val-lite",
+    "mmtu-val-medium": "skills/mmtu/eval/mmtu-val-medium",
+    "mmtu-test-lite": "skills/mmtu/eval/mmtu-test-lite",
+    "mmtu-test-medium": "skills/mmtu/eval/mmtu-test-medium",
+    "dsc-train-lite": "skills/dscodebench/eval/dsc-train-lite",
+    "dsc-train-medium": "skills/dscodebench/eval/dsc-train-medium",
+    "dsc-val-lite": "skills/dscodebench/eval/dsc-val-lite",
+    "dsc-val-medium": "skills/dscodebench/eval/dsc-val-medium",
+    "dsc-test-lite": "skills/dscodebench/eval/dsc-test-lite",
+    "dsc-test-medium": "skills/dscodebench/eval/dsc-test-medium"
   }
 }

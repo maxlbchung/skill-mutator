@@ -37,7 +37,8 @@ let sidebarCollapsed = false;
 // comparing models; `fixedModel` the single model drawn when comparing suites (each defaults sensibly; a
 // picker appears only when that dimension has >1 member).
 // floor: "off" | "show" (overlay the no-skill floor line) | "diff" (plot skill − floor, the lift).
-const chartState = { metric: "score", stats: new Set(["mean"]), models: null, floor: "off", conds: null, compareBy: "suites", fixedModel: null, fixedSuite: null };
+// yFit: false = y axis spans 0..max (zoomed out); true = it hugs the data (points fill the plot).
+const chartState = { metric: "score", stats: new Set(["mean"]), models: null, floor: "off", conds: null, compareBy: "suites", fixedModel: null, fixedSuite: null, yFit: false };
 const floorDiff = () => chartState.floor === "diff";
 
 // Per-model identity (colour), indexed into the SKILL's model universe (DATA.models) so a model keeps its
@@ -104,6 +105,7 @@ export async function render(root, ctx) {
             <button type="button" data-z="in" title="zoom in">+</button>
             <button type="button" data-z="out" title="zoom out">−</button>
             <button type="button" data-z="reset" title="fit">⤢</button>
+            <button type="button" data-y="toggle"></button>
           </div>
         </div>
         <div id="chart-area"></div>
@@ -410,9 +412,11 @@ function renderRunChart(host, iters) {
   if (!Number.isFinite(yLo)) { area.innerHTML = `<div class="empty" style="padding:1rem">${diff ? "No baseline data for this run." : "No data for this selection."}</div>`; return; }
   if (diff) { yLo = Math.min(yLo, 0); yHi = Math.max(yHi, 0); } // keep the 0 (= no-skill) line in frame
   if (yLo === yHi) { yLo -= 1; yHi += 1; }
+  // y range: fit = hug the data (points fill the plot); else span 0..max (score keeps its full 0–100 scale).
   let yBase;
-  if (chartState.metric === "score" && !diff) yBase = [0, 100];
-  else { const yt0 = niceTicks(yLo, yHi, 5); yBase = [yt0[0], yt0[yt0.length - 1]]; }
+  if (chartState.yFit) { const yt0 = niceTicks(yLo, yHi, 5); yBase = [yt0[0], yt0[yt0.length - 1]]; }
+  else if (chartState.metric === "score" && !diff) yBase = [0, 100];
+  else { const yt0 = niceTicks(Math.min(0, yLo), Math.max(0, yHi), 5); yBase = [yt0[0], yt0[yt0.length - 1]]; }
   const xBase = n > 1 ? [-0.4, n - 1 + 0.4] : [-0.6, 0.6];
 
   const arect = area.getBoundingClientRect();
@@ -552,8 +556,14 @@ function renderRunChart(host, iters) {
   });
   svgEl.addEventListener("auxclick", (e) => { if (e.button === 1) e.preventDefault(); });
   const tb = $("#chart-toolbar");
+  const yBtn = tb?.querySelector("[data-y]");
+  if (yBtn) {
+    yBtn.textContent = chartState.yFit ? "↕" : "0";
+    yBtn.title = chartState.yFit ? "y axis fits the data — click for 0–max" : "y axis spans 0–max — click to fit the data";
+  }
   if (tb) for (const b of tb.querySelectorAll("button")) b.onclick = (e) => {
     e.stopPropagation();
+    if (b.dataset.y) { chartState.yFit = !chartState.yFit; drawChart(); return; }
     const cx = (dom.x0 + dom.x1) / 2, cy = (dom.y0 + dom.y1) / 2;
     if (b.dataset.z === "in") zoomAt(cx, cy, 0.8);
     else if (b.dataset.z === "out") zoomAt(cx, cy, 1.25);

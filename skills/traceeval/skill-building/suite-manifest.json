@@ -1,0 +1,667 @@
+{
+ "benchmark": "traceeval",
+ "suites": {
+  "trc-train-medium": [
+   {
+    "id": "python/deepeval_0008",
+    "sha": "67c2829f2afc",
+    "norm_edges": 2
+   },
+   {
+    "id": "python/orchest_0007",
+    "sha": "0bc83630f7c9",
+    "norm_edges": 3
+   },
+   {
+    "id": "python/pydantic-ai_0006",
+    "sha": "5428ae638ac9",
+    "norm_edges": 4
+   },
+   {
+    "id": "python/pydantic-ai_0005",
+    "sha": "48802e49c4c7",
+    "norm_edges": 5
+   },
+   {
+    "id": "python/rembg_0003",
+    "sha": "fa72e2f030f1",
+    "norm_edges": 6
+   },
+   {
+    "id": "python/RD-Agent_0007",
+    "sha": "bc12905e1cd9",
+    "norm_edges": 9
+   },
+   {
+    "id": "python/magika_0006",
+    "sha": "d49831d14a64",
+    "norm_edges": 10
+   },
+   {
+    "id": "python/mem0_0004",
+    "sha": "30a0d2a09ec9",
+    "norm_edges": 12
+   },
+   {
+    "id": "python/mem0_0010",
+    "sha": "bdaef2745126",
+    "norm_edges": 14
+   },
+   {
+    "id": "python/rembg_0006",
+    "sha": "bf8faa246612",
+    "norm_edges": 19
+   },
+   {
+    "id": "javascript/lighthouse-ci_0002",
+    "sha": "0ffd1ee8d87f",
+    "norm_edges": 2
+   },
+   {
+    "id": "javascript/react-lazyload_0001",
+    "sha": "9e3262620cbd",
+    "norm_edges": 3
+   },
+   {
+    "id": "javascript/es6-shim_0001",
+    "sha": "2b3610163676",
+    "norm_edges": 4
+   },
+   {
+    "id": "javascript/simple-statistics_0005",
+    "sha": "9e0636999271",
+    "norm_edges": 4
+   },
+   {
+    "id": "javascript/gridgarden_0001",
+    "sha": "644f1f8bc7be",
+    "norm_edges": 6
+   },
+   {
+    "id": "javascript/vue-router_0002",
+    "sha": "492b5014f237",
+    "norm_edges": 6
+   },
+   {
+    "id": "javascript/bluebird_0013",
+    "sha": "4fc2885c9ddd",
+    "norm_edges": 9
+   },
+   {
+    "id": "javascript/webtorrent-desktop_0002",
+    "sha": "09d1223ed184",
+    "norm_edges": 10
+   },
+   {
+    "id": "javascript/karma_0006",
+    "sha": "0fee349ffcaa",
+    "norm_edges": 13
+   },
+   {
+    "id": "javascript/shaka-player_0002",
+    "sha": "028154553a8b",
+    "norm_edges": 18
+   }
+  ],
+  "trc-train-lite": [
+   {
+    "id": "python/deepeval_0008",
+    "sha": "67c2829f2afc",
+    "norm_edges": 2
+   },
+   {
+    "id": "python/pydantic-ai_0005",
+    "sha": "48802e49c4c7",
+    "norm_edges": 5
+   },
+   {
+    "id": "python/magika_0006",
+    "sha": "d49831d14a64",
+    "norm_edges": 10
+   },
+   {
+    "id": "javascript/lighthouse-ci_0002",
+    "sha": "0ffd1ee8d87f",
+    "norm_edges": 2
+   },
+   {
+    "id": "javascript/simple-statistics_0005",
+    "sha": "9e0636999271",
+    "norm_edges": 4
+   },
+   {
+    "id": "javascript/bluebird_0013",
+    "sha": "4fc2885c9ddd",
+    "norm_edges": 9
+   }
+  ],
+  "trc-val-medium": [
+   {
+    "id": "python/aider_0001",
+    "sha": "203b7904e913",
+    "norm_edges": 2
+   },
+   {
+    "id": "python/Mobile-Security-Framework-MobSF_0010",
+    "sha": "980b1d07fdbe",
+    "norm_edges": 4
+   },
+   {
+    "id": "python/olmocr_0005",
+    "sha": "02172168a246",
+    "norm_edges": 4
+   },
+   {
+    "id": "python/cli_0020",
+    "sha": "e58358785b09",
+    "norm_edges": 5
+   },
+   {
+    "id": "python/aider_0011",
+    "sha": "0b631899ab3d",
+    "norm_edges": 6
+   },
+   {
+    "id": "python/celery_0042",
+    "sha": "163091a5621d",
+    "norm_edges": 7
+   },
+   {
+    "id": "python/cli_0006",
+    "sha": "7b550de4f927",
+    "norm_edges": 8
+   },
+   {
+    "id": "python/mlc-llm_0003",
+    "sha": "cc414c2e6b3f",
+    "norm_edges": 9
+   },
+   {
+    "id": "python/pydantic_0015",
+    "sha": "6940db2ccef3",
+    "norm_edges": 11
+   },
+   {
+    "id": "python/celery_0056",
+    "sha": "094d80bd1a0a",
+    "norm_edges": 16
+   },
+   {
+    "id": "javascript/cesium_0001",
+    "sha": "f9b6fe793c59",
+    "norm_edges": 2
+   },
+   {
+    "id": "javascript/mp-html_0004",
+    "sha": "4f638d65934c",
+    "norm_edges": 3
+   },
+   {
+    "id": "javascript/eslint_0013",
+    "sha": "6739d6473b1c",
+    "norm_edges": 4
+   },
+   {
+    "id": "javascript/d3-array_0009",
+    "sha": "e7a621ecf6ee",
+    "norm_edges": 5
+   },
+   {
+    "id": "javascript/eslint_0006",
+    "sha": "b202965e8b0f",
+    "norm_edges": 6
+   },
+   {
+    "id": "javascript/violentmonkey_0004",
+    "sha": "914b7e9adaf3",
+    "norm_edges": 6
+   },
+   {
+    "id": "javascript/violentmonkey_0005",
+    "sha": "37aebff0395c",
+    "norm_edges": 7
+   },
+   {
+    "id": "javascript/cash_0002",
+    "sha": "2602e822f91c",
+    "norm_edges": 9
+   },
+   {
+    "id": "javascript/vimium_0003",
+    "sha": "9394dcd00c02",
+    "norm_edges": 10
+   },
+   {
+    "id": "javascript/vimium_0008",
+    "sha": "3b49950ed011",
+    "norm_edges": 14
+   }
+  ],
+  "trc-val-lite": [
+   {
+    "id": "python/aider_0001",
+    "sha": "203b7904e913",
+    "norm_edges": 2
+   },
+   {
+    "id": "python/cli_0020",
+    "sha": "e58358785b09",
+    "norm_edges": 5
+   },
+   {
+    "id": "python/cli_0006",
+    "sha": "7b550de4f927",
+    "norm_edges": 8
+   },
+   {
+    "id": "javascript/cesium_0001",
+    "sha": "f9b6fe793c59",
+    "norm_edges": 2
+   },
+   {
+    "id": "javascript/d3-array_0009",
+    "sha": "e7a621ecf6ee",
+    "norm_edges": 5
+   },
+   {
+    "id": "javascript/violentmonkey_0005",
+    "sha": "37aebff0395c",
+    "norm_edges": 7
+   }
+  ],
+  "trc-test-medium": [
+   {
+    "id": "python/HanLP_0014",
+    "sha": "af93a2f02b1e",
+    "norm_edges": 2
+   },
+   {
+    "id": "python/JARVIS_0005",
+    "sha": "8cb4915b983b",
+    "norm_edges": 3
+   },
+   {
+    "id": "python/onnx_0007",
+    "sha": "5f9491d9159d",
+    "norm_edges": 3
+   },
+   {
+    "id": "python/fashion-mnist_0001",
+    "sha": "b9e353471f91",
+    "norm_edges": 4
+   },
+   {
+    "id": "python/pip_0027",
+    "sha": "4b44b0c0d34b",
+    "norm_edges": 4
+   },
+   {
+    "id": "python/HanLP_0023",
+    "sha": "45837a630fbb",
+    "norm_edges": 5
+   },
+   {
+    "id": "python/last30days-skill_0009",
+    "sha": "bc85ef9bb452",
+    "norm_edges": 5
+   },
+   {
+    "id": "python/vllm_0017",
+    "sha": "feae2ae2914f",
+    "norm_edges": 5
+   },
+   {
+    "id": "python/keylime_0024",
+    "sha": "a0c7aab65101",
+    "norm_edges": 6
+   },
+   {
+    "id": "python/superset_0037",
+    "sha": "e322f88827ab",
+    "norm_edges": 6
+   },
+   {
+    "id": "python/dspy_0010",
+    "sha": "7c13449c3269",
+    "norm_edges": 7
+   },
+   {
+    "id": "python/loguru_0009",
+    "sha": "b9a5783f5ced",
+    "norm_edges": 7
+   },
+   {
+    "id": "python/ChatterBot_0009",
+    "sha": "b5633af1405c",
+    "norm_edges": 8
+   },
+   {
+    "id": "python/fabric_0006",
+    "sha": "1617d1a30d18",
+    "norm_edges": 8
+   },
+   {
+    "id": "python/mitmproxy_0012",
+    "sha": "cbf31a970e0a",
+    "norm_edges": 8
+   },
+   {
+    "id": "python/superset_0034",
+    "sha": "8565515b6037",
+    "norm_edges": 8
+   },
+   {
+    "id": "python/TradingAgents_0021",
+    "sha": "b47082bf6779",
+    "norm_edges": 9
+   },
+   {
+    "id": "python/pipenv_0010",
+    "sha": "bd5014be30e9",
+    "norm_edges": 9
+   },
+   {
+    "id": "python/TradingAgents_0006",
+    "sha": "71b88f7c66f0",
+    "norm_edges": 10
+   },
+   {
+    "id": "python/onnx_0005",
+    "sha": "44613e818cce",
+    "norm_edges": 10
+   },
+   {
+    "id": "python/ccxt_0001",
+    "sha": "8d4813c279fa",
+    "norm_edges": 11
+   },
+   {
+    "id": "python/ArchiveBox_0008",
+    "sha": "b00a2aea0b7c",
+    "norm_edges": 12
+   },
+   {
+    "id": "python/mitmproxy_0017",
+    "sha": "a9894cc659b9",
+    "norm_edges": 12
+   },
+   {
+    "id": "python/vllm_0005",
+    "sha": "95ca47d6b366",
+    "norm_edges": 13
+   },
+   {
+    "id": "python/jieba_0005",
+    "sha": "500f3aef345a",
+    "norm_edges": 15
+   },
+   {
+    "id": "python/annotated_deep_learning_paper_implementations_0017",
+    "sha": "94ec28d08987",
+    "norm_edges": 16
+   },
+   {
+    "id": "python/SWE-agent_0005",
+    "sha": "f062f0a89599",
+    "norm_edges": 18
+   },
+   {
+    "id": "python/annotated_deep_learning_paper_implementations_0010",
+    "sha": "45dfd33a1547",
+    "norm_edges": 20
+   },
+   {
+    "id": "python/EasyOCR_0003",
+    "sha": "09cc55319db0",
+    "norm_edges": 23
+   },
+   {
+    "id": "python/HanLP_0022",
+    "sha": "06e72a80b0ab",
+    "norm_edges": 27
+   },
+   {
+    "id": "javascript/anything-llm_0004",
+    "sha": "cd4b493bc8d4",
+    "norm_edges": 2
+   },
+   {
+    "id": "javascript/dva_0003",
+    "sha": "17f24eab30f2",
+    "norm_edges": 3
+   },
+   {
+    "id": "javascript/quark-h5_0002",
+    "sha": "cb488e3420f5",
+    "norm_edges": 3
+   },
+   {
+    "id": "javascript/functions-samples_0002",
+    "sha": "254c0c3af54e",
+    "norm_edges": 4
+   },
+   {
+    "id": "javascript/rsvp.js_0001",
+    "sha": "185e7d2d078a",
+    "norm_edges": 4
+   },
+   {
+    "id": "javascript/dat_0003",
+    "sha": "8126192ba48d",
+    "norm_edges": 5
+   },
+   {
+    "id": "javascript/marktext_0007",
+    "sha": "49a6b5fb8326",
+    "norm_edges": 5
+   },
+   {
+    "id": "javascript/shelljs_0002",
+    "sha": "858ba8973a05",
+    "norm_edges": 5
+   },
+   {
+    "id": "javascript/F2_0005",
+    "sha": "8ada39360072",
+    "norm_edges": 6
+   },
+   {
+    "id": "javascript/glide_0006",
+    "sha": "39058e18f130",
+    "norm_edges": 6
+   },
+   {
+    "id": "javascript/react-native-dom_0002",
+    "sha": "e9b5e3a9bc44",
+    "norm_edges": 6
+   },
+   {
+    "id": "javascript/Bubble-Card_0001",
+    "sha": "f8ad80bf5085",
+    "norm_edges": 7
+   },
+   {
+    "id": "javascript/eslint-plugin-react_0003",
+    "sha": "73c827275541",
+    "norm_edges": 7
+   },
+   {
+    "id": "javascript/react-native-dom_0005",
+    "sha": "ff864bca6e4e",
+    "norm_edges": 7
+   },
+   {
+    "id": "javascript/whistle_0005",
+    "sha": "9e5651883bee",
+    "norm_edges": 7
+   },
+   {
+    "id": "javascript/react-native-dom_0001",
+    "sha": "c252b38770e1",
+    "norm_edges": 8
+   },
+   {
+    "id": "javascript/whistle_0008",
+    "sha": "9c5cb03b40f5",
+    "norm_edges": 8
+   },
+   {
+    "id": "javascript/porffor_0001",
+    "sha": "8004ac837ab3",
+    "norm_edges": 9
+   },
+   {
+    "id": "javascript/wavedrom_0001",
+    "sha": "36e2b30300c9",
+    "norm_edges": 9
+   },
+   {
+    "id": "javascript/eslint-plugin-react_0009",
+    "sha": "58b71c87d6e6",
+    "norm_edges": 10
+   },
+   {
+    "id": "javascript/tfjs-examples_0010",
+    "sha": "2f98c948f596",
+    "norm_edges": 10
+   },
+   {
+    "id": "javascript/micro-frontends_0003",
+    "sha": "966a9a007d76",
+    "norm_edges": 11
+   },
+   {
+    "id": "javascript/tfjs-examples_0004",
+    "sha": "674af8ef0756",
+    "norm_edges": 11
+   },
+   {
+    "id": "javascript/react-native-dom_0004",
+    "sha": "e42f94136b23",
+    "norm_edges": 12
+   },
+   {
+    "id": "javascript/itty-bitty_0002",
+    "sha": "4d9e6e227e29",
+    "norm_edges": 13
+   },
+   {
+    "id": "javascript/absurd-sql_0002",
+    "sha": "c9ef2ca94097",
+    "norm_edges": 14
+   },
+   {
+    "id": "javascript/F2_0010",
+    "sha": "5d89029be0c0",
+    "norm_edges": 15
+   },
+   {
+    "id": "javascript/electron-sample-apps_0009",
+    "sha": "8cbf19fccc7e",
+    "norm_edges": 16
+   },
+   {
+    "id": "javascript/nerv_0006",
+    "sha": "7a37d4cc7b6b",
+    "norm_edges": 17
+   },
+   {
+    "id": "javascript/LokiJS_0005",
+    "sha": "b3359c3226f3",
+    "norm_edges": 21
+   }
+  ],
+  "trc-test-lite": [
+   {
+    "id": "python/HanLP_0014",
+    "sha": "af93a2f02b1e",
+    "norm_edges": 2
+   },
+   {
+    "id": "python/fashion-mnist_0001",
+    "sha": "b9e353471f91",
+    "norm_edges": 4
+   },
+   {
+    "id": "python/last30days-skill_0009",
+    "sha": "bc85ef9bb452",
+    "norm_edges": 5
+   },
+   {
+    "id": "python/dspy_0010",
+    "sha": "7c13449c3269",
+    "norm_edges": 7
+   },
+   {
+    "id": "python/fabric_0006",
+    "sha": "1617d1a30d18",
+    "norm_edges": 8
+   },
+   {
+    "id": "python/TradingAgents_0021",
+    "sha": "b47082bf6779",
+    "norm_edges": 9
+   },
+   {
+    "id": "python/ccxt_0001",
+    "sha": "8d4813c279fa",
+    "norm_edges": 11
+   },
+   {
+    "id": "python/vllm_0005",
+    "sha": "95ca47d6b366",
+    "norm_edges": 13
+   },
+   {
+    "id": "python/SWE-agent_0005",
+    "sha": "f062f0a89599",
+    "norm_edges": 18
+   },
+   {
+    "id": "javascript/anything-llm_0004",
+    "sha": "cd4b493bc8d4",
+    "norm_edges": 2
+   },
+   {
+    "id": "javascript/functions-samples_0002",
+    "sha": "254c0c3af54e",
+    "norm_edges": 4
+   },
+   {
+    "id": "javascript/marktext_0007",
+    "sha": "49a6b5fb8326",
+    "norm_edges": 5
+   },
+   {
+    "id": "javascript/react-native-dom_0002",
+    "sha": "e9b5e3a9bc44",
+    "norm_edges": 6
+   },
+   {
+    "id": "javascript/react-native-dom_0005",
+    "sha": "ff864bca6e4e",
+    "norm_edges": 7
+   },
+   {
+    "id": "javascript/whistle_0008",
+    "sha": "9c5cb03b40f5",
+    "norm_edges": 8
+   },
+   {
+    "id": "javascript/tfjs-examples_0010",
+    "sha": "2f98c948f596",
+    "norm_edges": 10
+   },
+   {
+    "id": "javascript/react-native-dom_0004",
+    "sha": "e42f94136b23",
+    "norm_edges": 12
+   },
+   {
+    "id": "javascript/F2_0010",
+    "sha": "5d89029be0c0",
+    "norm_edges": 15
+   }
+  ]
+ }
+}

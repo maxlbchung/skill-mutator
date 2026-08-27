@@ -1,0 +1,125 @@
+{
+ "benchmark": "traceeval",
+ "entries": [
+  {
+   "id": "javascript/Bubble-Card_0004",
+   "source": "manual",
+   "reason": "tracer emitted non-string callee 42 under caller 'main' \u2014 GT edge unrecoverable, systematic FP penalty",
+   "date": "2026-08-11"
+  },
+  {
+   "id": "javascript/Vue.Draggable_0001",
+   "source": "manual",
+   "reason": "tracer emitted non-string callee None under caller 'main.cached.cachedFn' \u2014 GT edge unrecoverable, systematic FP penalty",
+   "date": "2026-08-11"
+  },
+  {
+   "id": "javascript/d3-array_0011",
+   "source": "manual",
+   "reason": "tracer emitted non-string callee None under caller 'main.greatest' \u2014 GT edge unrecoverable, systematic FP penalty",
+   "date": "2026-08-11"
+  },
+  {
+   "id": "javascript/gridsome_0005",
+   "source": "manual",
+   "reason": "tracer emitted non-string callee None under caller 'main.computed' \u2014 GT edge unrecoverable, systematic FP penalty",
+   "date": "2026-08-11"
+  },
+  {
+   "id": "javascript/itty-bitty_0001",
+   "source": "manual",
+   "reason": "tracer emitted non-string callee 1 under caller 'main.wait' \u2014 GT edge unrecoverable, systematic FP penalty",
+   "date": "2026-08-11"
+  },
+  {
+   "id": "javascript/metro_0004",
+   "source": "manual",
+   "reason": "tracer emitted non-string callee None under caller 'main.EventEmitter.emit' \u2014 GT edge unrecoverable, systematic FP penalty",
+   "date": "2026-08-11"
+  },
+  {
+   "id": "javascript/metro_0006",
+   "source": "manual",
+   "reason": "tracer emitted non-string callee None under caller 'main.act' \u2014 GT edge unrecoverable, systematic FP penalty",
+   "date": "2026-08-11"
+  },
+  {
+   "id": "javascript/node-notifier_0004",
+   "source": "manual",
+   "reason": "tracer emitted non-string callee None under caller 'main.notifyRaw' \u2014 GT edge unrecoverable, systematic FP penalty",
+   "date": "2026-08-11"
+  },
+  {
+   "id": "javascript/nodegit_0001",
+   "source": "manual",
+   "reason": "tracer emitted non-string callee None under caller 'main.SimplePromise.constructor' \u2014 GT edge unrecoverable, systematic FP penalty",
+   "date": "2026-08-11"
+  },
+  {
+   "id": "javascript/ntfstool_0003",
+   "source": "manual",
+   "reason": "tracer emitted non-string callee None under caller 'main.setStoreForDiskList' \u2014 GT edge unrecoverable, systematic FP penalty",
+   "date": "2026-08-11"
+  },
+  {
+   "id": "javascript/plyr_0011",
+   "source": "manual",
+   "reason": "tracer emitted non-string callee 10 under caller 'main.formatTime' \u2014 GT edge unrecoverable, systematic FP penalty",
+   "date": "2026-08-11"
+  },
+  {
+   "id": "javascript/react-toolbox_0001",
+   "source": "manual",
+   "reason": "tracer emitted non-string callee None under caller 'main.Month.renderWeeks' \u2014 GT edge unrecoverable, systematic FP penalty",
+   "date": "2026-08-11"
+  },
+  {
+   "id": "javascript/taiko_0002",
+   "source": "manual",
+   "reason": "tracer emitted non-string callee None under caller 'main.existsAsync' \u2014 GT edge unrecoverable, systematic FP penalty",
+   "date": "2026-08-11"
+  },
+  {
+   "id": "javascript/taiko_0003",
+   "source": "manual",
+   "reason": "tracer emitted non-string callee None under caller 'main.httpRequest' \u2014 GT edge unrecoverable, systematic FP penalty",
+   "date": "2026-08-11"
+  },
+  {
+   "id": "javascript/three-mesh-bvh_0003",
+   "source": "manual",
+   "reason": "tracer emitted non-string callee None under caller 'main.PrimitivePool.getPrimitive' \u2014 GT edge unrecoverable, systematic FP penalty",
+   "date": "2026-08-11"
+  },
+  {
+   "id": "javascript/uPlot_0003",
+   "source": "manual",
+   "reason": "tracer emitted non-string callee 6 under caller 'main.distr' \u2014 GT edge unrecoverable, systematic FP penalty",
+   "date": "2026-08-11"
+  },
+  {
+   "id": "javascript/undici_0006",
+   "source": "manual",
+   "reason": "tracer emitted non-string callee None under caller 'main.makeParallelRequests' \u2014 GT edge unrecoverable, systematic FP penalty",
+   "date": "2026-08-11"
+  },
+  {
+   "id": "javascript/undici_0010",
+   "source": "manual",
+   "reason": "tracer emitted non-string callee None under caller 'main.makeParallelRequests' \u2014 GT edge unrecoverable, systematic FP penalty",
+   "date": "2026-08-11"
+  },
+  {
+   "id": "javascript/vue-router_0005",
+   "source": "manual",
+   "reason": "tracer emitted non-string callee {'matched': [{'path': '/users'}, {'path': '/users/1', 'parent': {'path': '/users'}}], 'params': {'id': '1'}} under caller 'main.useLink' \u2014 GT edge unrecoverable, systematic FP penalty",
+   "date": "2026-08-11"
+  },
+  {
+   "id": "javascript/webpack-bundle-analyzer_0002",
+   "source": "manual",
+   "reason": "tracer emitted non-string callee None under caller 'main.renderViewer' \u2014 GT edge unrecoverable, systematic FP penalty",
+   "date": "2026-08-11"
+  }
+ ]
+}

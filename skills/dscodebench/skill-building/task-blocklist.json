@@ -1,0 +1,71 @@
+{
+ "benchmark": "dscodebench",
+ "entries": [
+  {
+   "id": "numpy_96",
+   "source": "gold-check",
+   "reason": "test 1/20: GRADER BUG \u2014 gold call failed: ValueError: operands could not be broadcast together with remapped shapes [original->remapped]: (5,3,3,3)->(5,3,newaxis,newaxis) (5,3,3)->(5,newaxis,newaxis)  and requested shape (3,3)",
+   "date": "2026-08-11"
+  },
+  {
+   "id": "pandas_30",
+   "source": "gold-check",
+   "reason": "test 1/20: GRADER BUG \u2014 gold call failed: TypeError: Invalid value '[38 31  5 34 26  3  2  6 14 16 29 35  1 32 12 37 40 31 25 15 27 33 18  0\n 11 39 26 20 18 10 13 19  8  6 24  7 22 21 36 17  4 28 30  9 23]' for dtype 'datetime64[us]'",
+   "date": "2026-08-11"
+  },
+  {
+   "id": "pandas_42",
+   "source": "gold-check",
+   "reason": "test 3/20: GRADER BUG \u2014 gold call failed: IntCastingNaNError: Cannot convert non-finite values (NA or inf) to integer.Replace or remove non-finite values or cast to an integer typethat supports these values (e.g. 'Int64')",
+   "date": "2026-08-11"
+  },
+  {
+   "id": "pandas_49",
+   "source": "gold-check",
+   "reason": "test 1/20: GRADER BUG \u2014 gold call failed: AttributeError: 'DataFrame' object has no attribute '_append'",
+   "date": "2026-08-11"
+  },
+  {
+   "id": "pandas_61",
+   "source": "gold-check",
+   "reason": "test 1/20: GRADER BUG \u2014 gold call failed: AttributeError: 'DataFrame' object has no attribute '_append'",
+   "date": "2026-08-11"
+  },
+  {
+   "id": "pandas_85",
+   "source": "gold-check",
+   "reason": "test 1/20: GRADER BUG \u2014 gold call failed: TypeError: NDFrame.fillna() got an unexpected keyword argument 'method'",
+   "date": "2026-08-11"
+  },
+  {
+   "id": "scipy_21",
+   "source": "gold-check",
+   "reason": "test 1/20: GRADER BUG \u2014 gold call failed: AttributeError: module 'scipy.stats' has no attribute 'find_repeats'",
+   "date": "2026-08-11"
+  },
+  {
+   "id": "scipy_84",
+   "source": "gold-check",
+   "reason": "test 4/20: GRADER BUG \u2014 gold call failed: TypeError: ndtr() takes from 1 to 2 positional arguments but 3 were given",
+   "date": "2026-08-11"
+  },
+  {
+   "id": "sklearn_101",
+   "source": "gold-check",
+   "reason": "GRADER BUG \u2014 gold failed: NameError: name 'random' is not defined",
+   "date": "2026-08-11"
+  },
+  {
+   "id": "sklearn_12",
+   "source": "gold-check",
+   "reason": "test 4/20: GRADER BUG \u2014 gold call failed: TypeError: LogisticRegression.__init__() got an unexpected keyword argument 'multi_class'",
+   "date": "2026-08-11"
+  },
+  {
+   "id": "sklearn_65",
+   "source": "gold-check",
+   "reason": "gold timeout (240s)",
+   "date": "2026-08-11"
+  }
+ ]
+}

@@ -1,0 +1,537 @@
+{
+ "benchmark": "mmtu",
+ "suites": {
+  "mmtu-train-medium": [
+   {
+    "id": "Data-Imputation/tablib/case_940",
+    "sha": "c6634f4e9c92"
+   },
+   {
+    "id": "Data-Imputation/WebTable/case_608",
+    "sha": "30254aac1fae"
+   },
+   {
+    "id": "Data-Imputation/WebTable/case_837",
+    "sha": "844690e4011d"
+   },
+   {
+    "id": "Data-Imputation/tablib/case_675",
+    "sha": "b450976e45d1"
+   },
+   {
+    "id": "Formula-prediction-context/enron-random/case-161",
+    "sha": "a79fc0a63909"
+   },
+   {
+    "id": "Formula-prediction-context/cisco-random/case-869",
+    "sha": "f230c47ca9ab"
+   },
+   {
+    "id": "Formula-prediction-context/enron-random/case-800",
+    "sha": "76388df3f970"
+   },
+   {
+    "id": "Formula-prediction-context/pge-random/case-973",
+    "sha": "0bd038f277d4"
+   },
+   {
+    "id": "List-to-table/TEGRA/case_948",
+    "sha": "3c3b07912403"
+   },
+   {
+    "id": "List-to-table/TEGRA/case_163",
+    "sha": "85f31626c4ce"
+   },
+   {
+    "id": "List-to-table/TEGRA/case_717",
+    "sha": "54cbd12ad49a"
+   },
+   {
+    "id": "Table-Locate-by-Row-Col/experiment5/case_7434",
+    "sha": "24af3e5282f4"
+   },
+   {
+    "id": "Table-Locate-by-Row-Col/experiment5/case_4784",
+    "sha": "aef0c2ae65b5"
+   },
+   {
+    "id": "Table-Locate-by-Row-Col/experiment5/case_5547",
+    "sha": "84930c83adc2"
+   },
+   {
+    "id": "Table-needle-in-a-haystack/experiment8/case_847",
+    "sha": "dd73a2d3ab04"
+   },
+   {
+    "id": "Table-needle-in-a-haystack/experiment8/case_6102",
+    "sha": "da985fd8971b"
+   },
+   {
+    "id": "Table-needle-in-a-haystack/experiment8/case_5458",
+    "sha": "83ce236a7e7a"
+   },
+   {
+    "id": "header-value-matching/TableGPT/Excel11687",
+    "sha": "683e28132700"
+   },
+   {
+    "id": "header-value-matching/TableGPT/Excel35888",
+    "sha": "f72fc6e08950"
+   },
+   {
+    "id": "header-value-matching/TableGPT/Excel31132",
+    "sha": "6ee04379200b"
+   }
+  ],
+  "mmtu-train-lite": [
+   {
+    "id": "Data-Imputation/tablib/case_940",
+    "sha": "c6634f4e9c92"
+   },
+   {
+    "id": "Formula-prediction-context/enron-random/case-161",
+    "sha": "a79fc0a63909"
+   },
+   {
+    "id": "List-to-table/TEGRA/case_948",
+    "sha": "3c3b07912403"
+   },
+   {
+    "id": "Table-Locate-by-Row-Col/experiment5/case_7434",
+    "sha": "24af3e5282f4"
+   },
+   {
+    "id": "Table-needle-in-a-haystack/experiment8/case_847",
+    "sha": "dd73a2d3ab04"
+   },
+   {
+    "id": "header-value-matching/TableGPT/Excel11687",
+    "sha": "683e28132700"
+   }
+  ],
+  "mmtu-val-medium": [
+   {
+    "id": "Data-Imputation/tablib/case_652",
+    "sha": "87f1744aef52"
+   },
+   {
+    "id": "Data-Imputation/tablib/case_638",
+    "sha": "5290db7241fa"
+   },
+   {
+    "id": "Data-Imputation/WebTable/case_544",
+    "sha": "9330d5a92293"
+   },
+   {
+    "id": "Data-Imputation/WebTable/case_820",
+    "sha": "15eb92fd6490"
+   },
+   {
+    "id": "Formula-prediction-context/cisco-random/case-634",
+    "sha": "6c8b8cd88659"
+   },
+   {
+    "id": "Formula-prediction-context/pge-random/case-328",
+    "sha": "5347b51c49a6"
+   },
+   {
+    "id": "Formula-prediction-context/enron-random/case-599",
+    "sha": "74c0a317365e"
+   },
+   {
+    "id": "Formula-prediction-context/pge-random/case-975",
+    "sha": "e490a1e531a5"
+   },
+   {
+    "id": "List-to-table/TEGRA/case_2",
+    "sha": "59e863c673a0"
+   },
+   {
+    "id": "List-to-table/TEGRA/case_649",
+    "sha": "8be64a0d9af1"
+   },
+   {
+    "id": "List-to-table/TEGRA/case_941",
+    "sha": "5f7aa4a4da8f"
+   },
+   {
+    "id": "Table-Locate-by-Row-Col/experiment5/case_4913",
+    "sha": "b9f8e325acfc"
+   },
+   {
+    "id": "Table-Locate-by-Row-Col/experiment5/case_4733",
+    "sha": "0333ffaeb8f8"
+   },
+   {
+    "id": "Table-Locate-by-Row-Col/experiment5/case_8507",
+    "sha": "61dbe5e832d5"
+   },
+   {
+    "id": "Table-needle-in-a-haystack/experiment8/case_4455",
+    "sha": "bb6bf199a201"
+   },
+   {
+    "id": "Table-needle-in-a-haystack/experiment8/case_2483",
+    "sha": "97bafb624875"
+   },
+   {
+    "id": "Table-needle-in-a-haystack/experiment8/case_4239",
+    "sha": "49052d8983fd"
+   },
+   {
+    "id": "header-value-matching/TableGPT/Excel2736",
+    "sha": "f1f5e3c616fb"
+   },
+   {
+    "id": "header-value-matching/TableGPT/Excel44285",
+    "sha": "f067b457b4f9"
+   },
+   {
+    "id": "header-value-matching/TableGPT/Excel9368",
+    "sha": "208742272d7c"
+   }
+  ],
+  "mmtu-val-lite": [
+   {
+    "id": "Data-Imputation/tablib/case_652",
+    "sha": "87f1744aef52"
+   },
+   {
+    "id": "Formula-prediction-context/cisco-random/case-634",
+    "sha": "6c8b8cd88659"
+   },
+   {
+    "id": "List-to-table/TEGRA/case_2",
+    "sha": "59e863c673a0"
+   },
+   {
+    "id": "Table-Locate-by-Row-Col/experiment5/case_4913",
+    "sha": "b9f8e325acfc"
+   },
+   {
+    "id": "Table-needle-in-a-haystack/experiment8/case_4455",
+    "sha": "bb6bf199a201"
+   },
+   {
+    "id": "header-value-matching/TableGPT/Excel2736",
+    "sha": "f1f5e3c616fb"
+   }
+  ],
+  "mmtu-test-medium": [
+   {
+    "id": "Data-Imputation/WebTable/case_136",
+    "sha": "0ef8c9e9d068"
+   },
+   {
+    "id": "Data-Imputation/tablib/case_942",
+    "sha": "7cae2795a56d"
+   },
+   {
+    "id": "Data-Imputation/tablib/case_901",
+    "sha": "90acdaaae0be"
+   },
+   {
+    "id": "Data-Imputation/WebTable/case_129",
+    "sha": "4d9e0a11fba6"
+   },
+   {
+    "id": "Data-Imputation/tablib/case_37",
+    "sha": "ee842adb636a"
+   },
+   {
+    "id": "Data-Imputation/WebTable/case_190",
+    "sha": "221c39041cd7"
+   },
+   {
+    "id": "Data-Imputation/tablib/case_483",
+    "sha": "8f26d1798b2c"
+   },
+   {
+    "id": "Data-Imputation/WebTable/case_390",
+    "sha": "1aac778743e4"
+   },
+   {
+    "id": "Data-Imputation/WebTable/case_104",
+    "sha": "faab4db43f16"
+   },
+   {
+    "id": "Data-Imputation/WebTable/case_797",
+    "sha": "ce8e6b4cebec"
+   },
+   {
+    "id": "Formula-prediction-context/cisco-random/case-805",
+    "sha": "f81302bd4dfe"
+   },
+   {
+    "id": "Formula-prediction-context/cisco-random/case-33",
+    "sha": "c0e41881f13a"
+   },
+   {
+    "id": "Formula-prediction-context/enron-random/case-257",
+    "sha": "a7ba8540ec0a"
+   },
+   {
+    "id": "Formula-prediction-context/pge-random/case-917",
+    "sha": "5998e730e1be"
+   },
+   {
+    "id": "Formula-prediction-context/ti-random/case-224",
+    "sha": "1a389808d7a4"
+   },
+   {
+    "id": "Formula-prediction-context/cisco-random/case-166",
+    "sha": "2228e0ad387b"
+   },
+   {
+    "id": "Formula-prediction-context/pge-random/case-532",
+    "sha": "9da09f9952f9"
+   },
+   {
+    "id": "Formula-prediction-context/cisco-random/case-459",
+    "sha": "859619f9c485"
+   },
+   {
+    "id": "Formula-prediction-context/ti-random/case-248",
+    "sha": "d63b0090af7c"
+   },
+   {
+    "id": "Formula-prediction-context/pge-random/case-374",
+    "sha": "3999ad58fda1"
+   },
+   {
+    "id": "List-to-table/TEGRA/case_195",
+    "sha": "f7873909bd95"
+   },
+   {
+    "id": "List-to-table/TEGRA/case_340",
+    "sha": "9859fc3ad733"
+   },
+   {
+    "id": "List-to-table/TEGRA/case_894",
+    "sha": "34c056598eb5"
+   },
+   {
+    "id": "List-to-table/TEGRA/case_724",
+    "sha": "a724113a2692"
+   },
+   {
+    "id": "List-to-table/TEGRA/case_745",
+    "sha": "ce40e98b311d"
+   },
+   {
+    "id": "List-to-table/TEGRA/case_872",
+    "sha": "ccea2290d772"
+   },
+   {
+    "id": "List-to-table/TEGRA/case_43",
+    "sha": "908296329abe"
+   },
+   {
+    "id": "List-to-table/TEGRA/case_705",
+    "sha": "e98039af2140"
+   },
+   {
+    "id": "List-to-table/TEGRA/case_178",
+    "sha": "c6be5944b3c9"
+   },
+   {
+    "id": "List-to-table/TEGRA/case_470",
+    "sha": "f025fe43b0be"
+   },
+   {
+    "id": "Table-Locate-by-Row-Col/experiment5/case_5978",
+    "sha": "fee88af53897"
+   },
+   {
+    "id": "Table-Locate-by-Row-Col/experiment5/case_7587",
+    "sha": "72f5ee3864b9"
+   },
+   {
+    "id": "Table-Locate-by-Row-Col/experiment5/case_9595",
+    "sha": "52183e62d508"
+   },
+   {
+    "id": "Table-Locate-by-Row-Col/experiment5/case_5044",
+    "sha": "77ad9c68859b"
+   },
+   {
+    "id": "Table-Locate-by-Row-Col/experiment5/case_9510",
+    "sha": "d1ffbddfb3b1"
+   },
+   {
+    "id": "Table-Locate-by-Row-Col/experiment5/case_7948",
+    "sha": "f0ebec0d3ff5"
+   },
+   {
+    "id": "Table-Locate-by-Row-Col/experiment5/case_6291",
+    "sha": "7a2545049a6e"
+   },
+   {
+    "id": "Table-Locate-by-Row-Col/experiment5/case_4498",
+    "sha": "9f93e30c6000"
+   },
+   {
+    "id": "Table-Locate-by-Row-Col/experiment5/case_702",
+    "sha": "e24012c5372b"
+   },
+   {
+    "id": "Table-Locate-by-Row-Col/experiment5/case_8599",
+    "sha": "36474c304d19"
+   },
+   {
+    "id": "Table-needle-in-a-haystack/experiment8/case_9563",
+    "sha": "fc62818d410d"
+   },
+   {
+    "id": "Table-needle-in-a-haystack/experiment8/case_4130",
+    "sha": "e517e8bb8f4e"
+   },
+   {
+    "id": "Table-needle-in-a-haystack/experiment8/case_3720",
+    "sha": "8d1762f0ef82"
+   },
+   {
+    "id": "Table-needle-in-a-haystack/experiment8/case_3475",
+    "sha": "9a1516b66c3b"
+   },
+   {
+    "id": "Table-needle-in-a-haystack/experiment8/case_3805",
+    "sha": "9ef521072403"
+   },
+   {
+    "id": "Table-needle-in-a-haystack/experiment8/case_5867",
+    "sha": "e4c238a3312f"
+   },
+   {
+    "id": "Table-needle-in-a-haystack/experiment8/case_736",
+    "sha": "2298a5770005"
+   },
+   {
+    "id": "Table-needle-in-a-haystack/experiment8/case_9131",
+    "sha": "e00103977933"
+   },
+   {
+    "id": "Table-needle-in-a-haystack/experiment8/case_4468",
+    "sha": "e52085944e0e"
+   },
+   {
+    "id": "Table-needle-in-a-haystack/experiment8/case_7394",
+    "sha": "02e1460223c3"
+   },
+   {
+    "id": "header-value-matching/TableGPT/Excel7785",
+    "sha": "427c81ebd4f6"
+   },
+   {
+    "id": "header-value-matching/TableGPT/Excel10267",
+    "sha": "922551bbe1c8"
+   },
+   {
+    "id": "header-value-matching/TableGPT/Excel17104",
+    "sha": "2f77a580422f"
+   },
+   {
+    "id": "header-value-matching/TableGPT/Excel10227",
+    "sha": "c73c85b256e8"
+   },
+   {
+    "id": "header-value-matching/TableGPT/Excel49928",
+    "sha": "65a82b6943c4"
+   },
+   {
+    "id": "header-value-matching/TableGPT/Excel29799",
+    "sha": "120bc277d58d"
+   },
+   {
+    "id": "header-value-matching/TableGPT/Excel33462",
+    "sha": "5411f9753e82"
+   },
+   {
+    "id": "header-value-matching/TableGPT/Excel23966",
+    "sha": "e189b3066dc9"
+   },
+   {
+    "id": "header-value-matching/TableGPT/Excel6366",
+    "sha": "6cf4f68bcd7c"
+   },
+   {
+    "id": "header-value-matching/TableGPT/Excel13409",
+    "sha": "50f00afb37e7"
+   }
+  ],
+  "mmtu-test-lite": [
+   {
+    "id": "Data-Imputation/WebTable/case_136",
+    "sha": "0ef8c9e9d068"
+   },
+   {
+    "id": "Data-Imputation/WebTable/case_129",
+    "sha": "4d9e0a11fba6"
+   },
+   {
+    "id": "Data-Imputation/tablib/case_483",
+    "sha": "8f26d1798b2c"
+   },
+   {
+    "id": "Formula-prediction-context/cisco-random/case-805",
+    "sha": "f81302bd4dfe"
+   },
+   {
+    "id": "Formula-prediction-context/pge-random/case-917",
+    "sha": "5998e730e1be"
+   },
+   {
+    "id": "Formula-prediction-context/pge-random/case-532",
+    "sha": "9da09f9952f9"
+   },
+   {
+    "id": "List-to-table/TEGRA/case_195",
+    "sha": "f7873909bd95"
+   },
+   {
+    "id": "List-to-table/TEGRA/case_724",
+    "sha": "a724113a2692"
+   },
+   {
+    "id": "List-to-table/TEGRA/case_43",
+    "sha": "908296329abe"
+   },
+   {
+    "id": "Table-Locate-by-Row-Col/experiment5/case_5978",
+    "sha": "fee88af53897"
+   },
+   {
+    "id": "Table-Locate-by-Row-Col/experiment5/case_5044",
+    "sha": "77ad9c68859b"
+   },
+   {
+    "id": "Table-Locate-by-Row-Col/experiment5/case_6291",
+    "sha": "7a2545049a6e"
+   },
+   {
+    "id": "Table-needle-in-a-haystack/experiment8/case_9563",
+    "sha": "fc62818d410d"
+   },
+   {
+    "id": "Table-needle-in-a-haystack/experiment8/case_3475",
+    "sha": "9a1516b66c3b"
+   },
+   {
+    "id": "Table-needle-in-a-haystack/experiment8/case_736",
+    "sha": "2298a5770005"
+   },
+   {
+    "id": "header-value-matching/TableGPT/Excel7785",
+    "sha": "427c81ebd4f6"
+   },
+   {
+    "id": "header-value-matching/TableGPT/Excel10227",
+    "sha": "c73c85b256e8"
+   },
+   {
+    "id": "header-value-matching/TableGPT/Excel33462",
+    "sha": "5411f9753e82"
+   }
+  ]
+ }
+}

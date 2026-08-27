@@ -583,7 +583,7 @@ export function openTestDrawer(ctx, seq) {
 // time (dashboard-only), so a single shared set is unambiguous.
 const hiddenSeries = new Set();
 
-export function curve(attempts, onPick, { suite, valSuite, tests, baseline } = {}) {
+export function curve(attempts, onPick, { suite, valSuite, tests, baseline, onPickTest } = {}) {
   const W = 600, H = 340, padL = 44, padR = 16, padT = 18, padB = 30, COLOR = "#3b82f6", VAL = "#a78bfa", TEST = "#f59e0b", FLOOR = "#94a3b8";
   // One point per round: a population round has multiple scored siblings that would otherwise plot at the
   // same x and zigzag the line — collapse each round to its representative (kept, else best-composite) one.
@@ -606,7 +606,7 @@ export function curve(attempts, onPick, { suite, valSuite, tests, baseline } = {
   const testMap = new Map();
   for (const t of tests ?? []) {
     if (t.round == null || t.test?.composite == null) continue;
-    testMap.set(`${t.round}|${t.suite}|${t.replicates ?? ""}`, { round: t.round, suite: t.suite, composite: t.test.composite });
+    testMap.set(`${t.round}|${t.suite}|${t.replicates ?? ""}`, { round: t.round, suite: t.suite, composite: t.test.composite, seq: t.seq });
   }
   const testPts = [...testMap.values()];
   const floor = baseline?.composite != null && Number.isFinite(baseline.composite) ? baseline.composite : null;
@@ -675,7 +675,9 @@ export function curve(attempts, onPick, { suite, valSuite, tests, baseline } = {
   for (const p of testPts) {
     const c = svg("circle", { class: "pt pt-test", cx: X(p.round), cy: Y(p.composite), r: 3.2, fill: TEST, stroke: TEST, "stroke-width": 1.4 });
     const title = svg("title"); title.textContent = `round ${dispRound(p.round)} — ${p.suite || "test"} composite ${f4(p.composite)}`; c.append(title);
-    if (onPick) { c.style.cursor = "pointer"; c.addEventListener("click", () => onPick(p.round)); }
+    // a test point is a test-run measurement, not a mutation round — open the test drawer, not the round popup
+    const pick = onPickTest && p.seq != null ? () => onPickTest(p.seq) : onPick && (() => onPick(p.round));
+    if (pick) { c.style.cursor = "pointer"; c.addEventListener("click", pick); }
     gTest.append(c);
   }
   // Legend items are toggle buttons: clicking one shows/hides its whole series and remembers the choice
@@ -1018,9 +1020,16 @@ export function openNodeDrawer(ctx, round, seq = null) {
 }
 
 export async function openCellDrawer(ctx, evalId, c, round, onBack) {
+  // remember the parent drawer's scroll so ← back lands where the user clicked the cell
+  const prevScroll = document.querySelector("#drawer-body")?.scrollTop ?? 0;
   // clear the drawer's reopen hook synchronously (before the fetch) so a live poll can't revert this
   ctx.openDrawer([el("div", { class: "empty" }, "loading cell…")], null);
-  const back = onBack ?? (round != null ? () => openNodeDrawer(ctx, round) : () => ctx.closeDrawer());
+  const goBack = onBack ?? (round != null ? () => openNodeDrawer(ctx, round) : () => ctx.closeDrawer());
+  const back = async () => {
+    await goBack();
+    const b = document.querySelector("#drawer-body");
+    if (b) b.scrollTop = prevScroll;
+  };
   const nodes = await cellDrawerNodes(evalId, c, { pricing: ctx.store.cfg?.pricing, onBack: back });
   ctx.openDrawer(nodes, null);
 }
