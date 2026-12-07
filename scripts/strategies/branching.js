@@ -54,7 +54,9 @@ export default {
     const scored = results
       .map((r, i) => ({ r, i }))
       .filter(({ r }) => r?.scored?.avg?.composite != null);
-    if (!scored.length) return { keeps: [], incumbentHash: ctx.incumbent.candidateHash, note: "no candidate scored", poolSnapshot: null };
+    // Still one (rejecting) keep entry per result: a built candidate whose composite never landed must
+    // get its row settled, or it stays accepted=NULL and every resume re-opens this generation.
+    if (!scored.length) return { keeps: results.map((_, i) => ({ index: i, kept: false, note: null })), incumbentHash: ctx.incumbent.candidateHash, note: "no candidate scored", poolSnapshot: null };
     scored.sort((a, b) => (b.r.scored.avg.composite - a.r.scored.avg.composite) || ((a.r.scored.avg.cost ?? 0) - (b.r.scored.avg.cost ?? 0)) || (a.i - b.i));
     const winner = scored[0];
     const g = gateDecision(winner.r, ctx); // the winner alone faces the paired-noise gate

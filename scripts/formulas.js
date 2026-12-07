@@ -31,7 +31,10 @@ export function evalFormula(formula, raw, ref) {
 // the terms the score actually uses (a pure-eval formula shouldn't show cost/steps to the agent).
 export function activeMetrics(formula) {
   const s = new Set();
-  for (const t of (formula?.terms ?? [])) if (METRICS.includes(t.metric)) s.add(t.metric);
+  // A zero-coefficient term contributes nothing to evalFormula and proseFor already omits it, so it
+  // must not count as read either — else the briefing shows (and the notes report) a metric the
+  // score ignores, while maximizeSentence fails to say it does not count.
+  for (const t of (formula?.terms ?? [])) if (METRICS.includes(t.metric) && Number(t.coefficient) !== 0) s.add(t.metric);
   return s;
 }
 

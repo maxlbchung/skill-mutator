@@ -6,6 +6,17 @@
 //
 // Pure (attempt rows in, one attempt row out) so it stays unit-testable; the lineage SPA mirrors this
 // rule client-side in webpages/pages/lineage.js (lastChampion), which works on parsed pools instead.
+// The attempt that INTRODUCED `hash` into the run: the first ACCEPTED row with it (the admission that
+// bought train scores), else the first row with it. Accepted-first matters because content addressing
+// lets an identical genome appear earlier as a rejected (untrained, NULL-score) child — resolving the
+// champion to that row would hand the loop/dashboard an incumbent with no scores.
+export function birthAttempt(attempts, hash) {
+  if (!hash) return null;
+  return attempts.find((a) => a?.candidate_hash === hash && a.accepted)
+    ?? attempts.find((a) => a?.candidate_hash === hash)
+    ?? null;
+}
+
 export function championAttempt(attempts) {
   const latest = [...attempts].reverse().find((a) => a?.pool_snapshot);
   if (latest) {
@@ -14,8 +25,8 @@ export function championAttempt(attempts) {
       const best = (Array.isArray(pool) ? pool : [])
         .filter((m) => m?.hash && m.composite != null)
         .sort((a, b) => b.composite - a.composite)[0];
-      // the leader's BIRTH attempt (first row with its hash) carries the round + train-scale scores
-      const att = best ? attempts.find((a) => a.candidate_hash === best.hash) : null;
+      // the leader's BIRTH attempt carries the round + train-scale scores
+      const att = best ? birthAttempt(attempts, best.hash) : null;
       if (att) return att;
     } catch {} // malformed snapshot → fall through to the last-accepted rule
   }

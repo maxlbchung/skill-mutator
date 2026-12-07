@@ -62,7 +62,7 @@ import { controlScores, perTaskScores } from "./score.js";
 import { defaultCompositeFrom, canonicalize, activeMetrics, maximizeSentence, proseFor, METRICS, validate as validateFormula } from "./formulas.js";
 import { getStrategy, DEFAULT_STRATEGY, validateStrategyOptions } from "./strategies/index.js";
 import { buildAgentFingerprint, mutatorAgentFingerprint, evaluatorProtocolHash, optimizerProtocolHash, suiteContentHash, stableJson, sha256 } from "./identity.js";
-import { championAttempt } from "./champion.js";
+import { championAttempt, birthAttempt } from "./champion.js";
 import { pooledPaired, tMultiplier } from "./strategies/noise.js";
 import { validateLoadedSuite } from "./suite-contract.js";
 
@@ -138,6 +138,14 @@ export function trainingSelections(outcome, results) {
     .filter((k) => k.kept || k.train)
     .map((k) => ({ ...k, result: results[k.index] }))
     .filter(({ result }) => result?.ok && !result.displayScored && !result.trainingError);
+}
+
+// Per-metric deltas a − b over {eval, cost, steps, composite}. Null-safe: a metric missing on either
+// side yields null, never `x − null` (which JS coerces to x — a candidate whose composite failed to
+// land would otherwise present the gate with Δcomposite = −incumbent, a number that can clear it).
+export function scoreDeltas(a, b) {
+  const d = (k) => (a?.[k] == null || b?.[k] == null ? null : a[k] - b[k]);
+  return { eval: d("eval"), cost: d("cost"), steps: d("steps"), composite: d("composite") };
 }
 
 // Branching/population write several sibling rows before integrating the generation. If the process
@@ -1107,7 +1115,7 @@ export async function runLoop() {
       return { subject: incumbent, byModel: incumbentByModel, subjectIsParent: false };
     }
     const cs = await scoreAcrossModels(cand.parentHash, suite, refByModel);
-    const rec = db.attemptsFor(runId).find((a) => a.candidate_hash === cand.parentHash);
+    const rec = birthAttempt(db.attemptsFor(runId), cand.parentHash);
     return {
       subject: { round: rec?.round ?? incumbent.round, candidateHash: cand.parentHash, scores: cs.avg },
       byModel: cs.byModel,
@@ -1266,7 +1274,7 @@ export async function runLoop() {
       let resumedCandidate = false;
       if (prior && prior.note !== "mutating") {
         if (terminalPrior) {
-          console.log(`\n${label}: already settled before crash â€” reusing its rejection`);
+          console.log(`\n${label}: already settled before crash — reusing its rejection`);
           results.push({ ok: false });
           continue;
         }
@@ -1329,12 +1337,7 @@ export async function runLoop() {
         results.push({ ok: false });
         continue;
       }
-      const valDeltas = {
-        eval: vcs.avg.eval - incumbentValScores.eval,
-        cost: vcs.avg.cost - incumbentValScores.cost,
-        steps: vcs.avg.steps - incumbentValScores.steps,
-        composite: vcs.avg.composite - incumbentValScores.composite,
-      };
+      const valDeltas = scoreDeltas(vcs.avg, incumbentValScores);
       // Strategy-facing fields carry VALIDATION. Train/display fields are attached only if the
       // strategy selects this candidate below.
       // Paired per-task gate statistic (pipeline §2) — gateDecision reads .paired.se/.paired.df for
@@ -1377,12 +1380,7 @@ export async function runLoop() {
           const cs = await scoreAcrossModels(res.cand.hash, suite, refByModel);
           const s = cs.avg;
           res.displayScored = cs;
-          res.displayDeltas = {
-            eval: s.eval - incumbent.scores.eval,
-            cost: s.cost - incumbent.scores.cost,
-            steps: s.steps - incumbent.scores.steps,
-            composite: s.composite - incumbent.scores.composite,
-          };
+          res.displayDeltas = scoreDeltas(s, incumbent.scores);
           logRound(r, res.trainingLabel, cs, res.displayDeltas);
         } catch (err) {
           if (!(err instanceof EvalIncompleteError)) throw err;
@@ -1427,7 +1425,10 @@ export async function runLoop() {
     // Update the incumbent from the strategy's chosen winner. For population the winner might be a
     // pool member from a prior generation — resolve its scores via attemptsFor lookup in that case.
     if (outcome.incumbentHash && outcome.incumbentHash !== incumbent.candidateHash) {
-      const winnerRes = results.find((r) => r.ok && r.cand?.hash === outcome.incumbentHash);
+      // Only a result that actually holds train scores can become the incumbent: a same-hash sibling
+      // excluded for a training failure (trainingError, no displayScored) must not shadow the one
+      // that was re-selected and trained.
+      const winnerRes = results.find((r) => r.ok && !r.trainingError && r.displayScored && r.cand?.hash === outcome.incumbentHash);
       if (winnerRes) {
         // Display/briefing scores = TRAIN; the next round's gate baseline = VALIDATION.
         incumbent = { round: r, candidateHash: winnerRes.cand.hash, scores: winnerRes.displayScored.avg };
@@ -1438,7 +1439,7 @@ export async function runLoop() {
         // Population fell back to an older pool member — re-derive its scores from the DB, and the
         // gate baseline from the cached val eval (no spend) so the next round pairs against the
         // right validation eval.
-        const rec = db.attemptsFor(runId).find((a) => a.candidate_hash === outcome.incumbentHash);
+        const rec = birthAttempt(db.attemptsFor(runId), outcome.incumbentHash);
         if (rec) {
           incumbent = { round: rec.round, candidateHash: rec.candidate_hash, scores: { eval: rec.eval, cost: rec.cost, steps: rec.steps, composite: rec.composite } };
           const it = await scoreAcrossModels(rec.candidate_hash, suite, refByModel).catch(bailOnPartial);
