@@ -456,7 +456,11 @@ function renderHistoryForMeta(attempts, formula = null) {
 // and best-effort per slice: a missing genome dir or an untrained attempt drops that evidence, never
 // the round. `basis` is buildOne's evidenceBasis; basis.byModel[m].evalId is the TRAIN eval of the
 // genome THIS candidate mutates. Exported so the staging rules are testable without a full run.
-export function assembleStagedFiles({ db, suite, runId, basis, models, replicates, formula = null }) {
+// `evalFingerprint` (the run's train-suite cache fingerprint) pins past-attempt evidence to the
+// evaluations THIS run's contract produced — the store is shared, so without it the newest eval of
+// the same genome/suite/model (another run's, under other maxTurns/timeouts/evaluator code) wins.
+// Omitted (undefined) → no filter, the legacy behavior.
+export function assembleStagedFiles({ db, suite, runId, basis, models, replicates, formula = null, evalFingerprint = undefined }) {
   const staged = [];
   const multi = models.length > 1;
   // Evidence filename: the <model>/<task>-rep<i> rule the briefing documents — a model subdir only on
@@ -494,7 +498,7 @@ export function assembleStagedFiles({ db, suite, runId, basis, models, replicate
       if (!e.candidate_hash) continue;
       for (const m of models) {
         let ev = null;
-        try { ev = db.evaluationFor({ genomeHash: e.candidate_hash, model: m, replicates, suiteId: suite.suiteId, split: suite.split }); } catch {}
+        try { ev = db.evaluationFor({ genomeHash: e.candidate_hash, model: m, replicates, suiteId: suite.suiteId, split: suite.split, evalFingerprint }); } catch {}
         if (!ev) continue;
         try {
           for (const row of db.excerptsFor(ev.id)) {
@@ -795,7 +799,7 @@ export async function runLoop() {
   function floorByModel() {
     const out = {};
     for (const m of models) {
-      const ev = db.evaluationFor({ genomeHash: seedHash, model: m, replicates, suiteId: suite.suiteId, split: suite.split });
+      const ev = db.evaluationFor({ genomeHash: seedHash, model: m, replicates, suiteId: suite.suiteId, split: suite.split, evalFingerprint: suiteFingerprints[suiteName] });
       out[m] = ev ? controlScores(db, cfg, ev.id) : null;
     }
     return out;
@@ -1157,7 +1161,7 @@ export async function runLoop() {
     // re-staged into each retry's fresh sibling container. Best-effort: a failure here degrades to
     // staging less, never to failing the round.
     let staged = [];
-    try { staged = assembleStagedFiles({ db, suite, runId, basis, models, replicates, formula }); } catch { staged = []; }
+    try { staged = assembleStagedFiles({ db, suite, runId, basis, models, replicates, formula, evalFingerprint: suiteFingerprints[suiteName] }); } catch { staged = []; }
     let feedback = null;
     let m, refs;
     for (let attempt = 0; ; attempt++) {

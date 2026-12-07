@@ -1,7 +1,7 @@
 // Regression guards for the loop/strategy/score audit fixes. Pure — no DB, no network, no spend.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { scoreDeltas } from "../scripts/loop.js";
+import { scoreDeltas, assembleStagedFiles } from "../scripts/loop.js";
 import { championAttempt, birthAttempt } from "../scripts/champion.js";
 import { activeMetrics, maximizeSentence, defaultCompositeFrom } from "../scripts/formulas.js";
 import greedy from "../scripts/strategies/greedy.js";
@@ -67,4 +67,23 @@ test("activeMetrics: a zero-coefficient term is not 'read' — the briefing says
   assert.match(maximizeSentence(f), /cost does not count/);
   // untouched default: all three active, sentence unchanged
   assert.equal(activeMetrics(defaultCompositeFrom({ wCost: 0.1, wSteps: 0.02 })).size, 3);
+});
+
+test("assembleStagedFiles: past-attempt evidence is pinned to the run's eval fingerprint", () => {
+  // Shared store: genome g has this run's eval (fp-mine) AND a NEWER eval from another run (fp-other).
+  const evals = [
+    { id: "mine", genome_hash: "g", model: "m", eval_fingerprint: "fp-mine", created_at: 1 },
+    { id: "other", genome_hash: "g", model: "m", eval_fingerprint: "fp-other", created_at: 2 },
+  ];
+  const db = {
+    attemptsFor: () => [{ round: 1, sequence: 0, candidate_hash: "g", parent_hash: null, accepted: 1 }],
+    excerptsFor: (id) => [{ task: "t", replicate: 0, excerpt: `from ${id}` }],
+    evaluationFor: ({ genomeHash, model, evalFingerprint }) =>
+      evals.filter((e) => e.genome_hash === genomeHash && e.model === model && (evalFingerprint === undefined || e.eval_fingerprint === evalFingerprint))
+        .sort((a, b) => b.created_at - a.created_at)[0] ?? null,
+  };
+  const args = { db, suite: { tasks: [], suiteId: "s", split: "train" }, runId: "r", basis: null, models: ["m"], replicates: 1 };
+  const pick = (staged) => staged.find((f) => f.rel === "evidence/attempts/round-1/t-rep0.md")?.content;
+  assert.equal(pick(assembleStagedFiles({ ...args, evalFingerprint: "fp-mine" })), "from mine");
+  assert.equal(pick(assembleStagedFiles(args)), "from other", "no fingerprint → legacy newest-wins");
 });
