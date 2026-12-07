@@ -19,6 +19,10 @@ export { GENOMES_DIR };
 
 const excluded = (parts) => skillExclude(parts);
 
+// Symlinks (and Windows junctions) are dropped too: hashTree/walkFiles never hash them, so a link
+// published into the store would make the genome's content depend on bytes OUTSIDE the hash (and
+// could point anywhere on the host). Dropping them keeps "the genome IS what was hashed" — and every
+// pre-existing genome hash is unchanged, since links never contributed to it.
 function copyClean(src, dst) {
   const root = path.resolve(src);
   fs.cpSync(src, dst, {
@@ -26,7 +30,8 @@ function copyClean(src, dst) {
     filter: (s) => {
       const rel = path.relative(root, path.resolve(s));
       if (!rel) return true;
-      return !excluded(rel.split(path.sep));
+      if (excluded(rel.split(path.sep))) return false;
+      try { return !fs.lstatSync(s).isSymbolicLink(); } catch { return false; }
     },
   });
 }
@@ -56,6 +61,9 @@ export function commitGenome(srcSkillDir) {
   const tmp = path.join(GENOMES_DIR, `.tmp-${crypto.randomBytes(8).toString("hex")}`);
   try {
     copyClean(srcSkillDir, tmp); // drops eval/, skill-building/, .git, node_modules — same as a snapshot
+    if (!fs.existsSync(path.join(tmp, "SKILL.md"))) {
+      throw new Error(`commitGenome: SKILL.md in ${srcSkillDir} is not a regular file (symlink?)`);
+    }
     const hash = hashTree(tmp);
     const dest = genomeDir(hash);
     if (fs.existsSync(dest)) {

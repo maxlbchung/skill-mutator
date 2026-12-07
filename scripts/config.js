@@ -130,6 +130,13 @@ function validatePricing(pricing) {
     }
   }
   if (!pricing.inputPerMTok || typeof pricing.inputPerMTok !== "object") throw new Error("config: missing 'pricing.inputPerMTok'");
+  // A negative rate would make spend LOWER the cost term (and so raise the composite) — reject it
+  // like a negative weight rather than letting it silently invert the cost objective.
+  for (const [model, rate] of Object.entries(pricing.inputPerMTok)) {
+    if (typeof rate !== "number" || !(rate >= 0) || !Number.isFinite(rate)) {
+      throw new Error(`config: pricing.inputPerMTok["${model}"] must be a finite number >= 0`);
+    }
+  }
 }
 
 // Load + merge config.json over the defaults. Pricing is validated (cost.js depends on it); the model

@@ -157,8 +157,11 @@ export async function mutate(baseSkillDir, containerDir, { historyFile = null, m
     const rel = s?.rel;
     if (typeof rel !== "string" || !rel) continue;
     if (path.isAbsolute(rel)) continue;
-    const parts = rel.split(/[\\/]+/).filter(Boolean);
-    if (!parts.length || parts.includes("..") || parts[0] === "skill") continue;
+    // "." segments are dropped (else "./skill/x" slips past the parts[0] check), and the skill/ test
+    // is case-insensitive and ignores trailing dots/spaces — Windows resolves "Skill" or "skill." to
+    // the same directory.
+    const parts = rel.split(/[\\/]+/).filter((p) => p && p !== ".");
+    if (!parts.length || parts.includes("..") || parts[0].replace(/[. ]+$/, "").toLowerCase() === "skill") continue;
     const dst = path.join(containerDir, ...parts);
     try {
       fs.mkdirSync(path.dirname(dst), { recursive: true });

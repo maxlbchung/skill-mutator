@@ -85,7 +85,10 @@ const agent = (f) => path.join(ROOT, "agents", f);
 // spawns would otherwise inherit them and silently mutate with the fake — real builds, fake edits). We
 // treat such an inherited fake as "unset" so --real forces the real agent, while still honouring a genuine
 // custom override the user set to a NON-fake path.
-const isFake = (p) => { try { return !!p && path.resolve(p).startsWith(path.resolve(fakesDir) + path.sep); } catch { return false; } };
+// Case-insensitive on Windows: an inherited "c:\…\fakes\…" vs a resolved "C:\…" (drive-letter or folder
+// case) names the same fake, and a case-sensitive compare would let it slip through the guard.
+const fold = (p) => (process.platform === "win32" ? p.toLowerCase() : p);
+const isFake = (p) => { try { return !!p && fold(path.resolve(p)).startsWith(fold(path.resolve(fakesDir) + path.sep)); } catch { return false; } };
 if (real) {
   if (!process.env.SKILL_EVAL_MUTATOR_BIN || isFake(process.env.SKILL_EVAL_MUTATOR_BIN))
     process.env.SKILL_EVAL_MUTATOR_BIN = agent("claude-mutator.mjs");

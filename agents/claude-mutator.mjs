@@ -286,8 +286,12 @@ function mutate({ out: outDir, history, model, feedback, log, ref }) {
   let err = "";
   child.stdin.on("error", () => {}); // spawn failure surfaces via the 'error' handler below, not EPIPE here
   child.stdin.end(prompt);
-  child.stdout.on("data", (d) => sink.feed(d.toString()));
-  child.stderr.on("data", (d) => { const s = d.toString(); err += s; tee(`[stderr] ${s}`); });
+  // Decode as UTF-8 STREAMS: a per-chunk d.toString() mangles any multi-byte character split across
+  // two pipe reads (U+FFFD in the transcript, the lessons, and the {summary,reasoning} result).
+  child.stdout.setEncoding("utf8");
+  child.stderr.setEncoding("utf8");
+  child.stdout.on("data", (d) => sink.feed(d));
+  child.stderr.on("data", (d) => { err += d; tee(`[stderr] ${d}`); });
 
   child.on("error", (e) => {
     // Spawn failure (e.g. the `claude` CLI not on PATH) — keep the JSON contract, surface why on stderr.
@@ -357,8 +361,12 @@ function metaSkill({ history, out, model, log }) {
   let err = "";
   child.stdin.on("error", () => {});
   child.stdin.end(prompt);
-  child.stdout.on("data", (d) => sink.feed(d.toString()));
-  child.stderr.on("data", (d) => { const s = d.toString(); err += s; tee(`[stderr] ${s}`); });
+  // Decode as UTF-8 STREAMS: a per-chunk d.toString() mangles any multi-byte character split across
+  // two pipe reads (U+FFFD in the transcript, the lessons, and the {summary,reasoning} result).
+  child.stdout.setEncoding("utf8");
+  child.stderr.setEncoding("utf8");
+  child.stdout.on("data", (d) => sink.feed(d));
+  child.stderr.on("data", (d) => { err += d; tee(`[stderr] ${d}`); });
 
   child.on("error", (e) => {
     process.stderr.write(`claude-mutator: failed to spawn '${CLAUDE}': ${e.message}\n`);

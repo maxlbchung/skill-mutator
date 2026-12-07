@@ -1176,7 +1176,9 @@ export async function runLoop() {
           ? `orphan → "${b.file}" is not reachable from SKILL.md by any chain of references — add a \`./skill/${b.file}\` mention or a markdown link from SKILL.md (or another reachable file), or delete the file`
           : b.kind === "reserved-name"
             ? `reserved-name → "${b.ref}" is a RESERVED name that is silently stripped from the committed skill — rename it (e.g. references/, guides/) and update every pointer`
-            : `${b.kind} → ${b.ref} (in ${b.file})`;
+            : b.kind === "symlink"
+              ? `symlink → "${b.file}" is a symbolic link/junction, which is dropped from the committed skill — replace it with a real file (copy the content in) or delete it`
+              : `${b.kind} → ${b.ref} (in ${b.file})`;
       const why = refs.broken.map(describe).join("; ");
       console.log(`  structural check failed — asking the mutator to fix in-context (try ${attempt + 1}/${criticRetries}): ${why}`);
       feedback =

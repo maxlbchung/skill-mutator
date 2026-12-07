@@ -43,12 +43,17 @@ function walkMd(dir, base = dir, acc = []) {
 
 // Every file in the tree (forward-slash rels), including ones the snapshot would drop — pass 2
 // needs to see those to flag them.
-function walkAll(dir, base = dir, acc = []) {
+// Symbolic links (and Windows junctions, which Node reports as symlinks) are collected into `links`:
+// hashTree never hashes them and commitGenome drops them, so a link would either vanish from the
+// committed genome or point outside it.
+function walkAll(dir, base = dir, acc = [], links = []) {
   if (!fs.existsSync(dir)) return acc;
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, e.name);
-    if (e.isDirectory()) walkAll(full, base, acc);
-    else if (e.isFile()) acc.push(path.relative(base, full).split(path.sep).join("/"));
+    const rel = path.relative(base, full).split(path.sep).join("/");
+    if (e.isSymbolicLink()) links.push(rel);
+    else if (e.isDirectory()) walkAll(full, base, acc, links);
+    else if (e.isFile()) acc.push(rel);
   }
   return acc;
 }
@@ -76,7 +81,7 @@ function headingSlugs(text) {
   const out = new Set();
   for (const line of text.split(/\r?\n/)) {
     const m = /^#{1,6}\s+(.*)$/.exec(line.trim());
-    if (m) out.add(slug(m[1]));
+    if (m) out.add(slug(m[1].replace(/\s+#+\s*$/, ""))); // optional closing "##" sequence is not heading text
   }
   return out;
 }
@@ -95,8 +100,11 @@ function collectRefs(genomeDir, rel, broken) {
   const mdDir = path.dirname(path.join(genomeDir, rel));
   const targets = new Set();
 
-  for (const m of text.matchAll(/(?:\.\/)?skill\/([A-Za-z0-9._\-\/]+)/g)) {
-    const sub = m[1];
+  // `skill` must start a path word: "my-skill/x" or "subskill/x" is not a reference to the mount.
+  for (const m of text.matchAll(/(?<![\w-])(?:\.\/)?skill\/([A-Za-z0-9._\-\/]+)/g)) {
+    // A reference that ends a sentence ("see skill/rules.json.") captures the period — drop it.
+    const sub = m[1].replace(/\.+$/, "");
+    if (!sub) continue;
     if (sub.includes("..")) {
       broken.push({ file: rel, ref: m[0], kind: "escape" });
       continue;
@@ -119,6 +127,8 @@ function collectRefs(genomeDir, rel, broken) {
       anchor = tgt.slice(hashAt + 1);
       tgt = tgt.slice(0, hashAt);
     }
+    // A `skill/`-prefixed target names the mount root (like form (a)), not a path relative to this .md.
+    const fromRoot = /^(?:\.\/)?skill\//.test(tgt);
     tgt = tgt.replace(/^\.\//, "").replace(/^skill\//, "");
     if (!tgt) continue;
     const isMd = /\.md$/i.test(tgt);
@@ -126,7 +136,7 @@ function collectRefs(genomeDir, rel, broken) {
       if (isMd) broken.push({ file: rel, ref: m[1], kind: "escape" });
       continue;
     }
-    const within = insideGenome(genomeDir, path.relative(genomeDir, path.resolve(mdDir, tgt)));
+    const within = insideGenome(genomeDir, path.relative(genomeDir, path.resolve(fromRoot ? genomeDir : mdDir, tgt)));
     if (!isMd) {
       // Non-.md link targets are never FLAGGED (they may be runtime files that only exist in a cell),
       // but one that resolves to a real bundled file still counts as a reference for reachability.
@@ -160,7 +170,9 @@ export function checkReferences(genomeDir) {
   // Pass 2 — reserved names: anything skillExclude would silently drop from the committed snapshot.
   // Flag the offending ROOT (eval/, skill-building/, or the .git/node_modules segment) once, not
   // every file under it.
-  const allFiles = walkAll(genomeDir);
+  const links = [];
+  const allFiles = walkAll(genomeDir, genomeDir, [], links);
+  for (const l of links) broken.push({ file: l, ref: l, kind: "symlink" });
   const kept = [];
   const reserved = new Set();
   for (const rel of allFiles) {
