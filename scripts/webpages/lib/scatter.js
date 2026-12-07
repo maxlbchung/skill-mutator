@@ -19,7 +19,7 @@
 // several distinct groups (e.g. the same round across splits) collapse into one group-cluster. Defaults
 // to `group` when absent — colour/shape/legend still come from `group`.
 
-import { el } from "./util.js";
+import { el, esc } from "./util.js";
 import { dropdown, segToggle, markerShape, niceTicks, convexHull, colorAt, shapeAt } from "./charts.js";
 
 const state = { x: null, y: null, series: "both", hidden: new Set(), zoom: "fit", frozenFrame: null, lastFrame: null, cluster: "off" };
@@ -219,11 +219,11 @@ function renderClusterLegend(box, meta, cfg) {
     const dash = dashed ? ` stroke-dasharray="3.5 2.5"` : "";
     return `<svg class="cl-swatch" width="26" height="14" viewBox="0 0 26 14"><line x1="1.5" y1="7" x2="24.5" y2="7" stroke="${color}" stroke-width="1.5" stroke-opacity="0.85"${dash}/><g stroke="${color}" stroke-width="2" stroke-linecap="round"><line x1="8" y1="3.5" x2="16" y2="10.5"/><line x1="8" y1="10.5" x2="16" y2="3.5"/></g></svg>`;
   };
-  box.innerHTML = `<div class="cl-leg-list">${meta.map((m) => `<span class="cl-leg-item">${swatch(m.color, mode === "both" && m.series !== primary)}<span>${label(m)}</span></span>`).join("")}</div>`;
+  box.innerHTML = `<div class="cl-leg-list">${meta.map((m) => `<span class="cl-leg-item">${swatch(m.color, mode === "both" && m.series !== primary)}<span>${esc(label(m))}</span></span>`).join("")}</div>`;
 }
 
 function pointTip(p, cfg) {
-  const head = `<div class="tip-h">${p.label}</div>${p.sub ? `<div class="tip-sub">${p.sub}</div>` : ""}`;
+  const head = `<div class="tip-h">${esc(p.label)}</div>${p.sub ? `<div class="tip-sub">${esc(p.sub)}</div>` : ""}`;
   const rows = cfg.metrics.map((d) => {
     const axis = d.key === state.x ? "x" : d.key === state.y ? "y" : "";
     return `<div class="tip-mrow${axis ? " active" : ""}"><span class="tip-mlabel">${d.label}${axis ? ` <em>${axis}</em>` : ""}</span><span class="tip-mval">${fmtVal(cfg.metrics, d.key, p.vals[d.key])}</span></div>`;
@@ -233,7 +233,7 @@ function pointTip(p, cfg) {
 function centroidTip(m, cfg) {
   if (!m) return "";
   const name = m.mode === "group" ? m.group : m.mode === "series" ? m.series : `${m.group} · ${m.series}`;
-  const head = `<div class="tip-h"><span style="color:${m.color};font-weight:700">✕</span> centroid</div><div class="tip-sub">${name} · mean of ${m.count}</div>`;
+  const head = `<div class="tip-h"><span style="color:${m.color};font-weight:700">✕</span> centroid</div><div class="tip-sub">${esc(name)} · mean of ${m.count}</div>`;
   const rows =
     `<div class="tip-mrow active"><span class="tip-mlabel">${cfg.metrics.find((d) => d.key === state.x)?.label} <em>x</em></span><span class="tip-mval">${fmtVal(cfg.metrics, state.x, m.meanX)}</span></div>` +
     `<div class="tip-mrow active"><span class="tip-mlabel">${cfg.metrics.find((d) => d.key === state.y)?.label} <em>y</em></span><span class="tip-mval">${fmtVal(cfg.metrics, state.y, m.meanY)}</span></div>`;

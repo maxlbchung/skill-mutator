@@ -14,7 +14,7 @@
 // the run was launched with --floor (else the card notes there's no data. /api/history returns the
 // per-(run,model) control cells). Zoom (wheel) / pan (middle-drag) and click-to-analyze → Round Analysis.
 
-import { $, el, api, rowCost, fmtTokens, shortModel, dispRound } from "../lib/util.js";
+import { $, el, esc, api, rowCost, fmtTokens, shortModel, dispRound } from "../lib/util.js";
 import {
   dropdown, segToggle, computeStats, niceTicks, markerShape, modelStyle as baseModelStyle,
   clipPolylineRuns, clipPolyToBox, statUsedPositions, zigzagLine,
@@ -322,7 +322,7 @@ function drawChart() {
   const swLine = (dash, color) => `<svg class="leg-sw" width="30" height="12"><line x1="1" y1="6" x2="29" y2="6" stroke="${color}" stroke-width="2.3" stroke-dasharray="${dash}"/></svg>`;
   const swZig = (color) => `<svg class="leg-sw" width="30" height="12">${zigzagLine(2, 28, 6, color, { amp: 3, per: 8, width: 1.6 })}</svg>`;
   let lg = `<div class="leg-h">${cmp === "models" ? "model" : "suite"}</div>`;
-  for (const s of series) lg += `<div class="leg-item">${swLine("", s.color)}<span>${s.label}</span></div>`;
+  for (const s of series) lg += `<div class="leg-item">${swLine("", s.color)}<span>${esc(s.label)}</span></div>`;
   const dashGroups = new Map();
   for (const sk of statKeys) { const d = STAT_DEFS.find((x) => x.key === sk); if (!dashGroups.has(d.dash)) dashGroups.set(d.dash, []); dashGroups.get(d.dash).push(d.label); }
   if (dashGroups.size) { lg += `<div class="leg-h">line style</div>`; for (const [dash, labels] of dashGroups) lg += `<div class="leg-item">${swLine(dash, "#e2e8f0")}<span>${labels.join(" / ")}</span></div>`; }
@@ -331,7 +331,7 @@ function drawChart() {
   else if (floorDiff()) { lg += `<div class="leg-h">reference</div><div class="leg-item">${swLine("4,3", "#64748b")}<span>0 = baseline</span></div>`; }
   legendBox.innerHTML = lg;
 
-  caption.innerHTML = `${titleHtml} <span class="cap-detail">· run ${RUN.id.slice(0, 8)} · ${suitesLabel(RUN)}</span>`;
+  caption.innerHTML = `${titleHtml} <span class="cap-detail">· run ${esc(RUN.id.slice(0, 8))} · ${esc(suitesLabel(RUN))}</span>`;
   if (toolbar) toolbar.style.visibility = "visible";
   area.innerHTML = "";
   const host = el("div", { class: "rg-panel single" }, el("div", { class: "rg-svg" }));
@@ -371,7 +371,7 @@ function memberBlock(title, members, sk) {
   const usedPos = statUsedPositions(sk, n);
   let usedSet = null;
   if (usedPos) { const order = members.map((_, i) => i).sort((a, b) => members[a].value - members[b].value); usedSet = new Set([...usedPos].map((pos) => order[pos])); }
-  const rows = members.map((m, i) => `<div class="tip-val ${!usedSet || usedSet.has(i) ? "used" : "unused"}">${m.label}: ${fmtStat(m.value)}</div>`).join("");
+  const rows = members.map((m, i) => `<div class="tip-val ${!usedSet || usedSet.has(i) ? "used" : "unused"}">${esc(m.label)}: ${fmtStat(m.value)}</div>`).join("");
   return `<div class="tip-sub">${n} ${title}</div><div class="tip-vals">${rows}</div>`;
 }
 
@@ -591,7 +591,7 @@ function renderRunChart(host, iters) {
     const body = `<div class="tip-row"><b>${statLabel}${diff ? " Δ" : ""}</b>: ${fmtStat(rich?.stats?.[sk])}</div>`
       + (diff && f != null ? `<div class="tip-sub">skill − baseline (${fmtStat(f)})</div>` : "")
       + memberBlock("cells", rich?.members, sk);
-    tip.innerHTML = `<div class="tip-h">${md.label}${diff ? " · Δ vs baseline" : ""} · ${g?.label || hp.ds.g}</div><div class="tip-sub">run ${RUN.id.slice(0, 8)} · round ${dispRound(it.round)}</div>${body}<button type="button" class="tip-open">open round ${dispRound(it.round)} in Round Analysis →</button>`;
+    tip.innerHTML = `<div class="tip-h">${md.label}${diff ? " · Δ vs baseline" : ""} · ${esc(g?.label || hp.ds.g)}</div><div class="tip-sub">run ${esc(RUN.id.slice(0, 8))} · round ${dispRound(it.round)}</div>${body}<button type="button" class="tip-open">open round ${dispRound(it.round)} in Round Analysis →</button>`;
     tip.hidden = false;
     const cr = hp.el.getBoundingClientRect(), mr = $(".chart-main").getBoundingClientRect();
     let left = cr.right - mr.left + 12; if (left + tip.offsetWidth > mr.width) left = cr.left - mr.left - tip.offsetWidth - 12;

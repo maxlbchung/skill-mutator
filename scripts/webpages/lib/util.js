@@ -30,11 +30,11 @@ export const svg = (tag, attrs = {}) => {
   return n;
 };
 
-export const esc = (v) => {
-  const d = document.createElement("div");
-  d.textContent = v == null ? "" : String(v);
-  return d.innerHTML;
-};
+// HTML-escape for BOTH text content and quoted attribute values (callers interpolate it into
+// `data-k="${esc(key)}"` too — the old textContent→innerHTML trick left quotes unescaped, so a value
+// with a `"` broke out of the attribute). Pure (no DOM), so it is unit-testable under node.
+const ESC_MAP = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+export const esc = (v) => (v == null ? "" : String(v)).replace(/[&<>"']/g, (c) => ESC_MAP[c]);
 
 // ── formatters ────────────────────────────────────────────────────────────────
 export const f4 = (x) => (x == null || !Number.isFinite(Number(x)) ? "—" : Number(x).toFixed(4));

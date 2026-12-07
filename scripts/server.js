@@ -79,11 +79,52 @@ function sendJson(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
+// ── request hygiene (pure; unit-tested in test/audit-server-*.test.mjs) ─────────
+// Is `full` the directory `root` itself or strictly inside it? A plain startsWith() prefix test lets a
+// sibling that shares the prefix through (genomes/abc vs genomes/abcd, webpages vs webpages-old).
+export function isInside(root, full) {
+  const rel = path.relative(path.resolve(root), path.resolve(full));
+  return rel === "" || (rel.split(path.sep)[0] !== ".." && !path.isAbsolute(rel));
+}
+
+// A URL-supplied id that is joined into a filesystem path (genome hashes): one plain name segment —
+// no separators (either slash: "\\" is a separator on Windows), no "." / ".." traversal.
+export function isSafeSegment(s) {
+  return typeof s === "string" && /^[A-Za-z0-9_-]+$/.test(s);
+}
+
+export function isLoopbackAddress(addr) {
+  const a = String(addr ?? "");
+  return a === "::1" || a.startsWith("127.") || a.startsWith("::ffff:127.");
+}
+function isLoopbackHostname(h) {
+  return h === "localhost" || h === "[::1]" || /^127\.\d+\.\d+\.\d+$/.test(h);
+}
+function hostnameOf(urlish) {
+  try { return new URL(urlish).hostname.toLowerCase(); } catch { return null; }
+}
+
+// The dashboard is a localhost tool whose POST endpoints spawn processes (real-spend runs), restart the
+// server, switch stores and delete runs. Refuse (a) non-loopback peers (the server listens on every
+// interface, so without this anyone on the LAN could drive it), (b) a non-loopback Host header (DNS
+// rebinding: evil.example resolving to 127.0.0.1 would otherwise be same-origin with us), and (c) state-
+// changing requests whose Origin is another site (CSRF: a text/plain fetch/form POST needs no preflight,
+// and readBody parses the JSON regardless of content-type). Non-browser clients (curl, node http.get)
+// send no Origin and still work. Returns the refusal reason, or null when the request is allowed.
+export function requestRejection({ method, remoteAddress, host, origin }) {
+  if (!isLoopbackAddress(remoteAddress)) return "the dashboard only serves localhost";
+  if (host != null && !isLoopbackHostname(hostnameOf(`http://${host}`) ?? "")) return "unexpected Host header";
+  if (method !== "GET" && method !== "HEAD" && origin != null && !isLoopbackHostname(hostnameOf(origin) ?? "")) {
+    return "cross-origin request refused";
+  }
+  return null;
+}
+
 function serveStatic(res, urlPath) {
   // Strip a leading hash route remnant; SPA assets live flat under webpages/ (incl. lib/ and pages/).
   const rel = urlPath === "/" ? "index.html" : urlPath.replace(/^\/+/, "");
   const full = path.join(WEB_DIR, rel);
-  if (!path.resolve(full).startsWith(path.resolve(WEB_DIR))) {
+  if (!isInside(WEB_DIR, full)) {
     res.writeHead(403).end("forbidden");
     return;
   }
@@ -131,7 +172,7 @@ function parseSkillFront(md) {
 
 const _skillCache = new Map(); // genomeHash -> { name, description }
 function skillMetaOf(genomeHash) {
-  if (!genomeHash) return { name: null, description: null };
+  if (!isSafeSegment(genomeHash)) return { name: null, description: null };
   if (_skillCache.has(genomeHash)) return _skillCache.get(genomeHash);
   let meta = { name: null, description: null };
   try {
@@ -533,9 +574,12 @@ async function cellDetail(db, evalId, condition, task, replicate) {
   if (row) row.model = ev.model; // cells don't store the model; attach it so the UI can price the cell
   const tests = db.testsFor(evalId, condition, task, replicate);
   const detail = { evalId, condition, task, replicate, model: ev.model, suite: ev.suite_id, split: ev.split, row, tests, stream: null, result: null, evalLog: null };
-  if (ev.artifacts_dir) {
+  // Only a cell that EXISTS in the DB resolves to disk, and its dir is built from the row's own
+  // (suite-validated) task/condition — never from the raw URL segments, which could carry "..\\" /
+  // separators and walk the fixed-name reads below out of the artifacts tree.
+  if (ev.artifacts_dir && row) {
     const width = replicateWidth(ev.replicates);
-    const dir = path.join(db.resolveArtifacts(ev.artifacts_dir), "cells", cellDirName({ model: ev.model, condition, task, replicate: Number(replicate) }, width));
+    const dir = path.join(db.resolveArtifacts(ev.artifacts_dir), "cells", cellDirName({ model: ev.model, condition: row.condition, task: row.task, replicate: Number(row.replicate) }, width));
     const streamPath = path.join(dir, "stream.jsonl");
     if (fs.existsSync(streamPath)) {
       try {
@@ -744,15 +788,17 @@ function walkGenome(root) {
 }
 
 function genomeFiles(hash) {
+  if (!isSafeSegment(hash)) return null;
   const dir = path.join(genomesDir(), hash);
   if (!fs.existsSync(dir)) return null;
   return { hash, skill: skillMetaOf(hash), files: walkGenome(dir) };
 }
 
 function readGenomeFile(hash, rel) {
+  if (!isSafeSegment(hash)) return null;
   const dir = path.resolve(path.join(genomesDir(), hash));
   const full = path.resolve(path.join(dir, rel));
-  if (!full.startsWith(dir)) return null;
+  if (full === dir || !isInside(dir, full)) return null;
   try {
     const buf = fs.readFileSync(full);
     if (buf.includes(0)) return { path: rel, binary: true, text: null };
@@ -1136,7 +1182,10 @@ export function additiveReplayOptions(spec, rounds) {
 function cleanChildEnv() {
   const e = { ...process.env };
   const fakesDir = path.resolve(path.join(PROJECT_ROOT, "fakes"));
-  const isFake = (p) => { try { return !!p && path.resolve(p).startsWith(fakesDir + path.sep); } catch { return false; } };
+  // Case-insensitive on Windows (drive-letter / folder case can differ between the inherited env and
+  // PROJECT_ROOT while naming the same fake) — matches run.mjs's own guard.
+  const fold = (p) => (process.platform === "win32" ? p.toLowerCase() : p);
+  const isFake = (p) => { try { return !!p && fold(path.resolve(p)).startsWith(fold(fakesDir + path.sep)); } catch { return false; } };
   if (isFake(e.SKILL_EVAL_CLAUDE_BIN)) delete e.SKILL_EVAL_CLAUDE_BIN;
   if (isFake(e.SKILL_EVAL_MUTATOR_BIN)) delete e.SKILL_EVAL_MUTATOR_BIN;
   return e;
@@ -1145,7 +1194,7 @@ function cleanChildEnv() {
 function validateSuiteArg(cfg, value, expectedSplit) {
   const entry = cfg?.suites?.[value];
   const configured = typeof entry === "string" ? entry : entry?.dir;
-  const rawDir = configured || value;
+  const rawDir = configured || String(value);
   const dir = path.isAbsolute(rawDir) ? rawDir : path.resolve(PROJECT_ROOT, rawDir);
   if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return { ok: false, error: `unknown suite "${value}"` };
   try {
@@ -1153,6 +1202,23 @@ function validateSuiteArg(cfg, value, expectedSplit) {
     if (suite.split !== expectedSplit) return { ok: false, error: `suite "${value}" must declare split: ${expectedSplit} (got ${JSON.stringify(suite.split)})` };
     return { ok: true };
   } catch (e) { return { ok: false, error: `suite "${value}": ${e.message}` }; }
+}
+
+// The launch fields childArgs passes through VERBATIM as argv values. Each must be a plain string (or
+// number) that cannot be mistaken for a flag: run.mjs parses with argv.includes("--real") /
+// indexOf(name), so a value such as "--real" (e.g. as a model or mutator-model name) would silently
+// flip a dry launch into a real-spend one, and a non-string (an object/array) crashes path handling.
+// Returns the offending field name, or null.
+export function unsafeLaunchField(opts) {
+  const bad = (v) => v != null && v !== "" && ((typeof v !== "string" && typeof v !== "number") || String(v).trim().startsWith("-"));
+  for (const k of ["suite", "val", "holdout", "mutatorModel", "sandbox", "strategy", "nonce", "resumeRunId", "testRun", "skillDir", "model"]) {
+    if (bad(opts?.[k])) return k;
+  }
+  if (opts?.models != null) {
+    if (!Array.isArray(opts.models)) return "models";
+    if (opts.models.some(bad)) return "models";
+  }
+  return null;
 }
 
 // The child's exact argv for a launch spec — shared by the real spawn (startLaunch) and the
@@ -1347,6 +1413,9 @@ async function startLaunch(opts, cfg) {
     additiveRunId = opts.testRun; // the launch card + live tail attach to this run
     opts = { ...opts, real: opts.real !== false };
   }
+
+  const unsafe = unsafeLaunchField(opts);
+  if (unsafe) return { ok: false, error: `${unsafe}: expected a plain name/path value (not a flag or an object)` };
 
   // Everything past here SPAWNS a loop process — refuse a second concurrent one (single DB writer,
   // and one run at a time GLOBALLY: a worker in any other store blocks too).
@@ -1904,7 +1973,11 @@ function readBody(req) {
   return new Promise((resolve) => {
     let data = "";
     req.on("data", (c) => { data += c; if (data.length > 1e6) req.destroy(); });
-    req.on("end", () => { try { resolve(data ? JSON.parse(data) : {}); } catch { resolve({}); } });
+    req.on("end", () => {
+      let v = {};
+      try { v = data ? JSON.parse(data) : {}; } catch {}
+      resolve(v && typeof v === "object" && !Array.isArray(v) ? v : {}); // handlers read body.<key>
+    });
     req.on("error", () => resolve({}));
   });
 }
@@ -1917,8 +1990,18 @@ function handle(req, res, cfg) {
   } catch {
     return sendJson(res, 400, { error: "bad url" });
   }
-  const p = decodeURIComponent(url.pathname);
+  const refused = requestRejection({ method: req.method, remoteAddress: req.socket?.remoteAddress, host: req.headers.host, origin: req.headers.origin });
+  if (refused) return sendJson(res, 403, { error: refused });
+  // Async branches (POST bodies, cell drill-down) settle outside the try/catch below: route their
+  // rejections to a 500 too — an unhandled rejection terminates the whole dashboard process.
+  const settle = (promise) => promise.catch((err) => {
+    try { if (!res.headersSent) sendJson(res, 500, { error: String(err?.message || err) }); else res.end(); } catch {}
+  });
+  let p;
   try {
+    // Inside the try: a malformed escape (e.g. "/%E0%A4%A") throws URIError, which escaping the
+    // request handler would crash the server.
+    p = decodeURIComponent(url.pathname);
     if (p === "/api/health") return sendJson(res, 200, { ok: true, service: "skill-mutator", store: storeLabel(CURRENT.path), stale: serverStale(), startedAt: new Date(SERVER_START).toISOString() });
 
     if (p === "/api/config") {
@@ -1950,10 +2033,10 @@ function handle(req, res, cfg) {
     // ── stores (switch the served mutator.db) ──
     if (p === "/api/stores") return sendJson(res, 200, discoverStores());
     if (p === "/api/store" && req.method === "POST") {
-      return readBody(req).then((body) => sendJson(res, 200, switchStore(body.path)));
+      return settle(readBody(req).then((body) => sendJson(res, 200, switchStore(body.path))));
     }
     if (p === "/api/store/create" && req.method === "POST") {
-      return readBody(req).then((body) => sendJson(res, 200, createStore(body.name)));
+      return settle(readBody(req).then((body) => sendJson(res, 200, createStore(body.name))));
     }
 
     if (p === "/api/skills") return sendJson(res, 200, listSkills(db));
@@ -1963,11 +2046,11 @@ function handle(req, res, cfg) {
     // ── launcher ──
     if (p === "/api/launches") return sendJson(res, 200, launches.map(publicLaunch));
     if (p === "/api/launch" && req.method === "POST") {
-      return readBody(req).then(async (body) => sendJson(res, 200, await startLaunch(body, cfg)));
+      return settle(readBody(req).then(async (body) => sendJson(res, 200, await startLaunch(body, cfg))));
     }
     if (p === "/api/control" && req.method === "POST") {
       // roundControl's add/resume delegate to the async startLaunch — await covers both shapes.
-      return readBody(req).then(async (body) => sendJson(res, 200, await roundControl(body, cfg)));
+      return settle(readBody(req).then(async (body) => sendJson(res, 200, await roundControl(body, cfg))));
     }
     if (p === "/api/restart" && req.method === "POST") return sendJson(res, 200, restartAction());
 
@@ -1988,7 +2071,7 @@ function handle(req, res, cfg) {
     }
     if ((m = p.match(/^\/api\/run\/([^/]+)\/name$/)) && req.method === "POST") {
       const runId = m[1];
-      return readBody(req).then((body) => sendJson(res, 200, setRunNameAction(db, runId, body.name)));
+      return settle(readBody(req).then((body) => sendJson(res, 200, setRunNameAction(db, runId, body.name))));
     }
     if ((m = p.match(/^\/api\/run\/(.+)$/))) {
       const out = runDetail(db, m[1], cfg);
@@ -2010,6 +2093,7 @@ function handle(req, res, cfg) {
       return out ? sendJson(res, 200, out) : sendJson(res, 404, { error: "no such genome" });
     }
     if ((m = p.match(/^\/api\/genome\/(.+)$/))) {
+      if (!isSafeSegment(m[1])) return sendJson(res, 404, { error: "no such genome" });
       return sendJson(res, 200, { hash: m[1], skill: skillMetaOf(m[1]), lineage: db.lineageOf(m[1]) });
     }
     if ((m = p.match(/^\/api\/eval\/(.+)$/))) {
@@ -2017,9 +2101,9 @@ function handle(req, res, cfg) {
       return out ? sendJson(res, 200, out) : sendJson(res, 404, { error: "no such evaluation" });
     }
     if ((m = p.match(/^\/api\/cell\/([^/]+)\/([^/]+)\/([^/]+)\/([^/]+)$/))) {
-      return cellDetail(db, m[1], m[2], m[3], m[4]).then((out) =>
+      return settle(cellDetail(db, m[1], m[2], m[3], m[4]).then((out) =>
         out ? sendJson(res, 200, out) : sendJson(res, 404, { error: "no such cell" })
-      );
+      ));
     }
     if (p.startsWith("/api/")) return sendJson(res, 404, { error: "unknown endpoint" });
     return serveStatic(res, p);
