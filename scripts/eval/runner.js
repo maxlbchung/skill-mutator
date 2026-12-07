@@ -52,6 +52,9 @@ const GRADE_TIMEOUT_MS = 10 * 60_000;
 export async function gradeCell({ cell, cellDir, runner, evalDir, legacy, launcher }) {
   const resultPath = path.join(cellDir, "result.json");
   const args = legacy ? [path.join(cellDir, "output"), resultPath] : [cell.task, cellDir, resultPath];
+  // LOCAL DIVERGENCE: result.json lives in the BUILD AGENT's cwd, so a file the agent wrote there
+  // (or any leftover) must never be ingested as the grader's verdict when the grader fails to write.
+  fs.rmSync(resultPath, { force: true });
 
   const { code, stdout, stderr, timedOut } = await launcher.run(runner[0], [...runner.slice(1), ...args], {
     cwd: evalDir,

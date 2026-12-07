@@ -44,6 +44,13 @@ const arg = (n, fb = null) => {
 };
 const f4 = (x) => (x == null ? "n/a" : Number(x).toFixed(4));
 
+// The eval fingerprint the run recorded for its train suite (runs.suite_fingerprints), or undefined
+// (legacy rows → no fingerprint filter) — the same lookup the dashboard's suiteFpOf does.
+export function seedTrainFingerprint(run) {
+  if (!run?.suite_fingerprints || !run.suite) return undefined;
+  try { return JSON.parse(run.suite_fingerprints)?.[run.suite] ?? undefined; } catch { return undefined; }
+}
+
 export async function runTest() {
   const cfg = loadConfig();
   const runId = arg("--test-run");
@@ -145,9 +152,12 @@ export async function runTest() {
   // Per-model cost/steps refs from the CACHED seed train eval rows (pure DB reads — no re-eval, and no
   // need to re-resolve the train suite, whose original path may have moved). Always the RUN's replicate
   // count — the normalization reference is the run's own seed measurement, whatever this test uses.
+  // Pinned to the run's OWN train fingerprint (as the dashboard does): without it the newest seed eval
+  // on this suite wins — e.g. one a later run made under different maxTurns/timeouts/evaluator code.
   const refByModel = {};
+  const trainFp = seedTrainFingerprint(run);
   for (const m of models) {
-    const ev = run.seed_hash ? db.evaluationFor({ genomeHash: run.seed_hash, model: m, replicates: run.replicates, suiteId: run.suite }) : null;
+    const ev = run.seed_hash ? db.evaluationFor({ genomeHash: run.seed_hash, model: m, replicates: run.replicates, suiteId: run.suite, evalFingerprint: trainFp }) : null;
     const raw = ev ? rawScores(db, cfg, ev.id) : null;
     refByModel[m] = { cost: raw?.cost ?? 1, steps: raw?.steps ?? 1 };
   }

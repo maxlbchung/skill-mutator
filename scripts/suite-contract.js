@@ -22,7 +22,9 @@ function stringList(value, label, { paths = false } = {}) {
     if (typeof item !== "string" || !item.trim()) throw new Error(`${label} entries must be non-empty strings`);
     if (paths) {
       const rel = item.trim();
-      if (path.isAbsolute(rel) || rel.split(/[\\/]+/).some((p) => p === "..")) {
+      // ':' too: on Windows "C:x" is drive-RELATIVE (path.isAbsolute says false) and "a:b" names an
+      // NTFS alternate data stream — neither is a plain file inside the cell.
+      if (path.isAbsolute(rel) || path.win32.isAbsolute(rel) || rel.includes(":") || rel.split(/[\\/]+/).some((p) => p === "..")) {
         throw new Error(`${label} entry "${item}" must be a relative path within the cell`);
       }
     }

@@ -142,6 +142,9 @@ export function makeEvaluator({ db, cfg, launcher, models, replicates, concurren
           ?? path.join(EVALS_DIR, `${hash.slice(0, 16)}__${s.suiteId ?? s.split ?? "default"}`);
         db.addCells(found.evalId, { model: mdl, replicates, conditions: missing, tasks: s.tasks.map((t) => t.id) });
         await runAndSettle(found.evalId, hash, s, mdl, missing, workDir);
+        if (!keep) {
+          try { fs.rmSync(path.join(workDir, "cells"), { recursive: true, force: true }); } catch {}
+        }
       }
       return found.evalId;
     }
@@ -170,7 +173,11 @@ export function makeEvaluator({ db, cfg, launcher, models, replicates, concurren
     // cells here. runAndSettle throws EvalIncompleteError below minCompleteness — the excerpts
     // capture and the prune are then skipped on purpose, so the failure's artifacts stay on disk.
     db.addCells(evalId, { model: mdl, replicates, conditions, tasks: s.tasks.map((t) => t.id) });
-    await runAndSettle(evalId, hash, s, mdl, conditions, workDir);
+    // A resumed eval may already own cells of conditions this request didn't ask for (a seed eval
+    // seeded with ['skill','control'] re-requested skill-only): re-run THOSE too, or their failed
+    // cells never heal and the eval stays 'partial' (and below-minimum) on every future request.
+    const runConditions = [...new Set([...conditions, ...db.cellsFor(evalId).map((c) => c.condition ?? "skill")])];
+    await runAndSettle(evalId, hash, s, mdl, runConditions, workDir);
     // Capture every skill cell's evidence into the DB (pipeline §1) — must happen HERE,
     // after the cells settle but before the prune below deletes the transcripts they came from.
     try { captureExcerpts(db, evalId, { workDir, model: mdl, replicates }); } catch {}

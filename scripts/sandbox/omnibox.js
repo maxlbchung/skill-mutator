@@ -17,6 +17,8 @@
 import { spawn, spawnSync } from "node:child_process";
 import { startWatchdog } from "./watchdog.js";
 
+export const STDIO_DRAIN_MS = 2000;
+
 const OMNIBOX_BIN = process.env.OMNIBOX_BIN || "omnibox";
 
 // Fail FAST when omnigent can't actually run, instead of letting every spawn ENOENT at runtime. The
@@ -93,9 +95,15 @@ export function createLauncher(opts = {}) {
           child.stdout.on("data", (d) => (out += d));
           child.stderr.on("data", (d) => (err += d));
         }
+        // 'exit' can fire before the stdout/stderr pipes are drained (Node docs; common on Windows),
+        // which would truncate captured output (mutate.js parses the LAST stdout line). Resolve on
+        // 'close' — but only wait STDIO_DRAIN_MS past exit, so an orphaned grandchild still holding
+        // the pipe open can never wedge the caller.
         child.on("exit", (code) => {
           wd.stop();
-          resolve({ code: code ?? 1, stdout: out, stderr: err, timedOut });
+          if (!capture) return resolve({ code: code ?? 1, stdout: out, stderr: err, timedOut });
+          const t = setTimeout(() => resolve({ code: code ?? 1, stdout: out, stderr: err, timedOut }), STDIO_DRAIN_MS);
+          child.once("close", () => { clearTimeout(t); resolve({ code: code ?? 1, stdout: out, stderr: err, timedOut }); });
         });
         child.on("error", (e) => {
           wd.stop();
