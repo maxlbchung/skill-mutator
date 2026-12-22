@@ -7,28 +7,44 @@ No code written; this is a build-order argument.
 
 ## 0. Prerequisites before any of this is measurable
 
-`config.json` is still pinned to the previous generation, and both prices change:
+**There is no Haiku 5.6.** As of 2026-12-22 the newest Opus and Sonnet are 5.6
+(`claude-opus-5-6`, `claude-sonnet-5-6`), but the current Haiku is still
+`claude-haiku-5-5`. So the pairing is **Haiku 5.5 subject / Opus 5.6 mutator**, and
+`config.json` now reads:
 
 ```json
 "model": "claude-haiku-5-5",
-"mutatorModel": "claude-opus-5-5",
-"pricing": { "inputPerMTok": { "claude-haiku-5-5": 0.10, "claude-opus-5-5": 4.00 } }
+"mutatorModel": "claude-opus-5-6",
 ```
 
-The repo's `pricing.weights.output = 5.0` happens to be exactly right for both: Haiku 5.5
-is $0.10/$0.50 per MTok and Opus 5.5 is $4.00/$20.00, both a 5× output multiple. Two
-consequences worth planning around:
+Pricing (`pricing.inputPerMTok`, input $/MTok; the repo's `weights.output = 5.0`
+reproduces every current model's 5x output multiple exactly): Haiku 5.5 `0.1`,
+Opus 5.6 `4.0`, Sonnet 5.6 `2.0`, Fable 5.2 `8.0`. The pre-existing
+`claude-opus-4-8` entry said `15.0` and was stale by 3x — Opus 4.8 is $5/$25 — so it
+was corrected to `5.0`; any cost figure from a run on that model before 2026-12-22 is
+inflated.
 
-- **Haiku 5.5 is ~10× cheaper per token than Haiku 4.5** ($0.10 vs $1.00 in). Eval is the
-  dominant cost in a run (replicates × tasks × rounds), so medium-tier suites and longer
-  runs are now affordable where they weren't. Prefer bigger `val` over more rounds.
-- Haiku 5.5 bills $0.50/$2.50 above a 100K-token prompt. Keep fixtures small or the cost
-  term in the composite score becomes a prompt-length tax rather than a behavior signal.
-- **Every "intended worker tier" note in the existing adapters was written for Haiku 4.5
-  and is now stale.** Haiku 5.5 is a materially stronger model; benchmarks that sat
-  mid-band before may be near-saturated. Re-baseline the existing twelve (one no-skill
-  seed eval each, lite tier) before adding anything — a saturated incumbent is a cheaper
-  thing to discover than a new adapter is to build.
+Three consequences to plan around:
+
+- **Haiku 5.5 is ~10x cheaper per token than Haiku 4.5** ($0.10 vs $1.00 in). Eval is
+  the dominant cost in a run (replicates x tasks x rounds), so medium-tier suites and
+  longer runs are now affordable where they weren't. Prefer bigger `val` over more
+  rounds.
+- Haiku 5.5 bills $0.50/$2.50 above a 100K-token prompt, and the repo's cost model has
+  one rate per model. Keep fixtures well under 100K or the cost term understates and
+  becomes a prompt-length tax rather than a behavior signal.
+- **Every "intended worker tier" note in the existing adapters was written for Haiku
+  4.5 and is now stale.** Re-baseline the existing twelve (`--rounds 0`, which runs
+  round 0 and the no-skill floor and then stops — seed-vs-bare-agent on the same tasks,
+  no mutation spend) before adding anything. A saturated incumbent is a cheaper thing to
+  discover than a new adapter is to build.
+
+**`eval/` trees are gitignored, so a fresh clone has no suites.** Each benchmark must be
+rebuilt from its `skill-building/build-suites.py`, and all but two need a raw download
+first (HuggingFace rows, a GitHub raw file, a Drive zip — the adapter header names the
+exact URL and revision). `clean-csv-lite` is the exception that needs no network at all:
+it is a generated task family, so it rebuilds from the script alone and is the cheapest
+way to prove a model change end to end. `spider` needs `gdown`.
 
 ## 1. What actually predicts a large gain
 
