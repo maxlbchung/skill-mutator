@@ -93,8 +93,10 @@
     "dsc-test-medium": "skills/dscodebench/eval/dsc-test-medium",
     "ab-train-lite": "skills/automationbench/eval/ab-train-lite",
     "ab-train-medium": "skills/automationbench/eval/ab-train-medium",
+    "ab-train-large": "skills/automationbench/eval/ab-train-large",
     "ab-val-lite": "skills/automationbench/eval/ab-val-lite",
     "ab-val-medium": "skills/automationbench/eval/ab-val-medium",
+    "ab-val-large": "skills/automationbench/eval/ab-val-large",
     "ab-test-lite": "skills/automationbench/eval/ab-test-lite",
     "ab-test-medium": "skills/automationbench/eval/ab-test-medium"
   }

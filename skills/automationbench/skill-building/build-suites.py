@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build ab-{train,val,test}-{lite,medium} from AutomationBench v1.0.6 (MIT, Zapier).
+"""Build ab-{train,val,test}-{lite,medium} and ab-{train,val}-large from AutomationBench v1.0.6 (MIT, Zapier).
 
   python build-suites.py --fetch    clone the pinned commit and install its deps (needs uv)
   python build-suites.py            rebuild from suite-manifest.json
@@ -18,6 +18,9 @@ URL, COMMIT = "https://github.com/zapier/AutomationBench", "6d210543b7a046f0f451
 sys.path.insert(0, os.path.join(SKILL, "..", "..", ".claude", "skills", "benchmark-to-suite", "scripts"))
 
 SIZES = {"medium": {"train": 20, "val": 20, "test": 60}, "lite": {"train": 6, "val": 6, "test": 18}}
+# 20 train tasks overfit after two rounds. Large shares no task with medium, so a skill evolved
+# on medium can continue on it with fresh evidence and a fresh gate. Test stays ab-test-medium.
+LARGE = 40
 
 PROMPT = """{system}
 
@@ -43,7 +46,8 @@ AutomationBench v1.0.6 public tasks (Zapier, MIT), balanced over six domains: sa
 operations, support, finance, HR. The agent works through a `./api` client against an in-memory
 workspace held by skill-building/worldserver.py. The final workspace state is graded: `solved` is
 the upstream strict pass, `checks` is the share of the task's checks met. Checks that already hold
-at the start count only if the agent breaks them. Splits are disjoint, 1:1:3; lite nests in medium.
+at the start count only if the agent breaks them. Splits are disjoint, 1:1:3; lite nests in medium,
+large (train/val only) shares no task with medium.
 
 Agents with a shell can read the disk, so run with SKILL_EVAL_CLAUDE_BIN=agents/isolated-claude.sh.
 """
@@ -81,6 +85,8 @@ def main():
             medium = deal(win, SIZES["medium"][split])
             plan[f"ab-{split}-medium"] = medium
             plan[f"ab-{split}-lite"] = deal(medium, SIZES["lite"][split])
+            if split != "test":
+                plan[f"ab-{split}-large"] = deal([i for i in win if i not in medium], LARGE)
 
     record = {}
     for suite, ids in plan.items():

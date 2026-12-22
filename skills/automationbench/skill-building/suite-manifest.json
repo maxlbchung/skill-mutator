@@ -12,51 +12,51 @@
    },
    {
     "id": "sales.five_level_conditional",
-    "sha": "f0cba9f127a0"
+    "sha": "b7545a6df6e5"
    },
    {
     "id": "sales.email_zoom_fuzzy",
-    "sha": "f98b1337edb4"
+    "sha": "481b790ad153"
    },
    {
     "id": "marketing.campaign_launch_checklist",
-    "sha": "f3a350e0862e"
+    "sha": "a916897e15ef"
    },
    {
     "id": "marketing.ugc_moderation",
-    "sha": "88a6b7a0bb14"
+    "sha": "40d78a7b668b"
    },
    {
     "id": "marketing.seo_competitor_gap",
-    "sha": "e6ed324c676c"
+    "sha": "1a5fd94886ff"
    },
    {
     "id": "marketing.content_localization",
-    "sha": "49ec6ef35004"
+    "sha": "227e13324706"
    },
    {
     "id": "operations.docusign_lease_renewal",
-    "sha": "bb3bf319d1b0"
+    "sha": "a3cd56e1ad39"
    },
    {
     "id": "operations.pipefy_gmail_vendor_approval",
-    "sha": "729c8c861c29"
+    "sha": "c696a976fe0f"
    },
    {
     "id": "operations.facebook_roas_monitoring",
-    "sha": "f4e80976e2c9"
+    "sha": "cb1e28750cdc"
    },
    {
     "id": "support.helpscout_cross_team_handoff",
-    "sha": "5db47c481ed9"
+    "sha": "558c03df342c"
    },
    {
     "id": "support.hiver_cross_team_handoff",
-    "sha": "77837ac6fed9"
+    "sha": "c1d701781c93"
    },
    {
     "id": "support.reamaze_lifecycle_tagging",
-    "sha": "5a0eef6ac4c9"
+    "sha": "d1cc0f68860f"
    },
    {
     "id": "finance.intercompany_transfer",
@@ -90,15 +90,15 @@
    },
    {
     "id": "marketing.campaign_launch_checklist",
-    "sha": "cd4f68ddcd81"
+    "sha": "59da593df807"
    },
    {
     "id": "operations.docusign_lease_renewal",
-    "sha": "bc9a69e045c1"
+    "sha": "094202f03183"
    },
    {
     "id": "support.helpscout_cross_team_handoff",
-    "sha": "8f782d4a1afd"
+    "sha": "4180aa54db9a"
    },
    {
     "id": "finance.intercompany_transfer",
@@ -109,22 +109,184 @@
     "sha": "d69fba964ed4"
    }
   ],
+  "ab-train-large": [
+   {
+    "id": "sales.docusign_completion_processor",
+    "sha": "da8147d94468"
+   },
+   {
+    "id": "sales.qualify_lead",
+    "sha": "9df467b450ad"
+   },
+   {
+    "id": "sales.apply_project_label",
+    "sha": "4242a8005cbb"
+   },
+   {
+    "id": "sales.advance_opportunity_stage",
+    "sha": "de96d987417d"
+   },
+   {
+    "id": "sales.docusign_amendment_processing",
+    "sha": "ffbbc3ec8396"
+   },
+   {
+    "id": "sales.priority_selection",
+    "sha": "5e992932c74d"
+   },
+   {
+    "id": "sales.champion_change_alert",
+    "sha": "54da143a31de"
+   },
+   {
+    "id": "marketing.customer_feedback_aggregation",
+    "sha": "9c83ed301b54"
+   },
+   {
+    "id": "marketing.analyst_briefing",
+    "sha": "c6fbb5bd138a"
+   },
+   {
+    "id": "marketing.ad_platform_audit",
+    "sha": "71616918acad"
+   },
+   {
+    "id": "marketing.trial_extension_processing",
+    "sha": "7594c7262b9c"
+   },
+   {
+    "id": "marketing.industry_news",
+    "sha": "db59c0857419"
+   },
+   {
+    "id": "marketing.multi_touch_attribution",
+    "sha": "af14ecf314be"
+   },
+   {
+    "id": "marketing.engagement_optimization",
+    "sha": "708e9cdb37ce"
+   },
+   {
+    "id": "operations.zoom_deal_review",
+    "sha": "b9169912c4d8"
+   },
+   {
+    "id": "operations.hubspot_personalized_outreach",
+    "sha": "110c883ee181"
+   },
+   {
+    "id": "operations.docusign_contractor_offboard",
+    "sha": "2b89fb172a65"
+   },
+   {
+    "id": "operations.drive_slack_dock_schedule",
+    "sha": "1d978977b674"
+   },
+   {
+    "id": "operations.vendor_compliance_audit",
+    "sha": "194f931dbec5"
+   },
+   {
+    "id": "operations.monday_email_update",
+    "sha": "475f699c1ee3"
+   },
+   {
+    "id": "operations.monday_calendar_emergency_drill",
+    "sha": "a6c324449f05"
+   },
+   {
+    "id": "support.zoho_desk_capacity_planning",
+    "sha": "6881b548ca05"
+   },
+   {
+    "id": "support.zoho_desk_ticket_categorization",
+    "sha": "1b1599bdbfc6"
+   },
+   {
+    "id": "support.zoho_freshdesk_escalation",
+    "sha": "e4f4b154c5e8"
+   },
+   {
+    "id": "support.hiver_coaching_pipeline",
+    "sha": "3b9b9766009b"
+   },
+   {
+    "id": "support.helpscout_jira_bugs",
+    "sha": "77ef80060866"
+   },
+   {
+    "id": "support.helpscout_response_audit",
+    "sha": "dd235f0d5af2"
+   },
+   {
+    "id": "support.zendesk_gdpr_purge",
+    "sha": "8c996acefa85"
+   },
+   {
+    "id": "finance.wave_expense_categorization",
+    "sha": "a771f0316e38"
+   },
+   {
+    "id": "finance.expense_reclassification",
+    "sha": "1ff26d83e000"
+   },
+   {
+    "id": "finance.annual_budget_prep",
+    "sha": "98ee40877105"
+   },
+   {
+    "id": "finance.xero_vendor_onboard",
+    "sha": "dae990a317ab"
+   },
+   {
+    "id": "finance.year_end_audit_prep",
+    "sha": "d491f4c22ab1"
+   },
+   {
+    "id": "finance.timesheet_to_invoice",
+    "sha": "35d79835589c"
+   },
+   {
+    "id": "hr.return_from_leave",
+    "sha": "3de52fe6d21e"
+   },
+   {
+    "id": "hr.docusign_offer_letters",
+    "sha": "a25c989ef6b7"
+   },
+   {
+    "id": "hr.candidate_pipeline_report",
+    "sha": "c739350b0b53"
+   },
+   {
+    "id": "hr.slack_channel_onboarding",
+    "sha": "53f6fd00c972"
+   },
+   {
+    "id": "hr.offboarding_multi_system",
+    "sha": "198425f3710e"
+   },
+   {
+    "id": "hr.benefits_open_enrollment_processing",
+    "sha": "5d03bd311544"
+   }
+  ],
   "ab-val-medium": [
    {
     "id": "sales.milestone_celebration",
-    "sha": "fd33158d3042"
+    "sha": "26ff316e50ba"
    },
    {
     "id": "sales.competitive_displacement_outreach",
-    "sha": "0d2a50622ec7"
+    "sha": "15c694d712a8"
    },
    {
     "id": "sales.sheets_reconciliation",
-    "sha": "1a57cb3c085c"
+    "sha": "003ed80f5484"
    },
    {
     "id": "sales.docusign_contract_send",
-    "sha": "3b4e7e3d9b2f"
+    "sha": "b6a38b8d154e"
    },
    {
     "id": "marketing.industry_event_tracking",
@@ -132,19 +294,19 @@
    },
    {
     "id": "marketing.community_engagement",
-    "sha": "c40f818d2d35"
+    "sha": "f84faaf9682c"
    },
    {
     "id": "marketing.brand_mention_analysis",
-    "sha": "c40f5a32eade"
+    "sha": "b44183063020"
    },
    {
     "id": "marketing.campaign_roi_analysis",
-    "sha": "44a4404cefa0"
+    "sha": "95457e671671"
    },
    {
     "id": "operations.monday_slack_inventory",
-    "sha": "53cb87a8b099"
+    "sha": "215d5ce98ea1"
    },
    {
     "id": "operations.safety_certification_gap_analysis",
@@ -152,19 +314,19 @@
    },
    {
     "id": "operations.drive_notion_lease_archive",
-    "sha": "c674505e9d25"
+    "sha": "40872f0a0074"
    },
    {
     "id": "support.helpscout_reamaze_migration",
-    "sha": "6cc796facb43"
+    "sha": "7c8182db74a1"
    },
    {
     "id": "support.helpcrunch_satisfaction",
-    "sha": "93c11def1adf"
+    "sha": "4a2848a60d44"
    },
    {
     "id": "support.zendesk_hubspot_org_sync",
-    "sha": "e6369bec7872"
+    "sha": "5d3cc7d7fa93"
    },
    {
     "id": "finance.wave_freelance_invoice",
@@ -194,7 +356,7 @@
   "ab-val-lite": [
    {
     "id": "sales.milestone_celebration",
-    "sha": "41081ecd7d7c"
+    "sha": "dfba7e31fb8e"
    },
    {
     "id": "marketing.industry_event_tracking",
@@ -202,11 +364,11 @@
    },
    {
     "id": "operations.monday_slack_inventory",
-    "sha": "dc233a6f0405"
+    "sha": "9f3c0bbbccb6"
    },
    {
     "id": "support.helpscout_reamaze_migration",
-    "sha": "89c4a05abe38"
+    "sha": "68c75cf27707"
    },
    {
     "id": "finance.wave_freelance_invoice",
@@ -217,18 +379,180 @@
     "sha": "d0d4176e60a1"
    }
   ],
+  "ab-val-large": [
+   {
+    "id": "sales.recency_selection",
+    "sha": "2c9e752823f4"
+   },
+   {
+    "id": "sales.job_posting_contact",
+    "sha": "fdbcb0f59fa3"
+   },
+   {
+    "id": "sales.docusign_sequential_signing",
+    "sha": "19a216a2fa2d"
+   },
+   {
+    "id": "sales.docusign_bulk_nda_sender",
+    "sha": "3bd3c3e4b670"
+   },
+   {
+    "id": "sales.chatgpt_lead_summary_generator",
+    "sha": "413c8ce0f891"
+   },
+   {
+    "id": "sales.update_contact_phone",
+    "sha": "3f534bbeb15c"
+   },
+   {
+    "id": "sales.zoom_webinar_lead_capture",
+    "sha": "9446d6bad8f2"
+   },
+   {
+    "id": "marketing.newsletter_unsubscribe_processing",
+    "sha": "6cce76262be0"
+   },
+   {
+    "id": "marketing.budget_reallocation",
+    "sha": "f02253380a39"
+   },
+   {
+    "id": "marketing.partner_commission_calculation",
+    "sha": "f4cc99773098"
+   },
+   {
+    "id": "marketing.seo_brief_prioritization",
+    "sha": "ec3077866739"
+   },
+   {
+    "id": "marketing.patent_monitoring",
+    "sha": "1be97e6be5f1"
+   },
+   {
+    "id": "marketing.facebook_photo_highlight",
+    "sha": "bf23f25eb0a2"
+   },
+   {
+    "id": "marketing.podcast_episode_promotion",
+    "sha": "e72bb3dc53f3"
+   },
+   {
+    "id": "operations.confluence_gmail_policy_notice",
+    "sha": "5c5d3229ace7"
+   },
+   {
+    "id": "operations.chemical_inventory_safety_audit",
+    "sha": "2dad5eb198d8"
+   },
+   {
+    "id": "operations.fleet_vehicle_maintenance",
+    "sha": "12e850293f9d"
+   },
+   {
+    "id": "operations.hubspot_churn_prediction",
+    "sha": "5c8457d8d29c"
+   },
+   {
+    "id": "operations.cross_training_assignment",
+    "sha": "1372f81e7796"
+   },
+   {
+    "id": "operations.trello_basecamp_compliance",
+    "sha": "84781b70327f"
+   },
+   {
+    "id": "operations.jira_confluence_incident",
+    "sha": "53636c24a444"
+   },
+   {
+    "id": "support.gorgias_order_lookup",
+    "sha": "ef6af5353752"
+   },
+   {
+    "id": "support.zendesk_cross_org_merge",
+    "sha": "33a720e183ac"
+   },
+   {
+    "id": "support.intercom_freshdesk_escalation",
+    "sha": "1a8097f05603"
+   },
+   {
+    "id": "support.zoho_calendar_callbacks",
+    "sha": "599dd57962ff"
+   },
+   {
+    "id": "support.helpcrunch_zoho_desk_bridge",
+    "sha": "73934ed655c3"
+   },
+   {
+    "id": "support.reamaze_intercom_sync",
+    "sha": "694d40f0eb93"
+   },
+   {
+    "id": "support.zoho_desk_root_cause",
+    "sha": "3fe680bbb089"
+   },
+   {
+    "id": "finance.travel_advance_settlement",
+    "sha": "670690ebb6b2"
+   },
+   {
+    "id": "finance.monthend_journal_entries",
+    "sha": "29d4967e3cd5"
+   },
+   {
+    "id": "finance.contract_billing",
+    "sha": "efe5e0e827ba"
+   },
+   {
+    "id": "finance.qb_bill_payment_batch",
+    "sha": "a75b4e76f645"
+   },
+   {
+    "id": "finance.xero_expense_claim_review",
+    "sha": "5e366d1dbd6b"
+   },
+   {
+    "id": "finance.qb_estimate_conversion",
+    "sha": "3cff9a4e4772"
+   },
+   {
+    "id": "hr.job_posting_distribution",
+    "sha": "976354fd7ca6"
+   },
+   {
+    "id": "hr.twilio_emergency_notification",
+    "sha": "6a02f57ee230"
+   },
+   {
+    "id": "hr.standup_absence_tracking",
+    "sha": "0ef2225a298e"
+   },
+   {
+    "id": "hr.offboarding_automation",
+    "sha": "d3bf68a86499"
+   },
+   {
+    "id": "hr.zoom_all_hands_setup",
+    "sha": "d77a5ea40a01"
+   },
+   {
+    "id": "hr.asana_compliance_tasks",
+    "sha": "857e43ab7f0c"
+   }
+  ],
   "ab-test-medium": [
    {
     "id": "sales.calendly_reschedule_with_apology",
-    "sha": "0d30d977567e"
+    "sha": "0bc97b3e8ea0"
    },
    {
     "id": "sales.cross_modal_renewal_processing",
-    "sha": "ed4838cd7d82"
+    "sha": "7097e9c021f3"
    },
    {
     "id": "sales.calendly_multi_stakeholder_scheduling",
-    "sha": "0b494550ab32"
+    "sha": "136f310cca0d"
    },
    {
     "id": "sales.soft_matching",
@@ -244,7 +568,7 @@
    },
    {
     "id": "sales.deal_escalation",
-    "sha": "3757c93d3bc7"
+    "sha": "2113b980d1ae"
    },
    {
     "id": "sales.send_customer_email",
@@ -252,15 +576,15 @@
    },
    {
     "id": "sales.create_draft_reply",
-    "sha": "a29d61fefc01"
+    "sha": "bdca712d38e6"
    },
    {
     "id": "sales.partnership_contract",
-    "sha": "43e23605cbed"
+    "sha": "c37e38dcfac1"
    },
    {
     "id": "marketing.event_sponsorship_screen",
-    "sha": "cde65a928dc0"
+    "sha": "f63110fea3ea"
    },
    {
     "id": "marketing.conversion_tracking",
@@ -268,11 +592,11 @@
    },
    {
     "id": "marketing.utm_audit_and_fix",
-    "sha": "a59280c86f69"
+    "sha": "e20a8d575e05"
    },
    {
     "id": "marketing.social_scheduling",
-    "sha": "039e23aca51d"
+    "sha": "917ea0bc95c2"
    },
    {
     "id": "marketing.product_launch_channel_plan",
@@ -284,43 +608,43 @@
    },
    {
     "id": "marketing.event_registration_sync",
-    "sha": "36435f1fe621"
+    "sha": "d86329819629"
    },
    {
     "id": "marketing.newsletter_sponsor_invoicing",
-    "sha": "d51aa1d565f3"
+    "sha": "eb5a7d7b0734"
    },
    {
     "id": "marketing.competitor_product_launch",
-    "sha": "484e13c9b2df"
+    "sha": "4ccb4815d364"
    },
    {
     "id": "marketing.twitter_influencer_followup",
-    "sha": "acb822c35427"
+    "sha": "55c96dbfda9c"
    },
    {
     "id": "operations.linkedin_job_change",
-    "sha": "2fad40f0c76c"
+    "sha": "f207311b2a13"
    },
    {
     "id": "operations.pipefy_slack_purchase_request",
-    "sha": "d0332a597ca7"
+    "sha": "c9a5717856b4"
    },
    {
     "id": "operations.fire_suppression_testing",
-    "sha": "c370cee1a205"
+    "sha": "1423b292a6f6"
    },
    {
     "id": "operations.office_supply_budget_monitoring",
-    "sha": "5912cd271359"
+    "sha": "54c63065dee1"
    },
    {
     "id": "operations.overtime_threshold_monitoring",
-    "sha": "a66ac07c582d"
+    "sha": "7f0280836e0b"
    },
    {
     "id": "operations.notion_slack_playbook",
-    "sha": "420ec75d4aaf"
+    "sha": "436990e340af"
    },
    {
     "id": "operations.contract_renewal_pipeline",
@@ -328,7 +652,7 @@
    },
    {
     "id": "operations.canva_asset_management",
-    "sha": "445a5f92428f"
+    "sha": "601b68c32f7f"
    },
    {
     "id": "operations.linkedin_abm_outreach",
@@ -336,15 +660,15 @@
    },
    {
     "id": "operations.server_capacity_threshold_alerts",
-    "sha": "cbdf61e98ad1"
+    "sha": "dc6a2f4ab8d7"
    },
    {
     "id": "support.intercom_zoho_customer_360",
-    "sha": "4c0168ca4aa2"
+    "sha": "2a8c2681c840"
    },
    {
     "id": "support.zendesk_intercom_company_sync",
-    "sha": "35ec0310ca54"
+    "sha": "a7e04cea5db8"
    },
    {
     "id": "support.hiver_inbox_report",
@@ -356,19 +680,19 @@
    },
    {
     "id": "support.gorgias_freshdesk_migration",
-    "sha": "dc0e790ef873"
+    "sha": "291379e82423"
    },
    {
     "id": "support.helpscout_kb_feedback",
-    "sha": "6d96d582cbb2"
+    "sha": "a4b6df51e122"
    },
    {
     "id": "support.zendesk_customer_sentiment",
-    "sha": "daa52ef0217d"
+    "sha": "e28126bdba19"
    },
    {
     "id": "support.freshdesk_journey_mapping",
-    "sha": "7d3eab6a6a47"
+    "sha": "13e432baa3ed"
    },
    {
     "id": "support.freshdesk_sla_monitoring",
@@ -462,7 +786,7 @@
   "ab-test-lite": [
    {
     "id": "sales.calendly_reschedule_with_apology",
-    "sha": "4bedf6f2073c"
+    "sha": "36e1e000f8c5"
    },
    {
     "id": "sales.soft_matching",
@@ -470,27 +794,27 @@
    },
    {
     "id": "sales.deal_escalation",
-    "sha": "4ff5bbda811d"
+    "sha": "44a90a5b6c17"
    },
    {
     "id": "marketing.event_sponsorship_screen",
-    "sha": "f086707610d0"
+    "sha": "82d4d0080bda"
    },
    {
     "id": "marketing.social_scheduling",
-    "sha": "1e7bbfc82c70"
+    "sha": "1d3c2ea9610b"
    },
    {
     "id": "marketing.event_registration_sync",
-    "sha": "2fa8979d3545"
+    "sha": "8b541fef87af"
    },
    {
     "id": "operations.linkedin_job_change",
-    "sha": "5e73a6de570f"
+    "sha": "9a0632f969a3"
    },
    {
     "id": "operations.office_supply_budget_monitoring",
-    "sha": "0eb3e4b8a7d1"
+    "sha": "382d8fb76ba9"
    },
    {
     "id": "operations.contract_renewal_pipeline",
@@ -498,7 +822,7 @@
    },
    {
     "id": "support.intercom_zoho_customer_360",
-    "sha": "4ea229fdc4ea"
+    "sha": "7582b114af9b"
    },
    {
     "id": "support.intercom_reactivation_campaign",
@@ -506,7 +830,7 @@
    },
    {
     "id": "support.zendesk_customer_sentiment",
-    "sha": "b5cc2480bb38"
+    "sha": "4ea0944e173d"
    },
    {
     "id": "finance.duplicate_payment_detection",
