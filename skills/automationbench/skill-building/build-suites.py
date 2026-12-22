@@ -29,9 +29,14 @@ The tools are API calls to the connected business apps, made with `./api` in the
     ./api search "keywords" [top_k]                          find endpoints (URL, parameters, body)
     ./api fetch METHOD URL [--params JSON] [--body JSON]     call one
 
-Work only through `./api`; the work is judged by the state the apps are left in. The current time in the workspace is {now}; ignore the system clock. When the work is done, write a one-line summary as the result file below.
+Work only through `./api`; the work is judged by the state the apps are left in. {clock} When the work is done, write a one-line summary as the result file below.
 
 {user}"""
+
+# About half the tasks set no workspace time; upstream then falls back to the wall clock, which
+# contradicts their data. Never show that value to the agent.
+DATED = "The current time in the workspace is {now}; ignore the system clock."
+UNDATED = "Ignore the system clock: where the date matters, go by the request and the data."
 
 SUITE_MD = """---
 name: {suite}
@@ -99,7 +104,9 @@ def main():
             st = bench.init(task)
             assert partial_credit(st) == 0, f"{i} scores without any work"
             system, user = [m["content"] for m in task["prompt"]]
-            prompt = PROMPT.format(system=system, user=user, now=st["world"].meta.current_time)
+            now = (st["initial_state"].get("meta") or {}).get("current_time")
+            clock = DATED.format(now=now) if now else UNDATED
+            prompt = PROMPT.format(system=system, user=user, clock=clock)
             ref = {"ref.json": {"task": i, "domain": domain}}
             sha = suitegen.task_sha({"prompt": prompt}, {"state": st["initial_state"], "checks": st["info"]["assertions"]})
             if manifest:
