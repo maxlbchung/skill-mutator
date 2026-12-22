@@ -30,6 +30,12 @@ SIZES = {"train": 40, "val": 40, "test": 80}
 sys.path.insert(0, os.path.join(SKILL, "..", "..", ".claude", "skills", "benchmark-to-suite", "scripts"))
 sys.path.insert(0, REPO)
 
+# Agents write parameter searches; one took 11 GB and starved the machine. Every Python started from
+# the CAD env gets one math thread and about the memory upstream's container allows. (A .pth file
+# runs lines that start with "import" at interpreter start-up.)
+LIMITS = ("import os, resource; os.environ.update(OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', "
+          "MKL_NUM_THREADS='1'); resource.setrlimit(resource.RLIMIT_AS, (3 << 30, 3 << 30))\n")
+
 PROMPT = """You are an expert CAD engineer. Given a 2x2 composite of 4 diagonal views of a mechanical part, write a CadQuery Python program that reproduces the geometry.
 
 Views (cameras at, all looking at part center [0.5, 0.5, 0.5]):
@@ -50,7 +56,7 @@ The current directory has:
                                crop(png, box)       -> region
     ./cadpy script.py          Python with cadquery, numpy, scipy and PIL
 
-Work only from these files; do not use the internet. You have about 45 tool-using turns.
+Work only from these files; do not use the internet. You have about 45 tool-using turns, one CPU core and 3 GB of memory.
 
 The program must start with `import cadquery as cq` and leave the final solid in `result`. It is run on its own and scored by the volume overlap (voxel IoU) between its solid and the real part. No program, or one that fails to run, scores 0."""
 
@@ -76,6 +82,10 @@ def fetch():
     subprocess.run(["git", "-C", REPO, "checkout", "-q", COMMIT], check=True)
     subprocess.run(["uv", "sync", "-q", "--no-dev"], cwd=REPO, check=True,
                    env={**os.environ, "UV_PROJECT_ENVIRONMENT": ENV})
+    site = subprocess.run([PY, "-c", "import sysconfig;print(sysconfig.get_path('purelib'))"],
+                          check=True, capture_output=True, text=True).stdout.strip()
+    with open(os.path.join(site, "cad_limits.pth"), "w") as f:
+        f.write(LIMITS)
     os.makedirs(HF, exist_ok=True)
     for s in SHARDS:
         out = os.path.join(HF, f"code_gen-000{s:02d}.parquet")
