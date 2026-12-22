@@ -11,6 +11,11 @@ skills/*/skill-building/data/
 # (logic-grid/eval predates this rule and stays tracked as the one in-repo reference suite)
 skills/*/eval/
 
+# Generated run stores — the same tree as /data/, relocated by --data-dir ./runs/<name>
+# (runs/audit-review/ is a committed reference artifact and is already tracked).
+/runs/*/
+!/runs/audit-review/
+
 # Dependencies
 node_modules/
 
