@@ -32,9 +32,11 @@ sys.path.insert(0, REPO)
 
 # Agents write parameter searches; one took 11 GB and starved the machine. Every Python started from
 # the CAD env gets one math thread and about the memory upstream's container allows. (A .pth file
-# runs lines that start with "import" at interpreter start-up.)
+# runs lines that start with "import" at interpreter start-up.) The grader opts out with
+# BENCHCAD_UNCAPPED: voxelizing long thin triangles needs more than 3 GB.
 LIMITS = ("import os, resource; os.environ.update(OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', "
-          "MKL_NUM_THREADS='1'); resource.setrlimit(resource.RLIMIT_AS, (3 << 30, 3 << 30))\n")
+          "MKL_NUM_THREADS='1'); os.environ.get('BENCHCAD_UNCAPPED') or "
+          "resource.setrlimit(resource.RLIMIT_AS, (3 << 30, 3 << 30))\n")
 
 PROMPT = """You are an expert CAD engineer. Given a 2x2 composite of 4 diagonal views of a mechanical part, write a CadQuery Python program that reproduces the geometry.
 
@@ -114,6 +116,12 @@ def build_one(row):
         if p.returncode:
             print("  drop", row["stem"], p.stderr.strip()[-100:])
             return None
+    if not step.with_suffix(".npz").exists():  # the reference's voxels, so grading needn't redo them
+        p = subprocess.run([PY, os.path.join(HERE, "run-eval.py"), "--voxelize", str(step), str(step.with_suffix(".npz"))],
+                           capture_output=True, text=True)
+        if p.returncode:
+            print("  drop", row["stem"], p.stderr.strip()[-100:])
+            return None
     return step
 
 
@@ -121,6 +129,7 @@ def main():
     if "--fetch" in sys.argv:
         fetch()
     if os.path.realpath(sys.prefix) != os.path.realpath(ENV):
+        os.environ["BENCHCAD_UNCAPPED"] = "1"
         os.execv(PY, [PY, os.path.abspath(__file__), *[a for a in sys.argv[1:] if a != "--fetch"]])
     import pandas as pd
     import suitegen
@@ -134,6 +143,8 @@ def main():
     manifest = None if "--redeal" in sys.argv else suitegen.load_manifest(SKILL)
     if manifest:
         plan = {s: [rows[e["id"]] for e in es] for s, es in manifest["suites"].items()}
+        with ThreadPoolExecutor(2) as ex:
+            list(ex.map(build_one, [r for rs in plan.values() for r in rs]))
     else:
         fams = {}
         for r in suitegen.shuffle_hashed(sorted(rows.values(), key=lambda r: r["stem"]), lambda r: r["stem"]):
@@ -174,6 +185,7 @@ def main():
             fdir = os.path.join(sdir, "fixtures", f"t{n}")
             os.chmod(os.path.join(fdir, "cadpy"), 0o755)
             shutil.copyfile(step, os.path.join(fdir, "reference.step"))
+            shutil.copyfile(step.with_suffix(".npz"), os.path.join(fdir, "reference.npz"))
             im = Image.open(step.with_suffix(".png"))
             im.save(os.path.join(fdir, "target.png"))
             W, H = im.size
