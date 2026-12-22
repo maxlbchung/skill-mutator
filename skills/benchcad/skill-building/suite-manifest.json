@@ -1,0 +1,651 @@
+{
+ "benchmark": "benchcad",
+ "suites": {
+  "cad-train-xl": [
+   {
+    "id": "table_000328_s20260505",
+    "sha": "0b05e3820cbe"
+   },
+   {
+    "id": "bearing_retainer_cap_013251_s20260505",
+    "sha": "32c3a61d3e06"
+   },
+   {
+    "id": "flat_link_001096_s20260505",
+    "sha": "1dc7e8890c23"
+   },
+   {
+    "id": "f_bracket_007684_s20260505",
+    "sha": "19c56daca72c"
+   },
+   {
+    "id": "dovetail_slide_007951_s20260505",
+    "sha": "52592549de51"
+   },
+   {
+    "id": "dowel_pin_007328_s20260505",
+    "sha": "b12929d9724e"
+   },
+   {
+    "id": "star_blank_007784_s20260505",
+    "sha": "1487d925d8c1"
+   },
+   {
+    "id": "pipe_elbow_000289_s20260505",
+    "sha": "bad0b6b6bc33"
+   },
+   {
+    "id": "handwheel_000826_s20260506",
+    "sha": "cf30470506a5"
+   },
+   {
+    "id": "bellows_013155_s20260505",
+    "sha": "d94c7bba58b9"
+   },
+   {
+    "id": "pan_head_screw_006939_s20260505",
+    "sha": "8d0811a9f740"
+   },
+   {
+    "id": "tapered_boss_013089_s20260505",
+    "sha": "60f64d443ada"
+   },
+   {
+    "id": "stepped_shaft_006849_s20260505",
+    "sha": "36047e1c614d"
+   },
+   {
+    "id": "pillow_block_000317_s20260506",
+    "sha": "3d9020b86e2c"
+   },
+   {
+    "id": "spline_hub_000850_s20260505",
+    "sha": "6a48a3fab113"
+   },
+   {
+    "id": "turnbuckle_000511_s20260505",
+    "sha": "dc83ad591627"
+   },
+   {
+    "id": "twisted_drill_013250_s20260505",
+    "sha": "28d37bfe2715"
+   },
+   {
+    "id": "t_pipe_fitting_013880_s20260505",
+    "sha": "f4f38cc7ab33"
+   },
+   {
+    "id": "l_bracket_007403_s20260505",
+    "sha": "a2370d36d6bd"
+   },
+   {
+    "id": "tee_nut_000672_s20260506",
+    "sha": "6200d15079f8"
+   },
+   {
+    "id": "connecting_rod_007818_s20260505",
+    "sha": "db253a455056"
+   },
+   {
+    "id": "table_014062_s20260505",
+    "sha": "669c35e7ee90"
+   },
+   {
+    "id": "bearing_retainer_cap_000915_s20260505",
+    "sha": "60bfaeceb5b9"
+   },
+   {
+    "id": "flat_link_006984_s20260505",
+    "sha": "62eff43b3c11"
+   },
+   {
+    "id": "f_bracket_006803_s20260505",
+    "sha": "a3e8c9c00fe8"
+   },
+   {
+    "id": "dovetail_slide_000801_s20260505",
+    "sha": "8b41ca9017a2"
+   },
+   {
+    "id": "dowel_pin_013573_s20260505",
+    "sha": "bb5bccc50695"
+   },
+   {
+    "id": "star_blank_007689_s20260505",
+    "sha": "d3bf9fcb9c46"
+   },
+   {
+    "id": "pipe_elbow_000924_s20260505",
+    "sha": "6d0e0a444361"
+   },
+   {
+    "id": "handwheel_000681_s20260506",
+    "sha": "fa44785d20f2"
+   },
+   {
+    "id": "bellows_007329_s20260505",
+    "sha": "d8bf4785e2f5"
+   },
+   {
+    "id": "pan_head_screw_000590_s20260505",
+    "sha": "099a136847d4"
+   },
+   {
+    "id": "tapered_boss_007557_s20260505",
+    "sha": "0a72d9c014e5"
+   },
+   {
+    "id": "stepped_shaft_013678_s20260505",
+    "sha": "ddc1f869d63b"
+   },
+   {
+    "id": "pillow_block_000562_s20260506",
+    "sha": "7662420e40e3"
+   },
+   {
+    "id": "spline_hub_007038_s20260505",
+    "sha": "15d6163b87e4"
+   },
+   {
+    "id": "turnbuckle_000849_s20260506",
+    "sha": "56c2b3e71c18"
+   },
+   {
+    "id": "twisted_drill_006693_s20260505",
+    "sha": "f8506150a898"
+   },
+   {
+    "id": "t_pipe_fitting_019743_s20260505",
+    "sha": "4a628bd66378"
+   },
+   {
+    "id": "l_bracket_007034_s20260505",
+    "sha": "2cc542a4635a"
+   }
+  ],
+  "cad-val-xl": [
+   {
+    "id": "i_beam_012964_s20260505",
+    "sha": "57bd740ac461"
+   },
+   {
+    "id": "rib_plate_000082_s20260505",
+    "sha": "03b7a63e963b"
+   },
+   {
+    "id": "motor_end_cap_013779_s20260505",
+    "sha": "06b822928df0"
+   },
+   {
+    "id": "hex_standoff_006928_s20260505",
+    "sha": "6d2973d955f5"
+   },
+   {
+    "id": "spacer_ring_000967_s20260505",
+    "sha": "305c9e26f93a"
+   },
+   {
+    "id": "chair_000334_s20260505",
+    "sha": "8f3bae46f424"
+   },
+   {
+    "id": "j_hook_000182_s20260506",
+    "sha": "fdb723751357"
+   },
+   {
+    "id": "wing_nut_000797_s20260505",
+    "sha": "43cc1e3f3b0d"
+   },
+   {
+    "id": "knob_000799_s20260505",
+    "sha": "72b83c3bc7b6"
+   },
+   {
+    "id": "cam_006549_s20260505",
+    "sha": "d5201b90bd69"
+   },
+   {
+    "id": "lobed_knob_019784_s20260505",
+    "sha": "1f84b99fdd65"
+   },
+   {
+    "id": "vented_panel_007791_s20260505",
+    "sha": "da0e694cf976"
+   },
+   {
+    "id": "wire_grid_006676_s20260505",
+    "sha": "bf96a49f47a0"
+   },
+   {
+    "id": "pipe_flange_019986_s20260505",
+    "sha": "65b7cee45e2d"
+   },
+   {
+    "id": "keyhole_plate_007937_s20260505",
+    "sha": "2a23ff3b281f"
+   },
+   {
+    "id": "fan_shroud_019668_s20260505",
+    "sha": "08cd2804d8ce"
+   },
+   {
+    "id": "pull_handle_019759_s20260505",
+    "sha": "4a50c680d54d"
+   },
+   {
+    "id": "washer_006935_s20260505",
+    "sha": "d7d795c9b62c"
+   },
+   {
+    "id": "round_flange_012897_s20260505",
+    "sha": "8c65d9e55d7e"
+   },
+   {
+    "id": "hex_nut_006606_s20260505",
+    "sha": "bd842de84a1b"
+   },
+   {
+    "id": "duct_elbow_007473_s20260505",
+    "sha": "5ec70126e154"
+   },
+   {
+    "id": "i_beam_013032_s20260505",
+    "sha": "cea2f3abb968"
+   },
+   {
+    "id": "rib_plate_007570_s20260505",
+    "sha": "931f8e6ebd76"
+   },
+   {
+    "id": "motor_end_cap_012805_s20260505",
+    "sha": "52d81fba2bcd"
+   },
+   {
+    "id": "hex_standoff_012871_s20260505",
+    "sha": "0acd3bfa4ab2"
+   },
+   {
+    "id": "spacer_ring_000869_s20260505",
+    "sha": "06eee41510f6"
+   },
+   {
+    "id": "chair_012935_s20260505",
+    "sha": "0a9bd5a347d5"
+   },
+   {
+    "id": "j_hook_000800_s20260506",
+    "sha": "5632383c5797"
+   },
+   {
+    "id": "wing_nut_000668_s20260505",
+    "sha": "fc6499f93036"
+   },
+   {
+    "id": "knob_000349_s20260506",
+    "sha": "88fc30b6e993"
+   },
+   {
+    "id": "cam_000022_s20260505",
+    "sha": "fc15d74a80ae"
+   },
+   {
+    "id": "lobed_knob_001098_s20260505",
+    "sha": "863df8592355"
+   },
+   {
+    "id": "vented_panel_000525_s20260505",
+    "sha": "caa03717261e"
+   },
+   {
+    "id": "wire_grid_019650_s20260505",
+    "sha": "ff2b5d84706e"
+   },
+   {
+    "id": "pipe_flange_019724_s20260505",
+    "sha": "0f8b5d93586d"
+   },
+   {
+    "id": "keyhole_plate_007052_s20260505",
+    "sha": "ea65ab5c46ad"
+   },
+   {
+    "id": "fan_shroud_007312_s20260505",
+    "sha": "dc9f6150c200"
+   },
+   {
+    "id": "pull_handle_007651_s20260505",
+    "sha": "9312aa29d284"
+   },
+   {
+    "id": "washer_001000_s20260505",
+    "sha": "9825d1b78d64"
+   },
+   {
+    "id": "round_flange_007318_s20260505",
+    "sha": "c9943cb10f35"
+   }
+  ],
+  "cad-test-xl": [
+   {
+    "id": "sprocket_007179_s20260505",
+    "sha": "622e787850e7"
+   },
+   {
+    "id": "grommet_013610_s20260505",
+    "sha": "03228ff5d4e4"
+   },
+   {
+    "id": "ratchet_sector_000568_s20260505",
+    "sha": "a2c92b5f8a68"
+   },
+   {
+    "id": "waffle_plate_000163_s20260505",
+    "sha": "3019c30c185a"
+   },
+   {
+    "id": "rivet_007526_s20260505",
+    "sha": "8d5d8e97f043"
+   },
+   {
+    "id": "mounting_plate_012969_s20260505",
+    "sha": "4dd413235186"
+   },
+   {
+    "id": "venturi_tube_013713_s20260505",
+    "sha": "ffa65a6a0fd9"
+   },
+   {
+    "id": "helical_gear_013921_s20260505",
+    "sha": "e9f0dcfca0ac"
+   },
+   {
+    "id": "dome_cap_007731_s20260505",
+    "sha": "c9492a934023"
+   },
+   {
+    "id": "gusseted_bracket_007831_s20260505",
+    "sha": "5786292ac4f7"
+   },
+   {
+    "id": "u_channel_006831_s20260505",
+    "sha": "559188959010"
+   },
+   {
+    "id": "cable_routing_panel_007212_s20260505",
+    "sha": "2ed59f98bbf5"
+   },
+   {
+    "id": "manifold_block_013231_s20260505",
+    "sha": "b9a753e5e145"
+   },
+   {
+    "id": "phone_stand_007980_s20260505",
+    "sha": "a17bb473442c"
+   },
+   {
+    "id": "nozzle_007815_s20260505",
+    "sha": "f9a2d33f9212"
+   },
+   {
+    "id": "circlip_000331_s20260506",
+    "sha": "0e9e0c2a340a"
+   },
+   {
+    "id": "clevis_000848_s20260505",
+    "sha": "f1e22d0c8106"
+   },
+   {
+    "id": "cruciform_006652_s20260505",
+    "sha": "1b6fe81902ca"
+   },
+   {
+    "id": "hollow_tube_007845_s20260505",
+    "sha": "81eaf7896416"
+   },
+   {
+    "id": "gridfinity_bin_000904_s20260505",
+    "sha": "dfcaec4dbf51"
+   },
+   {
+    "id": "sheet_metal_tray_013049_s20260505",
+    "sha": "8587277240d0"
+   },
+   {
+    "id": "enclosure_000125_s20260505",
+    "sha": "f701e89b5e28"
+   },
+   {
+    "id": "clevis_pin_012767_s20260505",
+    "sha": "4af43d3b0985"
+   },
+   {
+    "id": "torsion_spring_006737_s20260505",
+    "sha": "3232856d86f8"
+   },
+   {
+    "id": "rect_frame_013797_s20260505",
+    "sha": "6893803e47a0"
+   },
+   {
+    "id": "snap_clip_000639_s20260506",
+    "sha": "335dc674eef5"
+   },
+   {
+    "id": "threaded_adapter_014067_s20260505",
+    "sha": "5dd4de6de54a"
+   },
+   {
+    "id": "grease_nipple_001094_s20260505",
+    "sha": "0217872225a6"
+   },
+   {
+    "id": "piston_013174_s20260505",
+    "sha": "13cefed6d83a"
+   },
+   {
+    "id": "capsule_013216_s20260505",
+    "sha": "4418bddf4522"
+   },
+   {
+    "id": "eyebolt_000547_s20260505",
+    "sha": "ac3a69872618"
+   },
+   {
+    "id": "parallel_key_000974_s20260505",
+    "sha": "4171ae12833b"
+   },
+   {
+    "id": "pulley_006566_s20260505",
+    "sha": "e68fd0fd5912"
+   },
+   {
+    "id": "hex_key_organizer_000838_s20260506",
+    "sha": "7828a6a15792"
+   },
+   {
+    "id": "t_slot_rail_019631_s20260505",
+    "sha": "a2bdc366741a"
+   },
+   {
+    "id": "bevel_gear_001029_s20260505",
+    "sha": "1fc8658a50e0"
+   },
+   {
+    "id": "spur_gear_000738_s20260505",
+    "sha": "6d989291836a"
+   },
+   {
+    "id": "propeller_013320_s20260505",
+    "sha": "2c8ab6d5e83c"
+   },
+   {
+    "id": "battery_holder_000407_s20260505",
+    "sha": "db313faafc1e"
+   },
+   {
+    "id": "torus_link_006893_s20260505",
+    "sha": "12c61fe18954"
+   },
+   {
+    "id": "connector_faceplate_000508_s20260505",
+    "sha": "163d76b01bfc"
+   },
+   {
+    "id": "ball_knob_007120_s20260505",
+    "sha": "fcf937027985"
+   },
+   {
+    "id": "taper_pin_012927_s20260505",
+    "sha": "01e33a5c789d"
+   },
+   {
+    "id": "wall_anchor_000520_s20260505",
+    "sha": "26a8ba69f292"
+   },
+   {
+    "id": "bucket_014037_s20260505",
+    "sha": "f44832d2a6b3"
+   },
+   {
+    "id": "coil_spring_000805_s20260505",
+    "sha": "49e656e5b826"
+   },
+   {
+    "id": "worm_screw_007756_s20260505",
+    "sha": "7888e1a02f10"
+   },
+   {
+    "id": "heat_sink_007068_s20260505",
+    "sha": "2afc312f1bc2"
+   },
+   {
+    "id": "standoff_000483_s20260505",
+    "sha": "d061555d9005"
+   },
+   {
+    "id": "impeller_013559_s20260505",
+    "sha": "2d5be1aa5a55"
+   },
+   {
+    "id": "slotted_plate_007826_s20260505",
+    "sha": "277f7c008ea0"
+   },
+   {
+    "id": "bolt_000026_s20260505",
+    "sha": "f9b70b9f9f3b"
+   },
+   {
+    "id": "twisted_bracket_006916_s20260505",
+    "sha": "7294c8f7a376"
+   },
+   {
+    "id": "shaft_collar_019865_s20260505",
+    "sha": "428dce756e1b"
+   },
+   {
+    "id": "lathe_turned_part_000396_s20260505",
+    "sha": "e2cb955c1543"
+   },
+   {
+    "id": "locator_block_000375_s20260505",
+    "sha": "060175b4e0ab"
+   },
+   {
+    "id": "dog_bone_013442_s20260505",
+    "sha": "5865b7f7ab5d"
+   },
+   {
+    "id": "mesh_panel_013299_s20260505",
+    "sha": "31746a571fa8"
+   },
+   {
+    "id": "mounting_angle_007107_s20260505",
+    "sha": "95d25ad4fb0f"
+   },
+   {
+    "id": "hinge_000046_s20260506",
+    "sha": "9f550b80119a"
+   },
+   {
+    "id": "u_bolt_000263_s20260506",
+    "sha": "aa1cc65dd987"
+   },
+   {
+    "id": "pcb_standoff_plate_000221_s20260505",
+    "sha": "40af6a5b1995"
+   },
+   {
+    "id": "double_simplex_sprocket_006552_s20260505",
+    "sha": "fbd31bd351ba"
+   },
+   {
+    "id": "cotter_pin_000708_s20260505",
+    "sha": "8d4a73ea45e6"
+   },
+   {
+    "id": "grommet_000272_s20260505",
+    "sha": "b70896ad6338"
+   },
+   {
+    "id": "ratchet_sector_007070_s20260505",
+    "sha": "901ad7e43946"
+   },
+   {
+    "id": "waffle_plate_000220_s20260505",
+    "sha": "6a19b1a7f241"
+   },
+   {
+    "id": "rivet_000784_s20260505",
+    "sha": "1c1b42547a36"
+   },
+   {
+    "id": "mounting_plate_012812_s20260505",
+    "sha": "005ddc11fbeb"
+   },
+   {
+    "id": "venturi_tube_006884_s20260505",
+    "sha": "eb2103541a65"
+   },
+   {
+    "id": "helical_gear_000691_s20260505",
+    "sha": "826ed8e99418"
+   },
+   {
+    "id": "gusseted_bracket_001065_s20260505",
+    "sha": "6251fda04e8c"
+   },
+   {
+    "id": "u_channel_006825_s20260505",
+    "sha": "5525f7693ce7"
+   },
+   {
+    "id": "cable_routing_panel_000977_s20260505",
+    "sha": "9d6903ac3ca6"
+   },
+   {
+    "id": "manifold_block_013743_s20260505",
+    "sha": "4ff97920042e"
+   },
+   {
+    "id": "phone_stand_000985_s20260505",
+    "sha": "b5b2a5c855b4"
+   },
+   {
+    "id": "nozzle_013113_s20260505",
+    "sha": "2ae1a7c85314"
+   },
+   {
+    "id": "circlip_000724_s20260506",
+    "sha": "6bb6c80c6ce5"
+   },
+   {
+    "id": "sprocket_013310_s20260505",
+    "sha": "a75077803893"
+   },
+   {
+    "id": "grommet_007459_s20260505",
+    "sha": "b1bfcba67c7a"
+   }
+  ]
+ }
+}

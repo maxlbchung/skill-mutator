@@ -97,10 +97,13 @@ def build_one(row):
             return None
     # A process per render: VTK is not thread-safe.
     if not step.with_suffix(".png").exists():
-        subprocess.run([PY, "-c", "import sys;sys.path.insert(0,sys.argv[1]);from pathlib import Path;"
+        p = subprocess.run([PY, "-c", "import sys;sys.path.insert(0,sys.argv[1]);from pathlib import Path;"
                         "from benchcad_core.scoring.views import composite_for_step as c;c(Path(sys.argv[2]))",
-                        REPO, str(step)], check=True, capture_output=True,
+                        REPO, str(step)], capture_output=True, text=True,
                        env={**os.environ, "VTK_DEFAULT_OPENGL_WINDOW": "vtkOSOpenGLRenderWindow"})
+        if p.returncode:
+            print("  drop", row["stem"], p.stderr.strip()[-100:])
+            return None
     return step
 
 
