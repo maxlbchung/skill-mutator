@@ -46,6 +46,25 @@ exact URL and revision). `clean-csv-lite` is the exception that needs no network
 it is a generated task family, so it rebuilds from the script alone and is the cheapest
 way to prove a model change end to end. `spider` needs `gdown`.
 
+## 0a. Corrected top 3 (2026-12-22) - supersedes the ranking in sections 2 and 4
+
+Checked against the source papers; several claims below were wrong:
+
+- **TestEval is out.** Its overall-coverage task is saturated: GPT-4o-mini already gets
+  98.8% line / 97.6% branch. The ~35% figure quoted below is from TestGenEval, a
+  different benchmark. Only targeted-path coverage (~70%) has room.
+- **DABStep is out.** Ground truth for the main set is hidden behind the leaderboard, so
+  the loop cannot grade it locally.
+- **ENAMEL's ceiling is 1.0, not 0.517.** 0.517 is HumanEval+'s canonical solutions; the
+  expert references score 1.0. Headroom is much larger than stated below.
+- **The lua/racket pattern is not proven here.** No run results exist in this clone; only
+  the adapters do.
+- **ZebraLogic and low-resource languages are at risk of saturating**, because the worker
+  has Bash and may write a solver or run the interpreter without any skill.
+
+Picks: **1. ENAMEL, 2. DafnyBench, 3. BIRD mini-dev.** No Haiku 5.5 baseline has been
+measured on any of them; pilot each with `--rounds 0` before spending on mutation.
+
 ## 1. What actually predicts a large gain
 
 The composite score is eval-dominated, so "biggest gain" means: the baseline fails for a
