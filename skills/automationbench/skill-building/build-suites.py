@@ -21,6 +21,9 @@ SIZES = {"medium": {"train": 20, "val": 20, "test": 60}, "lite": {"train": 6, "v
 # 20 train tasks overfit after two rounds. Large shares no task with medium, so a skill evolved
 # on medium can continue on it with fresh evidence and a fresh gate. Test stays ab-test-medium.
 LARGE = 40
+# For 1-replicate runs: more tasks beat repeats of the same ones. Drawn from the whole split
+# window, so it overlaps medium/large of the SAME split only.
+XL = {"train": 80, "val": 80, "test": 120}
 
 PROMPT = """{system}
 
@@ -52,7 +55,7 @@ operations, support, finance, HR. The agent works through a `./api` client again
 workspace held by skill-building/worldserver.py. The final workspace state is graded: `solved` is
 the upstream strict pass, `checks` is the share of the task's checks met. Checks that already hold
 at the start count only if the agent breaks them. Splits are disjoint, 1:1:3; lite nests in medium,
-large (train/val only) shares no task with medium.
+large (train/val only) shares no task with medium, xl is a fresh draw from the same split.
 
 Agents with a shell can read the disk, so run with SKILL_EVAL_CLAUDE_BIN=agents/isolated-claude.sh.
 """
@@ -92,6 +95,7 @@ def main():
             plan[f"ab-{split}-lite"] = deal(medium, SIZES["lite"][split])
             if split != "test":
                 plan[f"ab-{split}-large"] = deal([i for i in win if i not in medium], LARGE)
+            plan[f"ab-{split}-xl"] = deal(win, XL[split])
 
     record = {}
     for suite, ids in plan.items():
