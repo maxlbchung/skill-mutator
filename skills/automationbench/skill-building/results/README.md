@@ -29,3 +29,5 @@ Starter to round 3, solved: +10.8 points (95% CI +2.5 to +20.0; 21 tasks gained,
 A container restart interrupted round 1 (57 of 80 training tasks graded), so it was never judged, kept
 or tested; round 2 started again from the starter. Validation scores, starter then rounds 1-3:
 0.607, 0.640, 0.629, 0.629 (round 1's 80 validation tasks had finished).
+
+![Charts](charts.png)

@@ -19,3 +19,5 @@ Validation score (mean of IoU and match), starter then rounds 1-4: 0.645, 0.718,
   image. It adds up to 4 minutes of CPU per fit, which the cost figures do not include.
 - An earlier run was discarded: a memory cap also hit the grader and turned correct parts into zeros.
 - A container restart interrupted the test at 57 of 80 starter parts; it resumed with those kept.
+
+![Charts](charts.png)
