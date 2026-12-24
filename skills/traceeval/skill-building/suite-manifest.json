@@ -1,5 +1,9 @@
 {
  "benchmark": "traceeval",
+ "extra": {
+  "pool": 471,
+  "repos": 65
+ },
  "suites": {
   "trc-train-medium": [
    {
@@ -8,28 +12,78 @@
     "norm_edges": 2
    },
    {
-    "id": "python/orchest_0007",
-    "sha": "0bc83630f7c9",
+    "id": "python/mem0_0011",
+    "sha": "88d631b8be14",
+    "norm_edges": 2
+   },
+   {
+    "id": "python/RD-Agent_0003",
+    "sha": "b05c5d048e42",
     "norm_edges": 3
    },
    {
-    "id": "python/pydantic-ai_0006",
-    "sha": "5428ae638ac9",
+    "id": "python/orchest_0006",
+    "sha": "21b2fdf86d9d",
+    "norm_edges": 3
+   },
+   {
+    "id": "python/deepeval_0004",
+    "sha": "5ed44eb6c929",
     "norm_edges": 4
    },
    {
-    "id": "python/pydantic-ai_0005",
-    "sha": "48802e49c4c7",
+    "id": "python/orchest_0004",
+    "sha": "0e61b42ecba1",
+    "norm_edges": 4
+   },
+   {
+    "id": "python/pydantic-ai_0002",
+    "sha": "badf33aed63d",
+    "norm_edges": 4
+   },
+   {
+    "id": "python/RD-Agent_0009",
+    "sha": "7be597aec2eb",
     "norm_edges": 5
    },
    {
-    "id": "python/rembg_0003",
-    "sha": "fa72e2f030f1",
+    "id": "python/deepeval_0007",
+    "sha": "35a14fd5e6d0",
+    "norm_edges": 5
+   },
+   {
+    "id": "python/mem0_0012",
+    "sha": "8a8df5578087",
+    "norm_edges": 5
+   },
+   {
+    "id": "python/RD-Agent_0005",
+    "sha": "d9708b7f74f1",
     "norm_edges": 6
    },
    {
-    "id": "python/RD-Agent_0007",
-    "sha": "bc12905e1cd9",
+    "id": "python/deepeval_0005",
+    "sha": "d8d3ba3b9c42",
+    "norm_edges": 6
+   },
+   {
+    "id": "python/orchest_0018",
+    "sha": "9bba05c9bc20",
+    "norm_edges": 6
+   },
+   {
+    "id": "python/orchest_0010",
+    "sha": "31ad7f8fecea",
+    "norm_edges": 7
+   },
+   {
+    "id": "python/RD-Agent_0006",
+    "sha": "0813a7d1486b",
+    "norm_edges": 9
+   },
+   {
+    "id": "python/baselines_0009",
+    "sha": "ea32dd8ca7ba",
     "norm_edges": 9
    },
    {
@@ -38,69 +92,19 @@
     "norm_edges": 10
    },
    {
-    "id": "python/mem0_0004",
-    "sha": "30a0d2a09ec9",
-    "norm_edges": 12
+    "id": "python/ktransformers_0001",
+    "sha": "b416421287be",
+    "norm_edges": 11
    },
    {
-    "id": "python/mem0_0010",
-    "sha": "bdaef2745126",
+    "id": "python/agent-lightning_0009",
+    "sha": "c7e8fc8765a0",
     "norm_edges": 14
    },
    {
-    "id": "python/rembg_0006",
-    "sha": "bf8faa246612",
-    "norm_edges": 19
-   },
-   {
-    "id": "javascript/lighthouse-ci_0002",
-    "sha": "0ffd1ee8d87f",
-    "norm_edges": 2
-   },
-   {
-    "id": "javascript/react-lazyload_0001",
-    "sha": "9e3262620cbd",
-    "norm_edges": 3
-   },
-   {
-    "id": "javascript/es6-shim_0001",
-    "sha": "2b3610163676",
-    "norm_edges": 4
-   },
-   {
-    "id": "javascript/simple-statistics_0005",
-    "sha": "9e0636999271",
-    "norm_edges": 4
-   },
-   {
-    "id": "javascript/gridgarden_0001",
-    "sha": "644f1f8bc7be",
-    "norm_edges": 6
-   },
-   {
-    "id": "javascript/vue-router_0002",
-    "sha": "492b5014f237",
-    "norm_edges": 6
-   },
-   {
-    "id": "javascript/bluebird_0013",
-    "sha": "4fc2885c9ddd",
-    "norm_edges": 9
-   },
-   {
-    "id": "javascript/webtorrent-desktop_0002",
-    "sha": "09d1223ed184",
-    "norm_edges": 10
-   },
-   {
-    "id": "javascript/karma_0006",
-    "sha": "0fee349ffcaa",
-    "norm_edges": 13
-   },
-   {
-    "id": "javascript/shaka-player_0002",
-    "sha": "028154553a8b",
-    "norm_edges": 18
+    "id": "python/baselines_0002",
+    "sha": "fe85adc23ac5",
+    "norm_edges": 15
    }
   ],
   "trc-train-lite": [
@@ -110,163 +114,163 @@
     "norm_edges": 2
    },
    {
-    "id": "python/pydantic-ai_0005",
-    "sha": "48802e49c4c7",
-    "norm_edges": 5
+    "id": "python/orchest_0006",
+    "sha": "21b2fdf86d9d",
+    "norm_edges": 3
+   },
+   {
+    "id": "python/pydantic-ai_0002",
+    "sha": "badf33aed63d",
+    "norm_edges": 4
+   },
+   {
+    "id": "python/RD-Agent_0005",
+    "sha": "d9708b7f74f1",
+    "norm_edges": 6
+   },
+   {
+    "id": "python/orchest_0010",
+    "sha": "31ad7f8fecea",
+    "norm_edges": 7
    },
    {
     "id": "python/magika_0006",
     "sha": "d49831d14a64",
     "norm_edges": 10
-   },
-   {
-    "id": "javascript/lighthouse-ci_0002",
-    "sha": "0ffd1ee8d87f",
-    "norm_edges": 2
-   },
-   {
-    "id": "javascript/simple-statistics_0005",
-    "sha": "9e0636999271",
-    "norm_edges": 4
-   },
-   {
-    "id": "javascript/bluebird_0013",
-    "sha": "4fc2885c9ddd",
-    "norm_edges": 9
    }
   ],
   "trc-val-medium": [
    {
-    "id": "python/aider_0001",
-    "sha": "203b7904e913",
+    "id": "python/lerobot_0004",
+    "sha": "51b145cb49d6",
     "norm_edges": 2
    },
    {
-    "id": "python/Mobile-Security-Framework-MobSF_0010",
-    "sha": "980b1d07fdbe",
-    "norm_edges": 4
-   },
-   {
-    "id": "python/olmocr_0005",
-    "sha": "02172168a246",
-    "norm_edges": 4
-   },
-   {
-    "id": "python/cli_0020",
-    "sha": "e58358785b09",
-    "norm_edges": 5
-   },
-   {
-    "id": "python/aider_0011",
-    "sha": "0b631899ab3d",
-    "norm_edges": 6
-   },
-   {
-    "id": "python/celery_0042",
-    "sha": "163091a5621d",
-    "norm_edges": 7
-   },
-   {
-    "id": "python/cli_0006",
-    "sha": "7b550de4f927",
-    "norm_edges": 8
-   },
-   {
-    "id": "python/mlc-llm_0003",
-    "sha": "cc414c2e6b3f",
-    "norm_edges": 9
-   },
-   {
-    "id": "python/pydantic_0015",
-    "sha": "6940db2ccef3",
-    "norm_edges": 11
-   },
-   {
-    "id": "python/celery_0056",
-    "sha": "094d80bd1a0a",
-    "norm_edges": 16
-   },
-   {
-    "id": "javascript/cesium_0001",
-    "sha": "f9b6fe793c59",
-    "norm_edges": 2
-   },
-   {
-    "id": "javascript/mp-html_0004",
-    "sha": "4f638d65934c",
+    "id": "python/camel_0002",
+    "sha": "0b63cedf0d06",
     "norm_edges": 3
    },
    {
-    "id": "javascript/eslint_0013",
-    "sha": "6739d6473b1c",
+    "id": "python/pydantic_0010",
+    "sha": "b7521c27bc29",
+    "norm_edges": 3
+   },
+   {
+    "id": "python/Python_0007",
+    "sha": "82e5c379fe35",
     "norm_edges": 4
    },
    {
-    "id": "javascript/d3-array_0009",
-    "sha": "e7a621ecf6ee",
+    "id": "python/celery_0061",
+    "sha": "5c89048b01e8",
+    "norm_edges": 4
+   },
+   {
+    "id": "python/olmocr_0003",
+    "sha": "9b8f13debff4",
+    "norm_edges": 4
+   },
+   {
+    "id": "python/pydantic_0005",
+    "sha": "447acfe16c62",
+    "norm_edges": 4
+   },
+   {
+    "id": "python/Python_0011",
+    "sha": "fed3910468cb",
     "norm_edges": 5
    },
    {
-    "id": "javascript/eslint_0006",
-    "sha": "b202965e8b0f",
+    "id": "python/lerobot_0002",
+    "sha": "e90793d793f9",
+    "norm_edges": 5
+   },
+   {
+    "id": "python/pydantic_0012",
+    "sha": "b7d939395f88",
+    "norm_edges": 5
+   },
+   {
+    "id": "python/aider_0006",
+    "sha": "83305b4a94fa",
     "norm_edges": 6
    },
    {
-    "id": "javascript/violentmonkey_0004",
-    "sha": "914b7e9adaf3",
+    "id": "python/pydantic_0003",
+    "sha": "8a2698022133",
     "norm_edges": 6
    },
    {
-    "id": "javascript/violentmonkey_0005",
-    "sha": "37aebff0395c",
+    "id": "python/camel_0006",
+    "sha": "1130e7710839",
     "norm_edges": 7
    },
    {
-    "id": "javascript/cash_0002",
-    "sha": "2602e822f91c",
+    "id": "python/cli_0013",
+    "sha": "e683c6df9c0f",
+    "norm_edges": 7
+   },
+   {
+    "id": "python/celery_0001",
+    "sha": "92d1b2b6c0cc",
+    "norm_edges": 8
+   },
+   {
+    "id": "python/pydantic_0011",
+    "sha": "729dabba2687",
+    "norm_edges": 8
+   },
+   {
+    "id": "python/cli_0002",
+    "sha": "1259173da782",
     "norm_edges": 9
    },
    {
-    "id": "javascript/vimium_0003",
-    "sha": "9394dcd00c02",
+    "id": "python/cli_0012",
+    "sha": "4a2184bfba54",
     "norm_edges": 10
    },
    {
-    "id": "javascript/vimium_0008",
-    "sha": "3b49950ed011",
+    "id": "python/lerobot_0001",
+    "sha": "086488542074",
+    "norm_edges": 11
+   },
+   {
+    "id": "python/devika_0004",
+    "sha": "97651c97ab63",
     "norm_edges": 14
    }
   ],
   "trc-val-lite": [
    {
-    "id": "python/aider_0001",
-    "sha": "203b7904e913",
+    "id": "python/lerobot_0004",
+    "sha": "51b145cb49d6",
     "norm_edges": 2
    },
    {
-    "id": "python/cli_0020",
-    "sha": "e58358785b09",
-    "norm_edges": 5
+    "id": "python/Python_0007",
+    "sha": "82e5c379fe35",
+    "norm_edges": 4
    },
    {
-    "id": "python/cli_0006",
-    "sha": "7b550de4f927",
-    "norm_edges": 8
+    "id": "python/pydantic_0005",
+    "sha": "447acfe16c62",
+    "norm_edges": 4
    },
    {
-    "id": "javascript/cesium_0001",
-    "sha": "f9b6fe793c59",
-    "norm_edges": 2
+    "id": "python/aider_0006",
+    "sha": "83305b4a94fa",
+    "norm_edges": 6
    },
    {
-    "id": "javascript/d3-array_0009",
-    "sha": "e7a621ecf6ee",
-    "norm_edges": 5
-   },
-   {
-    "id": "javascript/violentmonkey_0005",
-    "sha": "37aebff0395c",
+    "id": "python/cli_0013",
+    "sha": "e683c6df9c0f",
     "norm_edges": 7
+   },
+   {
+    "id": "python/cli_0002",
+    "sha": "1259173da782",
+    "norm_edges": 9
    }
   ],
   "trc-test-medium": [
@@ -276,33 +280,103 @@
     "norm_edges": 2
    },
    {
-    "id": "python/JARVIS_0005",
-    "sha": "8cb4915b983b",
+    "id": "python/keylime_0003",
+    "sha": "5bff4386eea6",
+    "norm_edges": 2
+   },
+   {
+    "id": "python/pipenv_0002",
+    "sha": "0221429ee964",
+    "norm_edges": 2
+   },
+   {
+    "id": "python/HanLP_0017",
+    "sha": "43677ee164e9",
     "norm_edges": 3
    },
    {
-    "id": "python/onnx_0007",
-    "sha": "5f9491d9159d",
+    "id": "python/LaTeX-OCR_0008",
+    "sha": "a528d2d23c48",
     "norm_edges": 3
    },
    {
-    "id": "python/fashion-mnist_0001",
-    "sha": "b9e353471f91",
+    "id": "python/hackingtool_0010",
+    "sha": "ba504cef8199",
+    "norm_edges": 3
+   },
+   {
+    "id": "python/keylime_0018",
+    "sha": "3978764d1a51",
+    "norm_edges": 3
+   },
+   {
+    "id": "python/pip_0034",
+    "sha": "a4a710107831",
+    "norm_edges": 3
+   },
+   {
+    "id": "python/SWE-agent_0010",
+    "sha": "705922ee32b3",
     "norm_edges": 4
    },
    {
-    "id": "python/pip_0027",
-    "sha": "4b44b0c0d34b",
+    "id": "python/django_0005",
+    "sha": "080fbdd69043",
     "norm_edges": 4
    },
    {
-    "id": "python/HanLP_0023",
-    "sha": "45837a630fbb",
+    "id": "python/hummingbot_0005",
+    "sha": "1678be2c4c07",
+    "norm_edges": 4
+   },
+   {
+    "id": "python/llama_index_0005",
+    "sha": "8a3171f5824f",
+    "norm_edges": 4
+   },
+   {
+    "id": "python/pip_0006",
+    "sha": "e899b2a953a8",
+    "norm_edges": 4
+   },
+   {
+    "id": "python/pip_0028",
+    "sha": "1db4f3b75dc2",
+    "norm_edges": 4
+   },
+   {
+    "id": "python/transferlearning_0001",
+    "sha": "2cd779e943bd",
+    "norm_edges": 4
+   },
+   {
+    "id": "python/FramePack_0001",
+    "sha": "0cff900d93f2",
     "norm_edges": 5
    },
    {
-    "id": "python/last30days-skill_0009",
-    "sha": "bc85ef9bb452",
+    "id": "python/TradingAgents_0010",
+    "sha": "53f294a9a4b1",
+    "norm_edges": 5
+   },
+   {
+    "id": "python/dspy_0002",
+    "sha": "44dcdec3ff52",
+    "norm_edges": 5
+   },
+   {
+    "id": "python/llama_index_0002",
+    "sha": "d77dbb1c897e",
+    "norm_edges": 5
+   },
+   {
+    "id": "python/pip_0001",
+    "sha": "9acb79602141",
+    "norm_edges": 5
+   },
+   {
+    "id": "python/redis-py_0003",
+    "sha": "b7638261aa48",
     "norm_edges": 5
    },
    {
@@ -311,8 +385,28 @@
     "norm_edges": 5
    },
    {
-    "id": "python/keylime_0024",
-    "sha": "a0c7aab65101",
+    "id": "python/TradingAgents_0008",
+    "sha": "9c7d5673eda8",
+    "norm_edges": 6
+   },
+   {
+    "id": "python/django_0004",
+    "sha": "8280a89cf6a6",
+    "norm_edges": 6
+   },
+   {
+    "id": "python/keylime_0034",
+    "sha": "d9fc5e94ebea",
+    "norm_edges": 6
+   },
+   {
+    "id": "python/pip_0010",
+    "sha": "c7d6f1aaa179",
+    "norm_edges": 6
+   },
+   {
+    "id": "python/pip_0025",
+    "sha": "66aedd22f4d0",
     "norm_edges": 6
    },
    {
@@ -321,23 +415,48 @@
     "norm_edges": 6
    },
    {
-    "id": "python/dspy_0010",
-    "sha": "7c13449c3269",
+    "id": "python/ArchiveBox_0009",
+    "sha": "1327c412a40b",
     "norm_edges": 7
    },
    {
-    "id": "python/loguru_0009",
-    "sha": "b9a5783f5ced",
+    "id": "python/TradingAgents_0002",
+    "sha": "25e6e1708b5b",
     "norm_edges": 7
    },
    {
-    "id": "python/ChatterBot_0009",
-    "sha": "b5633af1405c",
+    "id": "python/keylime_0021",
+    "sha": "97908b250ef6",
+    "norm_edges": 7
+   },
+   {
+    "id": "python/llama_index_0018",
+    "sha": "e72da1601120",
+    "norm_edges": 7
+   },
+   {
+    "id": "python/mitmproxy_0006",
+    "sha": "1235c5a839f9",
+    "norm_edges": 7
+   },
+   {
+    "id": "python/spleeter_0001",
+    "sha": "4338665d6046",
+    "norm_edges": 7
+   },
+   {
+    "id": "python/SWE-agent_0001",
+    "sha": "be0b7ec1335e",
     "norm_edges": 8
    },
    {
-    "id": "python/fabric_0006",
-    "sha": "1617d1a30d18",
+    "id": "python/dspy_0006",
+    "sha": "362d3abc9e61",
+    "norm_edges": 8
+   },
+   {
+    "id": "python/keylime_0023",
+    "sha": "8fb923b18a67",
     "norm_edges": 8
    },
    {
@@ -346,44 +465,79 @@
     "norm_edges": 8
    },
    {
-    "id": "python/superset_0034",
-    "sha": "8565515b6037",
+    "id": "python/pipenv_0004",
+    "sha": "3424d58872e1",
     "norm_edges": 8
    },
    {
-    "id": "python/TradingAgents_0021",
-    "sha": "b47082bf6779",
+    "id": "python/redis-py_0004",
+    "sha": "db1d597195d5",
+    "norm_edges": 8
+   },
+   {
+    "id": "python/HanLP_0010",
+    "sha": "024654dfaca7",
     "norm_edges": 9
    },
    {
-    "id": "python/pipenv_0010",
-    "sha": "bd5014be30e9",
+    "id": "python/TradingAgents_0018",
+    "sha": "dcf05e33b65a",
     "norm_edges": 9
    },
    {
-    "id": "python/TradingAgents_0006",
-    "sha": "71b88f7c66f0",
+    "id": "python/hummingbot_0002",
+    "sha": "a7d3526a89f6",
+    "norm_edges": 9
+   },
+   {
+    "id": "python/rasa_0003",
+    "sha": "a6abd6a2c4e4",
+    "norm_edges": 9
+   },
+   {
+    "id": "python/TradingAgents_0003",
+    "sha": "936aacb2d18a",
     "norm_edges": 10
    },
    {
-    "id": "python/onnx_0005",
-    "sha": "44613e818cce",
+    "id": "python/deepface_0003",
+    "sha": "5d5afca10f81",
     "norm_edges": 10
    },
    {
-    "id": "python/ccxt_0001",
-    "sha": "8d4813c279fa",
+    "id": "python/llama_index_0009",
+    "sha": "7c3fcd0bac27",
+    "norm_edges": 10
+   },
+   {
+    "id": "python/HanLP_0013",
+    "sha": "128758c7c54f",
     "norm_edges": 11
    },
    {
-    "id": "python/ArchiveBox_0008",
-    "sha": "b00a2aea0b7c",
+    "id": "python/VideoLingo_0007",
+    "sha": "ec0660629a65",
+    "norm_edges": 11
+   },
+   {
+    "id": "python/hummingbot_0009",
+    "sha": "4c79c21f8864",
+    "norm_edges": 11
+   },
+   {
+    "id": "python/superset_0010",
+    "sha": "a01dbb068b0e",
+    "norm_edges": 11
+   },
+   {
+    "id": "python/dspy_0007",
+    "sha": "ab2ecccb3c98",
     "norm_edges": 12
    },
    {
-    "id": "python/mitmproxy_0017",
-    "sha": "a9894cc659b9",
-    "norm_edges": 12
+    "id": "python/SWE-agent_0002",
+    "sha": "d786e6d76ed8",
+    "norm_edges": 13
    },
    {
     "id": "python/vllm_0005",
@@ -391,184 +545,34 @@
     "norm_edges": 13
    },
    {
-    "id": "python/jieba_0005",
-    "sha": "500f3aef345a",
-    "norm_edges": 15
-   },
-   {
-    "id": "python/annotated_deep_learning_paper_implementations_0017",
-    "sha": "94ec28d08987",
-    "norm_edges": 16
-   },
-   {
-    "id": "python/SWE-agent_0005",
-    "sha": "f062f0a89599",
-    "norm_edges": 18
-   },
-   {
-    "id": "python/annotated_deep_learning_paper_implementations_0010",
-    "sha": "45dfd33a1547",
-    "norm_edges": 20
-   },
-   {
-    "id": "python/EasyOCR_0003",
-    "sha": "09cc55319db0",
-    "norm_edges": 23
-   },
-   {
-    "id": "python/HanLP_0022",
-    "sha": "06e72a80b0ab",
-    "norm_edges": 27
-   },
-   {
-    "id": "javascript/anything-llm_0004",
-    "sha": "cd4b493bc8d4",
-    "norm_edges": 2
-   },
-   {
-    "id": "javascript/dva_0003",
-    "sha": "17f24eab30f2",
-    "norm_edges": 3
-   },
-   {
-    "id": "javascript/quark-h5_0002",
-    "sha": "cb488e3420f5",
-    "norm_edges": 3
-   },
-   {
-    "id": "javascript/functions-samples_0002",
-    "sha": "254c0c3af54e",
-    "norm_edges": 4
-   },
-   {
-    "id": "javascript/rsvp.js_0001",
-    "sha": "185e7d2d078a",
-    "norm_edges": 4
-   },
-   {
-    "id": "javascript/dat_0003",
-    "sha": "8126192ba48d",
-    "norm_edges": 5
-   },
-   {
-    "id": "javascript/marktext_0007",
-    "sha": "49a6b5fb8326",
-    "norm_edges": 5
-   },
-   {
-    "id": "javascript/shelljs_0002",
-    "sha": "858ba8973a05",
-    "norm_edges": 5
-   },
-   {
-    "id": "javascript/F2_0005",
-    "sha": "8ada39360072",
-    "norm_edges": 6
-   },
-   {
-    "id": "javascript/glide_0006",
-    "sha": "39058e18f130",
-    "norm_edges": 6
-   },
-   {
-    "id": "javascript/react-native-dom_0002",
-    "sha": "e9b5e3a9bc44",
-    "norm_edges": 6
-   },
-   {
-    "id": "javascript/Bubble-Card_0001",
-    "sha": "f8ad80bf5085",
-    "norm_edges": 7
-   },
-   {
-    "id": "javascript/eslint-plugin-react_0003",
-    "sha": "73c827275541",
-    "norm_edges": 7
-   },
-   {
-    "id": "javascript/react-native-dom_0005",
-    "sha": "ff864bca6e4e",
-    "norm_edges": 7
-   },
-   {
-    "id": "javascript/whistle_0005",
-    "sha": "9e5651883bee",
-    "norm_edges": 7
-   },
-   {
-    "id": "javascript/react-native-dom_0001",
-    "sha": "c252b38770e1",
-    "norm_edges": 8
-   },
-   {
-    "id": "javascript/whistle_0008",
-    "sha": "9c5cb03b40f5",
-    "norm_edges": 8
-   },
-   {
-    "id": "javascript/porffor_0001",
-    "sha": "8004ac837ab3",
-    "norm_edges": 9
-   },
-   {
-    "id": "javascript/wavedrom_0001",
-    "sha": "36e2b30300c9",
-    "norm_edges": 9
-   },
-   {
-    "id": "javascript/eslint-plugin-react_0009",
-    "sha": "58b71c87d6e6",
-    "norm_edges": 10
-   },
-   {
-    "id": "javascript/tfjs-examples_0010",
-    "sha": "2f98c948f596",
-    "norm_edges": 10
-   },
-   {
-    "id": "javascript/micro-frontends_0003",
-    "sha": "966a9a007d76",
-    "norm_edges": 11
-   },
-   {
-    "id": "javascript/tfjs-examples_0004",
-    "sha": "674af8ef0756",
-    "norm_edges": 11
-   },
-   {
-    "id": "javascript/react-native-dom_0004",
-    "sha": "e42f94136b23",
-    "norm_edges": 12
-   },
-   {
-    "id": "javascript/itty-bitty_0002",
-    "sha": "4d9e6e227e29",
-    "norm_edges": 13
-   },
-   {
-    "id": "javascript/absurd-sql_0002",
-    "sha": "c9ef2ca94097",
+    "id": "python/keylime_0038",
+    "sha": "84ec544ea480",
     "norm_edges": 14
    },
    {
-    "id": "javascript/F2_0010",
-    "sha": "5d89029be0c0",
+    "id": "python/llama_index_0008",
+    "sha": "633aa10e47a4",
     "norm_edges": 15
    },
    {
-    "id": "javascript/electron-sample-apps_0009",
-    "sha": "8cbf19fccc7e",
+    "id": "python/transferlearning_0005",
+    "sha": "c831a6a500cb",
+    "norm_edges": 15
+   },
+   {
+    "id": "python/mitmproxy_0011",
+    "sha": "636b23a1495f",
     "norm_edges": 16
    },
    {
-    "id": "javascript/nerv_0006",
-    "sha": "7a37d4cc7b6b",
-    "norm_edges": 17
+    "id": "python/JARVIS_0001",
+    "sha": "96e417dcf9bc",
+    "norm_edges": 19
    },
    {
-    "id": "javascript/LokiJS_0005",
-    "sha": "b3359c3226f3",
-    "norm_edges": 21
+    "id": "python/EasyOCR_0006",
+    "sha": "eef3148d4353",
+    "norm_edges": 22
    }
   ],
   "trc-test-lite": [
@@ -578,33 +582,78 @@
     "norm_edges": 2
    },
    {
-    "id": "python/fashion-mnist_0001",
-    "sha": "b9e353471f91",
+    "id": "python/HanLP_0017",
+    "sha": "43677ee164e9",
+    "norm_edges": 3
+   },
+   {
+    "id": "python/keylime_0018",
+    "sha": "3978764d1a51",
+    "norm_edges": 3
+   },
+   {
+    "id": "python/hummingbot_0005",
+    "sha": "1678be2c4c07",
     "norm_edges": 4
    },
    {
-    "id": "python/last30days-skill_0009",
-    "sha": "bc85ef9bb452",
+    "id": "python/pip_0028",
+    "sha": "1db4f3b75dc2",
+    "norm_edges": 4
+   },
+   {
+    "id": "python/TradingAgents_0010",
+    "sha": "53f294a9a4b1",
     "norm_edges": 5
    },
    {
-    "id": "python/dspy_0010",
-    "sha": "7c13449c3269",
+    "id": "python/redis-py_0003",
+    "sha": "b7638261aa48",
+    "norm_edges": 5
+   },
+   {
+    "id": "python/django_0004",
+    "sha": "8280a89cf6a6",
+    "norm_edges": 6
+   },
+   {
+    "id": "python/pip_0025",
+    "sha": "66aedd22f4d0",
+    "norm_edges": 6
+   },
+   {
+    "id": "python/keylime_0021",
+    "sha": "97908b250ef6",
     "norm_edges": 7
    },
    {
-    "id": "python/fabric_0006",
-    "sha": "1617d1a30d18",
+    "id": "python/spleeter_0001",
+    "sha": "4338665d6046",
+    "norm_edges": 7
+   },
+   {
+    "id": "python/keylime_0023",
+    "sha": "8fb923b18a67",
     "norm_edges": 8
    },
    {
-    "id": "python/TradingAgents_0021",
-    "sha": "b47082bf6779",
+    "id": "python/HanLP_0010",
+    "sha": "024654dfaca7",
     "norm_edges": 9
    },
    {
-    "id": "python/ccxt_0001",
-    "sha": "8d4813c279fa",
+    "id": "python/rasa_0003",
+    "sha": "a6abd6a2c4e4",
+    "norm_edges": 9
+   },
+   {
+    "id": "python/llama_index_0009",
+    "sha": "7c3fcd0bac27",
+    "norm_edges": 10
+   },
+   {
+    "id": "python/superset_0010",
+    "sha": "a01dbb068b0e",
     "norm_edges": 11
    },
    {
@@ -613,53 +662,8 @@
     "norm_edges": 13
    },
    {
-    "id": "python/SWE-agent_0005",
-    "sha": "f062f0a89599",
-    "norm_edges": 18
-   },
-   {
-    "id": "javascript/anything-llm_0004",
-    "sha": "cd4b493bc8d4",
-    "norm_edges": 2
-   },
-   {
-    "id": "javascript/functions-samples_0002",
-    "sha": "254c0c3af54e",
-    "norm_edges": 4
-   },
-   {
-    "id": "javascript/marktext_0007",
-    "sha": "49a6b5fb8326",
-    "norm_edges": 5
-   },
-   {
-    "id": "javascript/react-native-dom_0002",
-    "sha": "e9b5e3a9bc44",
-    "norm_edges": 6
-   },
-   {
-    "id": "javascript/react-native-dom_0005",
-    "sha": "ff864bca6e4e",
-    "norm_edges": 7
-   },
-   {
-    "id": "javascript/whistle_0008",
-    "sha": "9c5cb03b40f5",
-    "norm_edges": 8
-   },
-   {
-    "id": "javascript/tfjs-examples_0010",
-    "sha": "2f98c948f596",
-    "norm_edges": 10
-   },
-   {
-    "id": "javascript/react-native-dom_0004",
-    "sha": "e42f94136b23",
-    "norm_edges": 12
-   },
-   {
-    "id": "javascript/F2_0010",
-    "sha": "5d89029be0c0",
+    "id": "python/transferlearning_0005",
+    "sha": "c831a6a500cb",
     "norm_edges": 15
    }
   ]

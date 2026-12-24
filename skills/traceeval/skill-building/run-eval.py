@@ -15,14 +15,20 @@
 # makes the two languages gradable by one rule). Scoring:
 #   edge_f1 = F1 of predicted vs true edges   (the gradient)
 #   solved  = 1.0 iff the normalized edge sets are identical
-# Missing/malformed/non-JSON output scores 0 instead of raising. Deterministic.
+# A missing or unusable deliverable (non-JSON, wrong shape, not a file) scores 0 on both
+# tests. A broken fixture (answer key or meta.json) is an infrastructure failure, not a
+# zero: the grader exits with code 3 and writes no result. Deterministic.
 
 import json
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import normalize_edges as norm  # noqa: E402
+try:
+    import normalize_edges as norm  # noqa: E402
+except ImportError as e:
+    print("grader infrastructure error: %s" % e, file=sys.stderr)
+    sys.exit(3)
 
 DELIVERABLE = "callgraph.json"
 MODES = ["init", "stdlib"]
@@ -68,10 +74,12 @@ def main():
         detail = "output/%s not found" % DELIVERABLE
     else:
         try:
-            with open(deliverable, encoding="utf-8") as f:
+            # utf-8-sig: Windows tools often prepend a BOM, which plain utf-8 JSON rejects
+            with open(deliverable, encoding="utf-8-sig") as f:
                 produced = edges(json.load(f), language)
-        except (json.JSONDecodeError, UnicodeDecodeError) as e:
-            detail = "output/%s is not valid JSON: %s" % (DELIVERABLE, e)
+        except Exception as e:
+            produced = set()
+            detail = "output/%s is not readable JSON: %s" % (DELIVERABLE, e)
 
     tp = len(gt & produced)
     p = tp / len(produced) if produced else 0.0
@@ -91,4 +99,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as e:  # a bad deliverable is scored in main(); only the grader's own side escapes
+        print("grader infrastructure error: %s: %s" % (type(e).__name__, e), file=sys.stderr)
+        sys.exit(3)

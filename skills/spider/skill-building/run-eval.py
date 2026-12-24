@@ -33,9 +33,12 @@ types are normalised (3 vs 3.0, whitespace-trimmed strings, NULL sentinel):
 
 Each predicted query runs under a wall-clock watchdog (conn.interrupt from a timer) and
 a row cap, so a pathological cross-join can't hang or exhaust the grader. A missing,
-empty, non-executable, timed-out, or over-large deliverable scores 0 (reason in detail)
-rather than raising. Deterministic given the pinned database: unordered results are
-compared as multisets, so SQLite's row order is irrelevant.
+empty, non-executable, timed-out, or over-large deliverable scores 0 on both tests
+(reason in detail) rather than raising. A missing database, or a gold query that errors
+or returns no rows, is an infrastructure failure, not a zero: the grader exits with code
+3 and writes no result, so the cell is reported as failed instead of scored.
+Deterministic given the pinned database: unordered results are compared as multisets, so
+SQLite's row order is irrelevant.
 """
 
 import collections
@@ -72,26 +75,36 @@ def canon_row(row):
 
 
 def split_first_statement(text):
-    """First top-level SQL statement (semicolons inside single/double-quoted strings are
-    ignored). Strips markdown fences an agent might wrongly wrap the query in."""
+    """First non-empty SQL statement, comments removed. Semicolons inside string literals,
+    quoted identifiers and comments do not end a statement. Strips markdown fences an agent
+    might wrongly wrap the query in. Returns "" when there is nothing but comments."""
     t = text.strip()
     if t.startswith("```"):
         t = t.split("\n", 1)[1] if "\n" in t else ""
         if "```" in t:
             t = t[: t.index("```")]
-    out, quote = [], None
-    for ch in t:
-        if quote:
-            out.append(ch)
-            if ch == quote:
-                quote = None
-        elif ch in ("'", '"'):
-            quote = ch
-            out.append(ch)
+    out, i, n = [], 0, len(t)
+    while i < n:
+        ch = t[i]
+        if t.startswith("--", i):
+            end = t.find("\n", i)
+            i = n if end < 0 else end  # keep the newline as the separator
+        elif t.startswith("/*", i):
+            end = t.find("*/", i + 2)
+            i = n if end < 0 else end + 2
+            out.append(" ")
+        elif ch in "'\"`[":
+            end = t.find("]" if ch == "[" else ch, i + 1)
+            end = n if end < 0 else end + 1
+            out.append(t[i:end])
+            i = end
         elif ch == ";":
-            break
+            if "".join(out).strip():
+                break
+            out, i = [], i + 1
         else:
             out.append(ch)
+            i += 1
     return "".join(out).strip()
 
 
@@ -127,9 +140,7 @@ def compare(gold_rows, pred_rows, order_matters):
         solved = collections.Counter(g) == collections.Counter(p)
 
     gc, pc = collections.Counter(g), collections.Counter(p)
-    if not gc:
-        f1 = 1.0 if not pc else 0.0
-    elif not pc:
+    if not pc:
         f1 = 0.0
     else:
         overlap = sum((gc & pc).values())
@@ -139,18 +150,27 @@ def compare(gold_rows, pred_rows, order_matters):
     return f1, (1.0 if solved else 0.0)
 
 
+class BrokenFixture(Exception):
+    """The answer key or database is unusable — nothing about the deliverable was measured."""
+
+
 def grade(db_path, gold_sql, pred_text, order_matters):
-    """Return (execution_f1, solved, summary). Never raises for a bad deliverable."""
-    pred_sql = split_first_statement(pred_text)
-    if not pred_sql:
-        return 0.0, 0.0, "no SQL statement in deliverable"
+    """Return (execution_f1, solved, summary). Never raises for a bad deliverable; raises
+    BrokenFixture when the gold side cannot be evaluated."""
+    if not os.path.isfile(db_path):
+        raise BrokenFixture("database %s missing" % db_path)
     uri = pathlib.Path(db_path).resolve().as_uri() + "?mode=ro"
     conn = sqlite3.connect(uri, uri=True, timeout=5)
     conn.text_factory = lambda b: b.decode("utf-8", "replace")
     try:
         gold_rows, gold_err = run_query(conn, gold_sql)
         if gold_err is not None:
-            return 0.0, 0.0, f"gold query failed to execute ({gold_err}) — DB/gold drift"
+            raise BrokenFixture("gold query failed to execute (%s) — DB/gold drift" % gold_err)
+        if not gold_rows:
+            raise BrokenFixture("gold query returns no rows — any empty result would match it")
+        pred_sql = split_first_statement(pred_text)
+        if not pred_sql:
+            return 0.0, 0.0, "no SQL statement in deliverable"
         pred_rows, pred_err = run_query(conn, pred_sql)
     finally:
         conn.close()
@@ -173,14 +193,16 @@ def main():
     db_path = os.path.join(here, "databases", gold["db_id"] + ".sqlite")
 
     deliverable = os.path.join(cell_cwd, "output", DELIVERABLE)
-    if not os.path.exists(db_path):
-        f1, solved, summary = 0.0, 0.0, "database %s.sqlite missing" % gold["db_id"]
-    elif not os.path.exists(deliverable):
-        f1, solved, summary = 0.0, 0.0, "output/%s not found" % DELIVERABLE
-    else:
-        with open(deliverable, encoding="utf-8", errors="replace") as f:
+    pred_text, problem = "", None
+    try:
+        with open(deliverable, encoding="utf-8-sig", errors="replace") as f:
             pred_text = f.read()
-        f1, solved, summary = grade(db_path, gold["gold_sql"], pred_text, gold["order_matters"])
+    except FileNotFoundError:
+        problem = "output/%s not found" % DELIVERABLE
+    except OSError as e:
+        problem = "output/%s is not readable: %s" % (DELIVERABLE, type(e).__name__)
+    f1, solved, summary = grade(db_path, gold["gold_sql"], pred_text, gold["order_matters"])
+    summary = problem or summary
 
     result = {
         "schemaVersion": 1,
@@ -206,4 +228,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as e:  # a bad deliverable is scored in main(); only the grader's own side escapes
+        print("grader infrastructure error: %s: %s" % (type(e).__name__, e), file=sys.stderr)
+        sys.exit(3)

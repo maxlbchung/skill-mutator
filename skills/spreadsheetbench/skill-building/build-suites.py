@@ -37,8 +37,9 @@ verified subset ships one, expert-checked.) This build:
     drops answer ranges above MAX_CELLS cells (grading cost outlier);
   - VERIFIES every pooled instance with the real grader: the golden workbook itself must
     score solved=1.0 (self-consistency of key + segments) and the UNTOUCHED init workbook
-    must NOT (a no-op that already passes cannot discriminate; its cell_accuracy IS the
-    task's score floor, recorded as `floor`) — failures are dropped AND recorded in
+    must NOT (a no-op that already passes cannot discriminate; the share of answer cells it
+    already has right is recorded as `floor` — a covariate for the deal, not a score: the
+    grader's cell_accuracy counts only cells that change, so a no-op scores 0) — failures are dropped AND recorded in
     skill-building/task-blocklist.json (suitegen.record_faulty), alongside instances the
     upstream `exclude` annotation flags, instances flagged by the LLM spec audit
     (audit-tasks.mjs), or by hand; blocklisted ids are excluded from the pool before
@@ -114,8 +115,8 @@ position canonicalizes against the golden workbook (the raw strings carry stray 
 comma-bearing sheet names / whole-column ranges — parsed and frozen into each task's
 gold.json at build time), whose golden answer cells all carry cached values readable by
 openpyxl without recalculation, and whose answer range is ≤50k cells; each gold-checked
-(golden must self-score solved=1.0, the untouched init must not — its cell accuracy is
-the task's no-op floor, recorded per task). Instances recorded in
+(golden must self-score solved=1.0, the untouched init must not — the share of answer cells
+it already has right is recorded per task as `floor`, a covariate for the deal). Instances recorded in
 skill-building/task-blocklist.json (gold-check failures, upstream `exclude` annotations,
 LLM spec-audit flags, manual autopsies — each entry carries its reason) are excluded from
 the pool before splitting.
@@ -138,9 +139,11 @@ The grader (run-eval.py) reads gold.json's canonical (sheet, range) segments and
 the delivered output/output.xlsx to golden.xlsx cell-by-cell with openpyxl
 data_only=True (cached values, no recalculation), mirroring the official SpreadsheetBench
 normalization (numbers rounded to 2 dp, datetimes to Excel serial, ""/None equivalent,
-strict type check): `cell_accuracy` = matching answer cells / total answer cells
-(continuous partial credit); `solved` = 1.0 iff every answer cell matches. A missing
-sheet fails its segment; a missing/corrupt deliverable scores 0.
+strict type check): `cell_accuracy` = max(0, (cells fixed - already-right cells broken) /
+cells whose golden value differs from the input's) — continuous partial credit in which
+handing back the input scores 0; `solved` = 1.0 iff every answer cell matches. A missing
+sheet fails its segment; a missing/corrupt deliverable scores 0 on both; an unreadable answer
+key or input makes the grader exit with code 3 instead (infrastructure, not a zero).
 
 This prose is human-only — it is never sent to the model. The per-task build instruction
 lives in tasks.jsonl; the capability lives in the skill under evaluation.
@@ -287,6 +290,7 @@ def verify_pool(pool, grader, skill_dir):
             wb_values = openpyxl.load_workbook(golden_path, data_only=True)
             wb_formulas = openpyxl.load_workbook(golden_path, data_only=False)
             segments = canonical_segments(r, wb_values)
+            wb_init = openpyxl.load_workbook(init_path, data_only=True)
         except Exception as e:
             dropped.append((rid, f"cannot canonicalize: {e}"))
             continue
@@ -299,17 +303,17 @@ def verify_pool(pool, grader, skill_dir):
         if bad:
             dropped.append((rid, f"golden has {bad}/{ncells} uncached formula cells"))
             continue
-        g_match, g_total, g_detail = grader.grade(golden_path, golden_path, segments)
-        if g_match != g_total:
+        gold, g_detail = grader.count_cells(wb_values, wb_init, wb_values, segments)
+        if gold["matched"] != gold["total"]:
             dropped.append((rid, f"golden not self-consistent: {g_detail}"))
             continue
-        f_match, f_total, _ = grader.grade(golden_path, init_path, segments)
-        if f_match == f_total:
+        noop, _ = grader.count_cells(wb_values, wb_init, wb_init, segments)
+        if noop["matched"] == noop["total"]:
             dropped.append((rid, "untouched init already passes — cannot discriminate"))
             continue
         r["_segments"] = segments
         r["_ncells"] = ncells
-        r["_floor"] = round(f_match / f_total, 3)
+        r["_floor"] = round(noop["matched"] / noop["total"], 3)
         kept.append(r)
     for rid, why in dropped:
         print(f"  DROP id {rid}: {why}")

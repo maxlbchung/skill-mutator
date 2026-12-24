@@ -1,4 +1,83 @@
 {
  "benchmark": "spider",
- "entries": []
+ "entries": [
+  {
+   "id": "0160bc170acc",
+   "source": "manual",
+   "reason": "\"attribute\" is ambiguous: gold groups by attribute_value, grouping by attribute_id gives different entries (8 vs 4)",
+   "date": "2026-12-23"
+  },
+  {
+   "id": "1f1d537b859d",
+   "source": "manual",
+   "reason": "gold filters by the professor's home department, the question by the class's department (2 vs 3 rows)",
+   "date": "2026-12-23"
+  },
+  {
+   "id": "3d897bf81155",
+   "source": "manual",
+   "reason": "question text is cut off mid-sentence (\"... committee and\")",
+   "date": "2026-12-23"
+  },
+  {
+   "id": "45f4ee859933",
+   "source": "manual",
+   "reason": "gold filters countrylanguage and takes max(Percentage) per country, not the count of Spanish-speaking countries the question asks for",
+   "date": "2026-12-23"
+  },
+  {
+   "id": "483877b308f4",
+   "source": "manual",
+   "reason": "question requires both conditions (Regular AND granted more than 100), gold joins them with OR",
+   "date": "2026-12-23"
+  },
+  {
+   "id": "67ae3624c25b",
+   "source": "manual",
+   "reason": "question requires both conditions (Regular AND granted more than 100), gold joins them with OR",
+   "date": "2026-12-23"
+  },
+  {
+   "id": "896955a7cac6",
+   "source": "manual",
+   "reason": "gold filters by the professor's home department, the question by the class's department (2 vs 3 rows)",
+   "date": "2026-12-23"
+  },
+  {
+   "id": "a7e1d1a0285b",
+   "source": "manual",
+   "reason": "gold counts distinct product names Sony does not use, not products Sony does not make (9 vs 10)",
+   "date": "2026-12-23"
+  },
+  {
+   "id": "baa3bd32e8df",
+   "source": "manual",
+   "reason": "gold filters countrylanguage and takes max(Percentage) per country, not the count of Spanish-speaking countries the question asks for",
+   "date": "2026-12-23"
+  },
+  {
+   "id": "c3671d2352f0",
+   "source": "manual",
+   "reason": "\"attribute\" is ambiguous: gold groups by attribute_value, grouping by attribute_id gives different entries (8 vs 4)",
+   "date": "2026-12-23"
+  },
+  {
+   "id": "c55fe87f795b",
+   "source": "manual",
+   "reason": "nothing in the schema says which of follows.f1/f2 is the follower; the two readings give different answers",
+   "date": "2026-12-23"
+  },
+  {
+   "id": "e84a4c9b7a8f",
+   "source": "manual",
+   "reason": "question does not say to return the role type, gold does",
+   "date": "2026-12-23"
+  },
+  {
+   "id": "f884eb10cd05",
+   "source": "manual",
+   "reason": "gold counts distinct product names Sony does not use, not products Sony does not make (9 vs 10)",
+   "date": "2026-12-23"
+  }
+ ]
 }

@@ -119,6 +119,33 @@ def split_hashed_trainval(items, id_of, ratio=(1, 1, 3), salt="tv1", key=None):
     return train, val, test_w
 
 
+def split_grouped(items, id_of, group_of, ratio=(1, 1, 3)):
+    """split_hashed at GROUP level: whole groups (source table, database, repo, paraphrase
+    family) are dealt to (train, val, test), so nothing sharing a group can straddle two
+    splits. The ratio applies to the number of groups, not items. Within a split, items are
+    interleaved across groups — every group's first item, then every group's second, … (both
+    orders by sha256) — so a prefix of the window spans as many distinct groups as possible.
+    Deterministic."""
+    by_group = {}
+    for it in shuffle_hashed(items, id_of):
+        by_group.setdefault(str(group_of(it)), []).append(it)
+    windows = _windows(shuffle_hashed(list(by_group), lambda g: g), ratio)
+    out = []
+    for groups in windows:
+        depth = max((len(by_group[g]) for g in groups), default=0)
+        out.append([by_group[g][i] for i in range(depth) for g in groups if i < len(by_group[g])])
+    assert_disjoint(out, group_of, "group")
+    return tuple(out)
+
+
+def assert_disjoint(windows, key_of, label="key"):
+    """Hard-fail when any two splits share a key (a leaked id, group, database, repo, …)."""
+    seen = {}
+    for i, items in enumerate(windows):
+        for k in {str(key_of(it)) for it in items}:
+            assert seen.setdefault(k, i) == i, f"{label} {k!r} is in two splits"
+
+
 def split_chrono(items, ratio=(1, 1, 3)):
     """Partition an ALREADY-SORTED list (oldest first) into contiguous (train, val, test)
     windows at the given ratio; test gets the NEWEST instances. Only for still-live
@@ -128,20 +155,24 @@ def split_chrono(items, ratio=(1, 1, 3)):
     return _windows(items, ratio)
 
 
-def cap_tests(tests, max_tests=25, max_bytes=2_000_000, size_of=None):
-    """Keep tests in order up to the count/size budget (always keeps the first one).
-    Returns (kept, total). Caller should log kept/total — silent truncation reads as
-    full coverage. size_of(test) defaults to len of input+output string fields."""
+def cap_tests(tests, max_tests=20, max_bytes=10_000_000, max_test_bytes=3_000_000, size_of=None):
+    """Bound a task's hidden tests: skip any single test over max_test_bytes, then keep up to
+    max_tests spread evenly over the size order (the smallest AND the largest that fits), fewer
+    if their total would pass max_bytes. Returns (kept in original order, total available).
+    Pass HIDDEN tests only — samples the agent can read are not a test — and drop the instance
+    when too few survive: large-input problems are the ones that lose tests here. Log
+    kept/total; silent truncation reads as full coverage. size_of(test) defaults to len of the
+    input+output string fields."""
     if size_of is None:
         size_of = lambda t: len(str(t.get("input", ""))) + len(str(t.get("output", "")))
-    kept, size = [], 0
-    for t in tests:
-        cost = size_of(t)
-        if kept and (len(kept) >= max_tests or size + cost > max_bytes):
-            break
-        kept.append(t)
-        size += cost
-    return kept, len(tests)
+    sizes = [size_of(t) for t in tests]
+    order = sorted((i for i, c in enumerate(sizes) if c <= max_test_bytes), key=lambda i: (sizes[i], i))
+    for n in range(min(max_tests, len(order)), 0, -1):
+        # n evenly spaced ranks ending at the largest; n == 1 keeps just the largest
+        pick = [order[len(order) - 1 - round(j * (len(order) - 1) / max(1, n - 1))] for j in range(n)]
+        if sum(sizes[i] for i in pick) <= max_bytes:
+            return [tests[i] for i in sorted(pick)], len(tests)
+    return [], len(tests)
 
 
 # ─── task-quality registry ───────────────────────────────────────────────────────────────────────
@@ -305,6 +336,17 @@ class SuiteWriter:
         print(f"{os.path.basename(self.suite_dir)}: {len(self.rows)} tasks written")
 
 
+def write_gold(suite_dir, tid, deliverable, text):
+    """Save a task's reference solution where validate.mjs looks for it:
+    skills/<name>/skill-building/data/gold/<suite>/<tid>/<deliverable>. data/ is gitignored and
+    outside eval/, so a gold never enters a suite or its content hash."""
+    suite_dir = os.path.abspath(suite_dir)
+    d = os.path.join(suite_dir, "..", "..", "skill-building", "data", "gold", os.path.basename(suite_dir), tid)
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, deliverable), "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+
+
 # ─── scaffold CLI ────────────────────────────────────────────────────────────────────────────────
 
 # Six suites per skill: {train,val,test} x {lite,full}. The harness accepts
@@ -405,7 +447,7 @@ for split in ["train", "val", "test"]:
         w = suitegen.SuiteWriter(os.path.join(EVAL, f"@PREFIX@-{split}-{size}"))
         for i, inst in enumerate(chosen, 1):
             pass
-            # kept, total = suitegen.cap_tests(all_tests_of(inst))
+            # kept, total = suitegen.cap_tests(hidden_tests_of(inst))  # never the visible samples
             # w.add_task(
             #     f"t{i}", PROMPT.format(...),
             #     model_files={"question.txt": statement},          # what the agent sees

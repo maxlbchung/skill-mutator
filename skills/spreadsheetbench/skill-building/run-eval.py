@@ -5,8 +5,9 @@
 #
 # Suite runner contract. Invoked as:
 #   run-eval.py <task-id> <cell-cwd> <result-path>
-# CWD is the suite snapshot; the answer key is fixtures/<task-id>/{gold.json,golden.xlsx}
-# and the deliverable is <cell-cwd>/output/output.xlsx. gold.json carries the canonical
+# CWD is the suite snapshot; the answer key is fixtures/<task-id>/{gold.json,golden.xlsx},
+# the workbook the solver started from is fixtures/<task-id>/input.xlsx, and the
+# deliverable is <cell-cwd>/output/output.xlsx. gold.json carries the canonical
 # answer segments: [{"sheet": <name>, "range": "A3:D32", "bounds": [min_col, min_row,
 # max_col, max_row]}, ...] — parsed and clamped at build time so grading never re-parses
 # the benchmark's messy answer_position strings.
@@ -19,10 +20,18 @@
 # to 2 decimals, datetimes to Excel serial rounded to 0 decimals, times stripped of
 # microseconds, strings coerced to float when possible, ""/None equivalent, and a strict
 # type check after normalization. Scoring:
-#   cell_accuracy = matching answer cells / total answer cells   (the gradient)
+#   cell_accuracy = max(0, (cells fixed - cells broken) / cells to change)   (the gradient)
+#       over the answer range: a cell needs changing when the golden value differs from the
+#       input's, is fixed when the deliverable then matches golden, and is broken when it was
+#       already right and no longer matches. Handing back the input scores 0. (Until 2026-12
+#       this was matching / total cells, which paid the untouched input 0.29 on average and
+#       up to 0.94, because answer ranges mostly cover cells that do not change.)
 #   solved        = 1.0 iff every answer cell matches
-# A missing sheet fails all its segment's cells; a missing/corrupt deliverable scores 0.
-# Deterministic; never raises on bad output.
+# A missing sheet fails all its segment's cells; a missing/corrupt deliverable scores 0 on
+# both tests. An unreadable gold.json, golden.xlsx or input.xlsx is
+# an infrastructure failure, not a zero (so is a missing openpyxl): the grader exits with code
+# 3 and writes no result.
+# Deterministic.
 
 import datetime
 import json
@@ -68,42 +77,67 @@ def compare_cell_value(v1, v2):
     return v1 == v2
 
 
-def grade(golden_path, output_path, segments):
-    """Compare output workbook to golden at the canonical segments.
-    Returns (matched, total, detail). Never raises on a bad deliverable."""
+def load(path):
     import openpyxl
+    return openpyxl.load_workbook(path, data_only=True)
 
-    total = sum((s["bounds"][3] - s["bounds"][1] + 1) * (s["bounds"][2] - s["bounds"][0] + 1)
-                for s in segments)
-    if not os.path.exists(output_path):
-        return 0, total, "output/%s not found" % DELIVERABLE
-    try:
-        wb_gold = openpyxl.load_workbook(golden_path, data_only=True)
-    except Exception as e:
-        return 0, total, "answer key unreadable: %s" % e
-    try:
-        wb_out = openpyxl.load_workbook(output_path, data_only=True)
-    except Exception as e:
-        return 0, total, "output/%s unreadable: %s" % (DELIVERABLE, e)
 
-    matched, parts = 0, []
+def _matcher(gold, wb, sheet):
+    """(row, col) -> does wb hold the golden value there? Never, when wb lacks the sheet."""
+    want = gold[sheet]
+    have = wb[sheet] if sheet in wb.sheetnames else None
+    if not hasattr(have, "cell"):  # absent, or a chart sheet
+        return lambda row, col: False
+    return lambda row, col: compare_cell_value(want.cell(row=row, column=col).value,
+                                               have.cell(row=row, column=col).value)
+
+
+def count_cells(gold, given, out, segments):
+    """Tally the answer cells of three loaded workbooks (golden, input, deliverable) as
+    {total, matched, to_change, fixed, broken}, plus a detail string."""
+    n = dict.fromkeys(["total", "matched", "to_change", "fixed", "broken"], 0)
+    parts = []
     for seg in segments:
         min_col, min_row, max_col, max_row = seg["bounds"]
-        n = (max_row - min_row + 1) * (max_col - min_col + 1)
-        ws_gold = wb_gold[seg["sheet"]]
-        if seg["sheet"] not in wb_out.sheetnames:
-            parts.append("%s!%s: sheet missing (0/%d)" % (seg["sheet"], seg["range"], n))
-            continue
-        ws_out = wb_out[seg["sheet"]]
-        seg_ok = 0
+        was_right, is_right = (_matcher(gold, wb, seg["sheet"]) for wb in (given, out))
+        size = ok = 0
         for row in range(min_row, max_row + 1):
             for col in range(min_col, max_col + 1):
-                if compare_cell_value(ws_gold.cell(row=row, column=col).value,
-                                      ws_out.cell(row=row, column=col).value):
-                    seg_ok += 1
-        matched += seg_ok
-        parts.append("%s!%s: %d/%d" % (seg["sheet"], seg["range"], seg_ok, n))
-    return matched, total, "; ".join(parts)
+                match = is_right(row, col)
+                size += 1
+                ok += match
+                if was_right(row, col):
+                    n["broken"] += not match
+                else:
+                    n["to_change"] += 1
+                    n["fixed"] += match
+        n["total"] += size
+        n["matched"] += ok
+        parts.append("%s!%s: %s%d/%d" % (seg["sheet"], seg["range"],
+                                         "" if seg["sheet"] in out.sheetnames else "sheet missing, ", ok, size))
+    return n, "; ".join(parts)
+
+
+def grade(fixture_dir, output_path):
+    """(cell_accuracy, solved, summary). Raises on a broken fixture, never on a bad
+    deliverable."""
+    with open(os.path.join(fixture_dir, "gold.json"), encoding="utf-8") as f:
+        segments = json.load(f)["segments"]
+    assert segments, "gold.json has no answer segments"
+    gold, given = (load(os.path.join(fixture_dir, n)) for n in ("golden.xlsx", "input.xlsx"))
+    count_cells(gold, given, given, segments)  # raises here, not below, on a broken fixture
+    if not os.path.exists(output_path):
+        return 0.0, 0.0, "output/%s not found" % DELIVERABLE
+    try:
+        n, detail = count_cells(gold, given, load(output_path), segments)
+    except Exception as e:
+        return 0.0, 0.0, "output/%s unreadable: %s: %s" % (DELIVERABLE, type(e).__name__, e)
+    if not n["to_change"]:
+        raise ValueError("the input workbook already holds the answer")
+    accuracy = max(0.0, (n["fixed"] - n["broken"]) / n["to_change"])
+    summary = ("%(fixed)d of %(to_change)d cells to change are right, %(broken)d already-right cells "
+               "broken; %(matched)d/%(total)d answer cells match" % n)
+    return accuracy, float(n["matched"] == n["total"]), summary + " — " + detail
 
 
 def main():
@@ -111,23 +145,12 @@ def main():
         sys.exit("usage: run-eval.py <task-id> <cell-cwd> <result-path>")
     task_id, cell_cwd, result_path = sys.argv[1], sys.argv[2], sys.argv[3]
 
-    fdir = os.path.join("fixtures", task_id)
-    with open(os.path.join(fdir, "gold.json"), encoding="utf-8") as f:
-        gold = json.load(f)
-    segments = gold["segments"]
-    assert segments, "gold.json has no answer segments"
-
-    matched, total, detail = grade(
-        os.path.join(fdir, "golden.xlsx"),
-        os.path.join(cell_cwd, "output", DELIVERABLE),
-        segments,
-    )
-    solved = 1.0 if matched == total else 0.0
-    summary = "%d/%d answer cells matched — %s" % (matched, total, detail)
+    accuracy, solved, summary = grade(os.path.join("fixtures", task_id),
+                                      os.path.join(cell_cwd, "output", DELIVERABLE))
     result = {
         "schemaVersion": 1,
         "tests": [
-            {"name": "cell_accuracy", "score": round(matched / total, 6), "detail": summary},
+            {"name": "cell_accuracy", "score": round(accuracy, 6), "detail": summary},
             {"name": "solved", "score": solved, "detail": summary},
         ],
     }
@@ -136,4 +159,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as e:  # a bad deliverable is scored in main(); only the grader's own side escapes
+        print("grader infrastructure error: %s: %s" % (type(e).__name__, e), file=sys.stderr)
+        sys.exit(3)
