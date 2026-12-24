@@ -1,23 +1,24 @@
-// ─── COPIED VERBATIM from skill-eval ────────────────────────────────────────────────────────────
-// upstream: skill-eval/scripts/supervisor.js @ f5fa677 (2026-06-15). Provenance: VERBATIM (re-sync
-// wholesale; 0 db/regime refs, imports only ./stream-metrics.js). The MAX_PATH/spawn + process-tree
-// kill + result-grace logic lives here — re-sync wholesale, do NOT hand-edit. Honors
+// ─── ADAPTED from skill-eval ────────────────────────────────────────────────────────────────────
+// upstream: skill-eval/scripts/supervisor.js @ f5fa677 (2026-06-15). LOCAL DIVERGENCE (merge by hand on
+// re-sync): the agent runs isolated (../agent-env.js) in a workspace apart from the cell's artifact dir,
+// gets its prompt on stdin, and is not cut off while its background work is still running. Honors
 // SKILL_EVAL_CLAUDE_BIN; the scheduler (§7) routes the spawn OF this supervisor through the launcher.
 // ────────────────────────────────────────────────────────────────────────────────────────────────
 //
 // Per-cell build supervisor (design §3, §7). One of these runs per cell, spawned by
-// scheduler.js. It runs a single `claude -p` build inside the cell's own cwd and produces
-// FILES ONLY — stream.jsonl (the feed), stderr.log, supervisor.log, and a terminal
+// scheduler.js. It runs a single `claude -p` build in --cwd (the agent's workspace) and produces
+// FILES ONLY, in --cell-dir — stream.jsonl (the feed), stderr.log, supervisor.log, and a terminal
 // .done/.failed marker. It never touches the DB and writes no shared results file, so
 // there is no lock contention (the orchestrator parses stream.jsonl once at build-end).
 //
 // Usage:
-//   node supervisor.js --cell-dir <dir> --prompt-file <path> --model <id> [--max-turns 50]
+//   node supervisor.js --cell-dir <dir> --cwd <dir> --prompt-file <path> --model <id> [--max-turns 50]
 
 import fs from "node:fs";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { parseStreamMetrics } from "./stream-metrics.js";
+import { agentEnv, isolationArgs } from "../agent-env.js";
 
 const argv = process.argv.slice(2);
 function flag(name, fallback = null) {
@@ -26,6 +27,7 @@ function flag(name, fallback = null) {
 }
 
 const cellDir = flag("--cell-dir");
+const cwd = flag("--cwd", cellDir);
 const promptFile = flag("--prompt-file");
 const model = flag("--model");
 const maxTurns = flag("--max-turns", "50");
@@ -36,7 +38,7 @@ const resultGraceMs = Number(flag("--result-grace-ms", "8000"));
 const CLAUDE_BIN = process.env.SKILL_EVAL_CLAUDE_BIN || "claude";
 
 if (!cellDir || !promptFile || !model) {
-  console.error("Usage: node supervisor.js --cell-dir <dir> --prompt-file <path> --model <id> [--max-turns 50]");
+  console.error("Usage: node supervisor.js --cell-dir <dir> --cwd <dir> --prompt-file <path> --model <id> [--max-turns 50]");
   process.exit(2);
 }
 
@@ -84,10 +86,12 @@ function terminateProcessTree(pid) {
   if (process.platform === "win32") {
     spawnSync("taskkill", ["/F", "/T", "/PID", String(pid)], { stdio: "ignore" });
   } else {
-    try {
-      process.kill(pid, "SIGTERM");
-    } catch {}
+    try { process.kill(-pid, "SIGTERM"); } catch { try { process.kill(pid, "SIGTERM"); } catch {} } // its own group
   }
+}
+// The launcher's watchdog kills THIS process; on Windows taskkill /T takes the agent along, elsewhere we do.
+for (const sig of ["SIGTERM", "SIGINT"]) {
+  process.on(sig, () => { log(`${sig} — terminating the agent`); terminateProcessTree(child?.pid); process.exit(1); });
 }
 
 function closeFd(fd) {
@@ -125,26 +129,25 @@ function main() {
   fs.writeFileSync(streamPath, "");
   fs.writeFileSync(stderrPath, "");
 
-  const prompt = fs.readFileSync(promptFile, "utf-8");
+  // On stdin, not argv: a skill body that opens with "-" would parse as an unknown option and fail every
+  // cell, and Windows caps a whole command line at 32,767 characters.
+  const promptFd = fs.openSync(promptFile, "r");
   stdoutFd = fs.openSync(streamPath, "a");
   stderrFd = fs.openSync(stderrPath, "a");
 
   // A Node-based runner (test fake or alternate) is run under node; a real binary
   // (claude.exe) is spawned directly.
-  let bin = CLAUDE_BIN;
-  let preArgs = [];
-  if (/\.(mjs|cjs|js)$/i.test(CLAUDE_BIN)) {
-    bin = process.execPath;
-    preArgs = [CLAUDE_BIN];
-  }
+  const standIn = /\.(mjs|cjs|js)$/i.test(CLAUDE_BIN);
+  const bin = standIn ? process.execPath : CLAUDE_BIN;
+  const preArgs = standIn ? [CLAUDE_BIN] : [];
 
-  log(`spawn ${bin} model=${model} maxTurns=${maxTurns} cwd=${cellDir}`);
+  log(`spawn ${bin} model=${model} maxTurns=${maxTurns} cwd=${cwd}`);
   child = spawn(
     bin,
     [
       ...preArgs,
       "-p",
-      prompt,
+      ...isolationArgs(),
       "--model",
       model,
       "--output-format",
@@ -155,13 +158,29 @@ function main() {
       String(maxTurns),
       "--dangerously-skip-permissions",
     ],
-    { cwd: cellDir, stdio: ["ignore", stdoutFd, stderrFd], windowsHide: true }
+    {
+      cwd,
+      // A scripted stand-in can't tell which cell it is from its cwd any more, so it is told. A real agent
+      // never is.
+      env: agentEnv({ standIn, extra: standIn ? { SKILL_EVAL_FAKE_CELL: cellDir } : {} }),
+      stdio: [promptFd, stdoutFd, stderrFd],
+      windowsHide: true,
+      detached: process.platform !== "win32",
+    }
   );
+  closeFd(promptFd);
 
+  // The CLI can linger after its result, so a quiet stream is ended once the grace runs out. But a result
+  // is not the end while a background command is running: the CLI resumes the turn when it finishes, and
+  // cutting that off graded a deliverable the agent was still producing. Growth restarts the grace; a
+  // background task that never ends is bounded by the launcher's heartbeat.
+  let lastSize = -1;
   timer = setInterval(async () => {
     try {
       const m = await parseStreamMetrics(streamPath);
-      if (m.resultSeen && !m.failed) {
+      const { size } = fs.statSync(streamPath);
+      if (size !== lastSize || m.backgroundTasks > 0) { lastSize = size; sawSuccessfulResultAt = null; }
+      if (m.resultSeen && !m.failed && !m.backgroundTasks) {
         sawSuccessfulResultAt ??= Date.now();
         const grace = Number.isFinite(resultGraceMs) && resultGraceMs >= 0 ? resultGraceMs : 8000;
         if (Date.now() - sawSuccessfulResultAt >= grace) {

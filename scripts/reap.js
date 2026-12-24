@@ -8,8 +8,8 @@
 // masse with NTSTATUS codes (0xC000012D = STATUS_COMMITMENT_LIMIT).
 //
 // A process is killed only when it is ATTRIBUTABLE to eval work — a python interpreter
-// (python/pythonw/py) whose command line references `solution.py` or an absolute path under the
-// data dir — so the dashboard server, Claude Code sessions, and unrelated user python are never
+// (python/pythonw/py) whose command line references `solution.py`, an agent's temp workspace
+// (eval/workspace.js), or an absolute path under the data dir — so the dashboard server, Claude Code sessions, and unrelated user python are never
 // touched. An attributable process dies when EITHER:
 //   - it is ORPHANED: its parent pid is gone, or the pid was reused (the "parent" started after
 //     the child). Every legitimately-running eval process has a live parent chain (loop →
@@ -35,9 +35,10 @@
 
 import { spawnSync } from "node:child_process";
 import { DATA_DIR } from "./config.js";
+import { WORKSPACE_RX } from "./eval/workspace.js";
 
 const INTERPRETER_RX = /^(python|pythonw|py)(\.exe)?$/i;
-const LEAK_PATTERNS = [/solution\.py/i];
+const LEAK_PATTERNS = [/solution\.py/i, WORKSPACE_RX];
 const DEFAULT_MAX_BYTES = (Number(process.env.SKILL_EVAL_REAP_MAX_MB) || 4096) * 1024 * 1024;
 const WATCHDOG_INTERVAL_MS = Number(process.env.SKILL_EVAL_REAP_INTERVAL_MS) || 30_000;
 

@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS attempts (
   d_cost        REAL,
   d_steps       REAL,
   d_composite   REAL,
+  val_composite REAL,
   accepted      INTEGER,
   note          TEXT,
   sibling_group TEXT,
@@ -96,6 +97,7 @@ CREATE TABLE IF NOT EXISTS cells (
   output_tokens         INTEGER,
   steps                 INTEGER,
   status                TEXT,
+  outcome               TEXT,
   PRIMARY KEY (eval_id, condition, task, replicate)
 );
 CREATE INDEX IF NOT EXISTS idx_cells_eval ON cells(eval_id);
@@ -239,6 +241,12 @@ export function openDb(dbPath) {
   // column itself is left in place on old DBs (nothing reads it) — both ALTER and UPDATE no-op where
   // they don't apply (fresh DBs have ref_hashes in the DDL and no parent2_hash column).
   try { db.exec(`ALTER TABLE attempts ADD COLUMN ref_hashes TEXT`); } catch {}
+  // Migration: attempts.val_composite — the candidate's composite on the VALIDATION suite, the scale the
+  // gate and the champion rule rank on (eval/cost/steps/composite are TRAIN). NULL on runs recorded before
+  // it existed; champion.js then falls back to the last-kept rule.
+  try { db.exec(`ALTER TABLE attempts ADD COLUMN val_composite REAL`); } catch {}
+  // Migration: cells.outcome — how each cell ended (setCellOutcome). NULL on cells recorded before it existed.
+  try { db.exec(`ALTER TABLE cells ADD COLUMN outcome TEXT`); } catch {}
   try { db.exec(`UPDATE attempts SET ref_hashes = json_array(parent2_hash) WHERE parent2_hash IS NOT NULL AND ref_hashes IS NULL`); } catch {}
 
   // Repair (2026-07-08, run 1ae925a825b04bcf): pre-fix finishEvaluation left cells stuck at
@@ -278,7 +286,7 @@ export function openDb(dbPath) {
         summary       TEXT,
         reasoning     TEXT,
         eval          REAL, cost REAL, steps REAL, composite REAL,
-        d_eval        REAL, d_cost REAL, d_steps REAL, d_composite REAL,
+        d_eval        REAL, d_cost REAL, d_steps REAL, d_composite REAL, val_composite REAL,
         accepted      INTEGER,
         note          TEXT,
         sibling_group TEXT, strategy_role TEXT, pool_snapshot TEXT,
@@ -451,9 +459,9 @@ class Db {
       .prepare(
         `INSERT OR REPLACE INTO attempts
            (run_id, round, sequence, candidate_hash, parent_hash, ref_hashes, summary, reasoning,
-            eval, cost, steps, composite, d_eval, d_cost, d_steps, d_composite,
+            eval, cost, steps, composite, d_eval, d_cost, d_steps, d_composite, val_composite,
             accepted, note, sibling_group, strategy_role, pool_snapshot, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         a.runId,
@@ -472,6 +480,7 @@ class Db {
         a.deltas?.cost ?? null,
         a.deltas?.steps ?? null,
         a.deltas?.composite ?? null,
+        a.valComposite ?? null,
         a.accepted == null ? null : a.accepted ? 1 : 0,
         a.note ?? null,
         a.siblingGroup ?? null,
@@ -486,13 +495,14 @@ class Db {
     // is the greedy path (sequence defaults to 0). setAttemptOutcome(runId, round, sequence, { … })
     // is the branching/population path where the caller resolves the specific sibling.
     const sequence = typeof arg2 === "number" ? arg2 : 0;
-    const { scores, deltas, accepted, note, poolSnapshot } = typeof arg2 === "number" ? (arg3 ?? {}) : (arg2 ?? {});
+    // valComposite, like note and poolSnapshot, only ever fills in: omitting it keeps the stored value.
+    const { scores, deltas, valComposite, accepted, note, poolSnapshot } = typeof arg2 === "number" ? (arg3 ?? {}) : (arg2 ?? {});
     this.db
       .prepare(
         `UPDATE attempts
             SET eval = ?, cost = ?, steps = ?, composite = ?,
                 d_eval = ?, d_cost = ?, d_steps = ?, d_composite = ?,
-                accepted = ?, note = COALESCE(?, note),
+                val_composite = COALESCE(?, val_composite), accepted = ?, note = COALESCE(?, note),
                 pool_snapshot = COALESCE(?, pool_snapshot)
           WHERE run_id = ? AND round = ? AND sequence = ?`
       )
@@ -505,6 +515,7 @@ class Db {
         deltas?.cost ?? null,
         deltas?.steps ?? null,
         deltas?.composite ?? null,
+        valComposite ?? null,
         accepted == null ? null : accepted ? 1 : 0,
         note ?? null,
         poolSnapshot ? (typeof poolSnapshot === "string" ? poolSnapshot : JSON.stringify(poolSnapshot)) : null,
@@ -580,6 +591,14 @@ class Db {
     this.transaction(() => { for (const c of cellList) ins.run(evalId, c.condition, c.task, c.replicate); });
   }
 
+  // How the cell's build and grading ended (eval/scheduler.js classifyBuild): why a 'failed' cell was lost,
+  // or that a 'complete' one ran out of turns, hung, or crashed the grader.
+  setCellOutcome(evalId, cell, outcome) {
+    this.db
+      .prepare(`UPDATE cells SET outcome = ? WHERE eval_id = ? AND condition = ? AND task = ? AND replicate = ?`)
+      .run(outcome == null ? null : String(outcome).slice(0, 500), evalId, cell.condition ?? "skill", cell.task, cell.replicate);
+  }
+
   setCellStatus(evalId, cell, status) {
     this.db
       .prepare(`UPDATE cells SET status = ? WHERE eval_id = ? AND condition = ? AND task = ? AND replicate = ?`)
@@ -645,6 +664,13 @@ class Db {
   // state. finishEvaluation settles it back to 'complete'/'partial'.
   reopenEvaluation(evalId) {
     this.db.prepare(`UPDATE evaluations SET status = 'running' WHERE id = ?`).run(evalId);
+  }
+
+  // Take an evaluation whose cells can't be trusted (its suite changed underneath it) out of reach of the
+  // cache: the row stays for inspection, under a fingerprint no lookup will ever ask for.
+  retireEvaluation(evalId) {
+    this.finishEvaluation(evalId);
+    this.db.prepare(`UPDATE evaluations SET status = 'partial', eval_fingerprint = 'retired:' || id WHERE id = ?`).run(evalId);
   }
 
   // Settle the evaluation: any cell still in a non-terminal state when it ends crashed → failed

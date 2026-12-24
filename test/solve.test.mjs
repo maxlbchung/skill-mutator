@@ -110,6 +110,27 @@ test("abort: a task that never reaches solveMinScore refuses the run", async () 
   }
 });
 
+test("an outage uses up no attempts and gives no verdict; the next call carries on where it stopped", async () => {
+  const flag = path.join(process.env.SKILL_EVAL_DATA_DIR, "outage");
+  process.env.SKILL_EVAL_FAKE_OUTAGE = flag;
+  try {
+    db.startRun({ id: "solve-d", status: "running" });
+    fs.writeFileSync(flag, "");
+    const r = await ensureSolved(solveArgs("solve-d", { solveAttempts: 1 }));
+    assert.equal(r.ok, false);
+    assert.equal(r.outage, true);
+    assert.match(r.message, /529/);
+    assert.doesNotMatch(r.message, /not capable/);
+    assert.equal(db.solutionsFor("solve-d").length, 0);
+    assert.notEqual(db.runById("solve-d").solve_status, "aborted");
+    fs.rmSync(flag);
+    assert.equal((await ensureSolved(solveArgs("solve-d", { solveAttempts: 1 }))).ok, true);
+    assert.ok(db.solutionsFor("solve-d").every((s) => s.attempt === 0));
+  } finally {
+    delete process.env.SKILL_EVAL_FAKE_OUTAGE;
+  }
+});
+
 test("solutions DB plumbing: best-flag ties -> earliest attempt; deleteRun cascades", () => {
   db.startRun({ id: "solve-db", status: "running" });
   db.saveSolution("solve-db", { task: "x", attempt: 0, score: 0.5 });

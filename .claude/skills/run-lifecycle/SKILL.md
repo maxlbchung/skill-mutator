@@ -87,6 +87,13 @@ Consequences:
 
 - **Re-running the same command in the same data-dir RESUMES** that run: completed evaluations
   are content-addressed cache hits; a half-finished evaluation re-runs only its unfinished cells.
+- **`RUN ABORTED … The environment failed, not the candidate`** (API down, usage limit, a grader exiting
+  3): fix the cause, then re-run the same command. It continues the same round with the same candidate
+  (attempt note `stopped by an outage`, `accepted` NULL). The solve phase stops the same way, using up no
+  attempts.
+- **A suite edited or the CLI updated mid-run** stops it too, but both are part of the run id: re-running
+  forks a new run from the seed. To continue the old run, restore the suite or CLI version first. The same
+  goes for repairing a broken grader by editing the suite.
 - **Any identity change forks a new run** — including editing the seed skill (changes `seedHash`),
   adding a model, or changing replicates. If you "resume" and see round 0 re-evaluating the seed,
   you forked; diff your command/seed against the old run's `launch_json` (`runs` table).

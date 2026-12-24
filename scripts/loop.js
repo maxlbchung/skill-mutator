@@ -9,13 +9,12 @@
 //             Validation ranks/gates every candidate; only selected candidates are then evaluated on
 //             TRAINING to produce the mutator's evidence + the headline curve. The composite is
 //             AVERAGED across the models (composite_m = eval_m - wCost·cost_m/seedCost_m -
-//             wSteps·steps_m/seedSteps_m, normalized per model). KEEP unless the AVERAGE composite is
-//             DECISIVELY worse — the lenient gate threshold is minImprovement − t(df)·SE of the PAIRED
-//             per-task composite deltas vs the incumbent (pipeline §2 flipped lenient July 2026,
-//             pooled July 2026: SE is a run-pooled robust estimate and t(df) converges to gateZ as
-//             pooled df accumulate), evaluated on the VALIDATION suite — so a statistical tie is kept
-//             and only a change clearly below the incumbent is REJECTED. A rejected change is discarded and logged; the next round
-//             mutates the LAST KEPT incumbent again. Test is never auto-run — it's measured on demand
+//             wSteps·steps_m/seedSteps_m, normalized per model). The gate (strategies/gate.js) reads the
+//             PAIRED per-task composite deltas on VALIDATION as WIN / TIE / LOSS against a noise band of
+//             t(df)·SE: wins and statistical ties become the new incumbent, a decisive loss — against
+//             the incumbent, or against the best skill kept so far — is REJECTED, logged and discarded.
+//             The next round mutates the LAST KEPT incumbent; the run's CHAMPION is the kept skill with
+//             the best validation composite (champion.js). Test is never auto-run — it's measured on demand
 //             (dashboard "Run test").
 //
 // THREE-WAY SPLIT (the only supported eval layout): --suite (train) is what the mutator sees and
@@ -48,22 +47,25 @@ import { loadConfig, assertModelPriced, DATA_DIR, DB_PATH, EVALS_DIR, WORK_DIR, 
 import { openDb, WORK_LEASE_NAME, WORK_LEASE_TTL_MS } from "./db.js";
 import { makeLauncher } from "./sandbox/index.js";
 import { loadSuite } from "./eval/suite.js";
-import { makeEvaluator, EvalIncompleteError } from "./evaluator.js";
+import { averageScores, makeEvaluator, EvalIncompleteError } from "./evaluator.js";
 import { reapOrphans, startReapWatchdog } from "./reap.js";
 import { jobGuardExe } from "./sandbox/jobguard.js";
-import { commitGenome, commitScratchSeed, genomeDir, SCRATCH_DESCRIPTION } from "./genome.js";
+import { commitGenome, commitScratchSeed, genomeDir, restoreFrontmatter, SCRATCH_DESCRIPTION } from "./genome.js";
 import { diffGenomes } from "./diff.js";
 import { skillBody, skillDescription } from "./eval/prompts.js";
 import { mutate, solveStageName } from "./mutate.js";
 import { updateMetaSkill } from "./meta-skill.js";
 import { ensureSolved } from "./solve.js";
-import { checkReferences } from "./critic.js";
-import { controlScores, perTaskScores } from "./score.js";
-import { defaultCompositeFrom, canonicalize, activeMetrics, maximizeSentence, proseFor, METRICS, validate as validateFormula } from "./formulas.js";
+import { checkReferences, describeProblem } from "./critic.js";
+import { memoNote, memorisedText, taskTexts } from "./memo-guard.js";
+import { composite, controlScores, perTaskScores, scoreEvaluation } from "./score.js";
+import { cellCost, cellMeanScore } from "./eval/cost.js";
+import { contribution, defaultCompositeFrom, canonicalize, activeMetrics, maximizeSentence, proseFor, METRICS, validate as validateFormula } from "./formulas.js";
 import { getStrategy, DEFAULT_STRATEGY, validateStrategyOptions } from "./strategies/index.js";
 import { buildAgentFingerprint, mutatorAgentFingerprint, evaluatorProtocolHash, optimizerProtocolHash, suiteContentHash, stableJson, sha256 } from "./identity.js";
-import { championAttempt } from "./champion.js";
-import { pooledPaired, tMultiplier } from "./strategies/noise.js";
+import { championAttempt, incumbentAttempt } from "./champion.js";
+import { attemptLabel, compareVerdict } from "./strategies/gate.js";
+import { nullEffectSE, pairedTaskDeltas, pooledPaired, sampleVariance, tMultiplier } from "./strategies/noise.js";
 import { validateLoadedSuite } from "./suite-contract.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -96,6 +98,24 @@ export function resolveSuite(cfg, nameOrPath) {
   return { dir: abs, contentHash: suiteContentHash(abs), ...loaded };
 }
 
+// Per-model cost/steps normalization refs from the seed's scores ({ [model]: { cost, steps } }). A metric
+// the formula divides by the seed's value must exist: substituting 1 would silently put raw dollars where
+// a ratio belongs, on a scale no other composite of the run shares. Metrics the formula never normalizes
+// stay at the neutral 1. Exported for test-run.js, which rebuilds the same refs from the cache.
+export function seedRefs(byModel, models, formula, what) {
+  const needed = new Set((formula?.terms ?? []).filter((t) => t.normalize === "seed" && Number(t.coefficient) !== 0).map((t) => t.metric));
+  const refs = {};
+  for (const m of models) {
+    refs[m] = {};
+    for (const k of ["cost", "steps"]) {
+      const v = byModel?.[m]?.[k];
+      if (v == null && needed.has(k)) throw new Error(`no seed ${k} for ${m} on ${what} — the composite divides ${k} by it, so nothing can be scored on this run's scale`);
+      refs[m][k] = v ?? 1;
+    }
+  }
+  return refs;
+}
+
 // Deterministic run id from the run's identity, so re-invoking the same experiment (same data-dir)
 // RESUMES that run, while a different config / seed starts a fresh run row (multi-run DB, design §5 d4).
 // The model SET (sorted — the average gate is order-independent) is part of the identity: optimizing
@@ -126,7 +146,76 @@ export function deriveRunId({ suite, val, holdout, models, replicates, weights, 
 // summary, deltas, note only). The full attempt log lives in ../history/ledger.md and each round's
 // diff in ../history/round-K.diff, both staged read-only beside the working directory — the briefing
 // is a pull-based projection now, so it carries only these anchors and points at the files for detail.
-const RECENT_ATTEMPTS = 5;
+// Counted in rounds: a branching round of three siblings is one move of the search, not three.
+const RECENT_ROUNDS = 5;
+const RECENT_MAX_ROWS = 10; // older rounds make way beyond this
+
+// How to read the per-attempt labels (gate.js attemptLabel), shared by the briefing and the full log.
+const VERDICT_LEGEND =
+  `Attempt labels: WIN = kept, better by more than replicate noise explains; TIE (kept) = kept, but the ` +
+  `difference is within noise, so it is no evidence that the edit helped; REJECTED = the attempt's note ` +
+  `says why (decisively worse, or outranked by another candidate).`;
+
+// What an attempt's deltas are measured against. Population children are compared with the pool member
+// they were mutated from; greedy/branching candidates always mutate the incumbent.
+const isPoolChild = (e) => e.strategy_role === "mut-child" || e.strategy_role === "cross-child";
+const deltaBase = (e) => (isPoolChild(e) ? "its parent" : "the incumbent it was built on");
+
+// "4" or "4.1": how one attempt is named everywhere the mutator reads — the ledger, history/round-4.1.diff,
+// evidence/attempts/round-4.1/. Sequence 0 (greedy's only candidate, a generation's first) has no suffix.
+const attemptId = (e) => `${e.round}${e.sequence > 0 ? `.${e.sequence}` : ""}`;
+
+// Attempts that were never scored. gate.js would label them REJECTED, which reads as "this idea was tried and
+// lost"; the note says what happened instead.
+const NEVER_SCORED = /^(?:no change|duplicate of |mutate failed:|structural check failed|eval incomplete)/;
+const historyLabel = (e) =>
+  e.round > 0 && e.accepted == null ? "IN PROGRESS (this round, not scored yet)"
+  : e.round > 0 && !e.accepted && NEVER_SCORED.test(e.note ?? "") ? "NOT EVALUATED"
+  : attemptLabel(e);
+
+// The briefing's copy of a note: the verdict and its SE, without the noise-band arithmetic, which is in the
+// ledger. Several rounds of several candidates are shown, and that part is the bulk of each.
+const briefNote = (note) => note.replace(/, paired over \d+ tasks?; noise band [^()]*\([^()]*\)/g, "");
+
+// Notes name a round's candidates c0, c1, …; everything the mutator can open names them by attemptId.
+const siblingLegend = (rows) =>
+  rows.some((e) => e.sequence > 0) ? " Candidates of one round K are numbered K, K.1, K.2 (c0, c1, c2 in the notes)." : "";
+
+// The chain of attempts that produced `hash`, seed first: "0 -> 1 -> 3.1". null when it can't be traced.
+function lineageLabel(attempts, hash) {
+  const chain = [];
+  for (let at = hash; at && chain.length <= attempts.length;) {
+    const row = attempts.find((a) => a.candidate_hash === at && !NEVER_SCORED.test(a.note ?? ""));
+    if (!row) return null;
+    chain.unshift(attemptId(row));
+    at = row.round === 0 ? null : row.parent_hash;
+  }
+  return chain.length ? chain.join(" -> ") : null;
+}
+
+const usd = (x) => `$${Number(x).toPrecision(3)}`;
+const x2 = (x) => `${Number(x).toFixed(2)}x seed`;
+const num = (x) => String(x < 1 && x >= 0.995 ? Math.round(x * 1e4) / 1e4 : Math.round(x * 100) / 100); // 0.997 is not a pass
+
+// "train delta vs …: eval +0.0724, cost -0.07x seed, …" for one attempt. The rows hold raw dollars and tool
+// calls; the formula divides them by the seed's, so that is the unit shown when the refs are known (with
+// several models, the mean delta over the mean ref).
+function deltaLine(e, active, refByModel, suffix = "") {
+  const seed = (k) => { const v = Object.values(refByModel ?? {}).map((r) => r[k]).filter((x) => x > 0); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+  const rel = (k, d) => { const ref = d == null ? null : seed(k); return ref ? `${k} ${d >= 0 ? "+" : ""}${x2(d / ref)}` : `${k} ${sd(d)}`; };
+  const parts = [];
+  if (active.has("eval")) parts.push(`eval ${sd(e.d_eval)}`);
+  if (active.has("cost")) parts.push(rel("cost", e.d_cost));
+  if (active.has("steps")) parts.push(rel("steps", e.d_steps));
+  parts.push(`composite ${sd(e.d_composite)}`);
+  return `train delta vs ${deltaBase(e)}${suffix}: ${parts.join(", ")}`;
+}
+
+// When the validation suite is too blunt to steer a search (reportResolution): fewer tasks than this, or
+// a smallest reliably detectable effect above this many composite points. Both only trigger a warning; the
+// levels are judgment calls (a tenth of the whole eval range is a lot to ask of one edit), not measurements.
+const MIN_VAL_TASKS = 10;
+const MAX_DETECTABLE = 0.1;
 
 // Validation decides which candidates are worth the training spend. Strategies return one keep entry
 // per validation-scored candidate; entries marked `kept` need train scores/evidence, and a strategy
@@ -143,9 +232,13 @@ export function trainingSelections(outcome, results) {
 // Branching/population write several sibling rows before integrating the generation. If the process
 // dies after one or more candidates were committed, the newest generation contains unsettled rows.
 // Resume that same generation; greedy intentionally retains its historical "crash consumes a round"
-// policy. Exported so the recovery boundary is directly testable.
+// policy — except for a round the loop itself stopped because the environment was down (OUTAGE_NOTE): its
+// candidate is committed and was never measured, so the relaunch evaluates it instead of discarding it.
+// Exported so the recovery boundary is directly testable.
+export const OUTAGE_NOTE = "stopped by an outage";
+const stoppedByOutage = (a) => a.accepted == null && String(a.note ?? "").startsWith(OUTAGE_NOTE);
 export function recoverableGeneration(attempts, strategyId) {
-  if (strategyId === "greedy" || !attempts?.length) return null;
+  if (!attempts?.length || (strategyId === "greedy" && !attempts.some(stoppedByOutage))) return null;
   const round = attempts.reduce((m, a) => Math.max(m, a.round ?? 0), 0);
   if (round <= 0) return null;
   const rows = attempts.filter((a) => a.round === round);
@@ -160,13 +253,19 @@ export function recoverableGeneration(attempts, strategyId) {
 const SOLVE_EVIDENCE_TASKS = 5;
 const SOLVE_SECTION_MAX_CHARS = 40000;
 
+// Tasks listed in the briefing's per-task section; the rest are in evidence/current/INDEX.md.
+const FAILURE_TASKS = 8;
+
 // The mutator agent's briefing — the run-scoped projection of the change history (design §5: the agent
 // is handed THIS rendered file, never the DB). Reads db.attemptsFor(runId), so it sees only its own run.
 // With multiple eval models the agent gets the AVERAGE (the optimization target) AND a SEPARATE report
 // per model for the incumbent, so it can target changes that hold across models. `failures` (per-task
 // composite/eval/cost/steps + per-test means of the incumbent's train eval, worst composite first)
 // points the agent at where composite is actually lost — failed tests or expensive rollouts alike.
-export function renderForAgent(attempts, incumbent, incumbentByModel, models, { failures = null, formula = null, strategyHint = null, meta = null, gatedOnValidation = false, solve = null, mutatorModel = null, subjectIsParent = false, refEvidence = null, goal = null, description = null, authorFromScratch = false } = {}) {
+// `refByModel` holds the seed's cost/steps per model, the unit the formula divides by: raw dollars mean
+// nothing next to a 0-1 eval. `repair` renders the version a fix-retry gets: same facts, no instruction to
+// make a change.
+export function renderForAgent(attempts, incumbent, incumbentByModel, models, { failures = null, formula = null, strategyHint = null, meta = null, gatedOnValidation = false, solve = null, mutatorModel = null, subjectIsParent = false, refEvidence = null, goal = null, description = null, authorFromScratch = false, poolSize = null, refByModel = null, repair = false } = {}) {
   // 'mutating' placeholders (the row-first card the loop opens while a candidate is being written)
   // are dashboard state, not history — without this filter the agent would read its own (or a
   // sibling's) in-progress marker as a summaryless REJECTED round.
@@ -210,19 +309,23 @@ export function renderForAgent(attempts, incumbent, incumbentByModel, models, { 
       : `The skill is scored by the eval model (${models[0]}). `) +
       `${priority} ` +
       (authorFromScratch ? "" : `${distillFrame(multi ? "the eval models" : `the eval model (${models[0]})`)} `) +
-      (multi
+      (poolSize != null
+        ? `There is no single incumbent: a new skill is KEPT when its ${multi ? "AVERAGE composite across the models" : "composite"} ` +
+          `ranks among the best ${poolSize} skills found so far, which form the pool that parents are drawn from. `
+        : multi
         ? `The KEEP/REJECT gate is the AVERAGE composite across the models: a change is kept unless that ` +
-          `average is DECISIVELY worse than the incumbent; ties are kept (a "within noise" note means a ` +
-          `tie, not a proven win). A change that helps one model but clearly hurts another may still be ` +
-          `rejected. Prefer improvements that hold across ALL models.`
-        : `A change is KEPT unless the composite is DECISIVELY worse than the incumbent; ties are kept (a "within noise" note means a tie, not a proven win). Aim for clear improvements.`)
+          `average is DECISIVELY worse than the incumbent, or than the best skill kept so far. A change that ` +
+          `helps one model but clearly hurts another may still be rejected. `
+        : `A change is KEPT unless the composite is DECISIVELY worse than the incumbent, or than the best skill kept so far. `) +
+      (multi ? `Prefer improvements that hold across ALL models. ` : "") +
+      `${VERDICT_LEGEND} Aim for clear improvements.`
   );
   if (gatedOnValidation) {
     const noteDeltas = ["composite", ...METRICS.filter((m) => activeSet.has(m))].map((m) => `Δ${m}`).join(", ");
     L.push("");
     L.push(
-      "The per-task evidence and train deltas below come only from validation-selected skills; use them " +
-        "to see WHERE points are lost and what to fix. KEEP/REJECT is decided first on a SEPARATE held-out " +
+      "Everything per-task below is TRAINING evidence, and only attempts that were evaluated on train have " +
+        "any; use it to see WHERE points are lost and what to fix. KEEP/REJECT is decided first on a SEPARATE held-out " +
         "VALIDATION suite you never see per-task. Each change's note records how validation moved " +
         `(${noteDeltas}) — how much, never which tasks. Prefer changes that encode transferable ` +
         "METHOD and KNOWLEDGE — the reasoning steps, rules, and checks a competent solve demonstrates — " +
@@ -233,7 +336,7 @@ export function renderForAgent(attempts, incumbent, incumbentByModel, models, { 
   }
   // strategyHint (e.g. branching's per-candidate "produce a change different from these siblings")
   // rides directly under the objective — it is per-candidate policy, not global instruction.
-  if (strategyHint) {
+  if (strategyHint && !repair) {
     L.push("");
     L.push("# This round");
     L.push(strategyHint);
@@ -262,7 +365,7 @@ export function renderForAgent(attempts, incumbent, incumbentByModel, models, { 
         `bare, with NO skill — graded by the SAME graders that score the eval model. Study HOW you solved each ` +
         `task: the decision rules, the order of operations, the checks, the pitfalls you avoided. Then encode that ` +
         `METHOD into the skill, in steps concrete enough for the eval model to execute. Where the eval model fails ` +
-        `a task you solved, contrast its rollout (failure evidence below) with your demonstration: what must the ` +
+        `a task you solved, contrast its rollout (in ../evidence/current/) with your demonstration: what must the ` +
         `skill say so the eval model does what you did?`
     );
     L.push("");
@@ -288,12 +391,25 @@ export function renderForAgent(attempts, incumbent, incumbentByModel, models, { 
     // mutates, not the run leader — diagnosing the leader while editing another genome is useless.
     L.push(subjectIsParent
       ? `# Current skill scores (the pool parent you are mutating — created round ${incumbent.round}; NOT the pool leader)`
+      : poolSize != null
+      ? `# Current skill scores (the pool parent you are mutating — created round ${incumbent.round}; the pool leader)`
       : `# Current skill scores (incumbent — round ${incumbent.round})`);
     if (multi) L.push("AVERAGE (the optimization target):");
+    // What each metric costs or earns, in composite points. Averaged over the models, as the score is.
+    const perModel = models.filter((m) => refByModel?.[m] && (incumbentByModel?.[m] || !multi)).map((m) => ({ raw: incumbentByModel?.[m] ?? incumbent.scores, ref: refByModel[m] }));
+    const over = (fn) => { const v = perModel.map(fn).filter((x) => x != null && Number.isFinite(x)); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+    const explain = (metric) => {
+      const ratio = over(({ raw, ref }) => (raw[metric] != null && ref[metric] ? raw[metric] / ref[metric] : null));
+      const points = over(({ raw, ref }) => contribution(formula, metric, raw, ref));
+      const parts = [ratio != null ? x2(ratio) : null, points != null ? `contributes ${sd(points)}` : null].filter(Boolean);
+      return parts.length ? `  (${parts.join(", ")})` : "";
+    };
     if (hasEval) L.push(`- eval:      ${f4(incumbent.scores.eval)}`);
-    if (hasCost) L.push(`- cost:      ${f4(incumbent.scores.cost)}`);
-    if (hasSteps) L.push(`- steps:     ${f4(incumbent.scores.steps)}`);
+    if (hasCost) L.push(`- cost:      ${incumbent.scores.cost == null ? "n/a" : usd(incumbent.scores.cost)} per task${explain("cost")}`);
+    if (hasSteps) L.push(`- steps:     ${incumbent.scores.steps == null ? "n/a" : num(incumbent.scores.steps)} per task${explain("steps")}`);
     L.push(`- composite: ${f4(incumbent.scores.composite)}`);
+    const lineage = incumbent.candidateHash ? lineageLabel(attempts, incumbent.candidateHash) : null;
+    if (lineage && lineage !== "0") L.push(`Lineage of this skill: ${lineage}. It contains the changes of these attempts and no others.`);
     const ms = multi ? models.filter((m) => incumbentByModel?.[m]) : [];
     if (ms.length) {
       L.push("");
@@ -302,8 +418,9 @@ export function renderForAgent(attempts, incumbent, incumbentByModel, models, { 
         const x = incumbentByModel[m];
         const parts = [];
         if (hasEval) parts.push(`eval ${f4(x.eval)}`);
-        if (hasCost) parts.push(`cost ${f4(x.cost)}`);
-        if (hasSteps) parts.push(`steps ${f4(x.steps)}`);
+        const ref = refByModel?.[m];
+        if (hasCost) parts.push(`cost ${ref?.cost ? x2(x.cost / ref.cost) : f4(x.cost)}`);
+        if (hasSteps) parts.push(`steps ${ref?.steps ? x2(x.steps / ref.steps) : f4(x.steps)}`);
         parts.push(`composite ${f4(x.composite)}`);
         L.push(`- ${m}: ${parts.join(", ")}`);
       }
@@ -315,97 +432,113 @@ export function renderForAgent(attempts, incumbent, incumbentByModel, models, { 
   // full-score tasks stay visible and an eval-saturated incumbent visibly redirects effort to
   // cost/steps.
   if (failures?.length) {
-    const who = subjectIsParent ? "the skill you are mutating" : "the incumbent";
+    const ownParent = subjectIsParent || poolSize != null; // a pool has no incumbent, only parents
+    const who = ownParent ? "the skill you are mutating" : "the incumbent";
     L.push("");
-    L.push(`# ${subjectIsParent ? "Failure evidence for the skill you are mutating" : "Incumbent failure evidence"} (training suite, worst composite first)`);
-    L.push(`Per-task scores for ${who} (averaged across replicates${multi ? " and models" : ""}). A task can lose composite by failing tests or by costing too much even at full marks:`);
-    for (const t of failures.slice(0, 8)) {
+    L.push(`# ${ownParent ? "Failure evidence for the skill you are mutating" : "Incumbent failure evidence"} (training suite, worst composite first)`);
+    L.push(
+      `${failures.length > FAILURE_TASKS ? `The ${FAILURE_TASKS} worst of ${failures.length} tasks` : "Per-task scores"} for ${who}; [ ] holds the eval of each replicate. ` +
+      `A task can lose composite by failing tests or by costing too much even at full marks. Full table: ../evidence/current/INDEX.md`
+    );
+    for (const t of failures.slice(0, FAILURE_TASKS)) {
       const parts = [];
-      if (t.scores?.composite != null) parts.push(`composite ${f4(t.scores.composite)}`);
-      parts.push(`eval ${f4(t.scores?.eval ?? t.mean)}`);
-      if (hasCost && t.scores?.cost != null) parts.push(`cost ${f4(t.scores.cost)}`);
-      if (hasSteps && t.scores?.steps != null) parts.push(`steps ${f4(t.scores.steps)}`);
-      const tests = t.failing.length
-        ? `failing tests: ${t.failing.slice(0, 6).map((x) => `${x.name} ${f4(x.mean)}`).join(", ")}`
-        : "all tests pass";
-      L.push(`- task ${t.task}: ${parts.join(", ")} — ${tests}`);
+      if (t.scores?.composite != null) parts.push(`composite ${Number(t.scores.composite).toFixed(3)}`);
+      const flat = (t.reps ?? []).flatMap((r) => r.scores);
+      const spread = (t.reps ?? []).map((r) => `${multi ? `${r.model} ` : ""}[${r.scores.map(num).join(", ")}]${r.unfinished ? ` + ${r.unfinished} unfinished` : ""}`).join(", ");
+      const tag = !flat.length ? "" : flat.every((x) => x >= 0.999) ? "" : flat.every((x) => x < 0.999) ? " LOSES POINTS IN EVERY REPLICATE" : " FLAKY";
+      parts.push(`eval ${num(t.scores?.eval ?? t.mean)}${spread ? ` ${spread}${tag}` : ""}`);
+      if (hasCost && t.scores?.cost != null) parts.push(`cost ${t.vsSeed?.cost != null ? x2(t.vsSeed.cost) : usd(t.scores.cost)}`);
+      if (hasSteps && t.scores?.steps != null) parts.push(`steps ${t.vsSeed?.steps != null ? x2(t.vsSeed.steps) : num(t.scores.steps)}`);
+      parts.push(t.failing.length
+        ? `failing: ${t.failing.slice(0, 6).map((x) => `${x.name} ${num(x.mean)}`).join(", ")}${t.failing.length > 6 ? `, +${t.failing.length - 6} more` : ""}`
+        : "all tests pass");
+      L.push(`- task ${t.task}: ${parts.join(" · ")}`);
     }
+    if ((failures[0].reps ?? []).length) L.push("One task's difference over a few replicates is often noise: prefer a cause seen in several tasks, or in every replicate of one.");
   }
   // Crossover merge parents (population): each read-only second parent's OWN evaluation — scores and
   // per-task pass/fail tables (no transcripts; its files are in the MERGE directory named in the
   // instructions) — so the mutator decides what to TAKE from each parent instead of merging blind.
   if (refEvidence?.length) {
-    for (const re of refEvidence) {
+    refEvidence.forEach((re, i) => {
+      const n = i + 2; // the numbering of ../refs/parent-N; the skill being edited is parent 1
       L.push("");
-      L.push(`# Merge parent ${re.hash.slice(0, 12)} — its own evaluation (the read-only second parent)`);
+      L.push(`# Merge parent ${n} (read-only, ../refs/parent-${n}/) — its own evaluation`);
       const sparts = [];
       if (hasEval) sparts.push(`eval ${f4(re.scores.eval)}`);
-      if (hasCost) sparts.push(`cost ${f4(re.scores.cost)}`);
-      if (hasSteps) sparts.push(`steps ${f4(re.scores.steps)}`);
+      if (hasCost) sparts.push(`cost ${re.scores.cost == null ? "n/a" : usd(re.scores.cost)}`);
+      if (hasSteps) sparts.push(`steps ${re.scores.steps == null ? "n/a" : num(re.scores.steps)}`);
       sparts.push(`composite ${f4(re.scores.composite)}`);
-      L.push(`Scores: ${sparts.join(", ")}.`);
-      const rLosing = (re.failures ?? []).filter((t) => t.failing.length);
-      const rPerfect = (re.failures ?? []).filter((t) => !t.failing.length);
-      if (rLosing.length) {
-        L.push("Where it loses points:");
-        for (const t of rLosing.slice(0, 8)) L.push(`- task ${t.task} (mean ${f4(t.mean)}) — failing tests: ${t.failing.slice(0, 6).map((x) => `${x.name} ${f4(x.mean)}`).join(", ")}`);
+      const born = attempts.find((a) => a.candidate_hash === re.hash);
+      L.push(`Scores: ${sparts.join(", ")}.${born ? ` Created in round ${attemptId(born)}; its rollouts are in ../evidence/attempts/round-${attemptId(born)}/.` : ""} What it has that yours lacks, and the reverse: ../history/parent-${n}-vs-parent-1.diff`);
+      const mine = new Map((failures ?? []).map((t) => [t.task, t.scores?.eval ?? t.mean]));
+      const pairs = (re.failures ?? []).filter((t) => mine.has(t.task)).map((t) => ({ task: t.task, a: mine.get(t.task), b: t.scores?.eval ?? t.mean }));
+      const list = (rows) => rows.slice(0, 12).map((x) => `${x.task} (${num(x.a)} vs ${num(x.b)})`).join(", ") + (rows.length > 12 ? `, +${rows.length - 12} more` : "");
+      const better = pairs.filter((x) => x.b > x.a + 1e-9);
+      const worse = pairs.filter((x) => x.a > x.b + 1e-9);
+      const both = pairs.filter((x) => x.a < 0.999 && Math.abs(x.a - x.b) <= 1e-9);
+      if (pairs.length) {
+        L.push(`Eval per training task, parent 1 vs parent ${n}:`);
+        if (!better.length && !worse.length) L.push("- no difference on any task; what separates them is in the scores above");
+        else {
+          L.push(`- parent ${n} is ahead on: ${better.length ? list(better) : "none"}`);
+          L.push(`- parent 1 is ahead on: ${worse.length ? list(worse) : "none"}`);
+        }
+        if (both.length) L.push(`- both lose the same on: ${list(both)}`);
       }
-      if (rPerfect.length) L.push(`Tasks it already solves at full score: ${rPerfect.map((t) => t.task).join(", ")}.`);
-      L.push("Compare with the evidence above: keep what your primary parent does right, and import what this parent does better.");
-    }
+    });
   }
   // Recent rounds: a short tail of the attempt log so the agent has the last few moves at a glance.
   // Only summary/delta/note — no reasoning, no diffs. The full log and per-round diffs are staged as
   // read-only files (see the "On demand" section) so the briefing stays small.
-  const recent = attempts.slice(-RECENT_ATTEMPTS);
+  // This round's unscored siblings are left out: the "This round" section already lists them.
+  const settled = attempts.filter((e) => e.round === 0 || e.accepted != null);
+  const allRounds = [...new Set(settled.map((e) => e.round))];
+  let shown = allRounds.slice(-RECENT_ROUNDS);
+  const rowsOf = (rounds) => settled.filter((e) => rounds.includes(e.round));
+  while (shown.length > 1 && rowsOf(shown).length > RECENT_MAX_ROWS) shown = shown.slice(1);
   L.push("");
-  L.push(`# Recent rounds (last ${recent.length} of ${attempts.length} — full log: ../history/ledger.md, per-round diffs: ../history/round-K.diff)`);
-  if (!attempts.length) L.push("(none yet)");
-  for (const e of recent) {
-    const verdict = e.round === 0 ? "SEED" : e.accepted ? "KEPT" : "REJECTED";
+  L.push(`# Recent rounds (last ${shown.length} of ${allRounds.length} — full log: ../history/ledger.md, per-round diffs: ../history/round-K.diff)`);
+  if (!settled.length) L.push("(none yet)");
+  if (siblingLegend(rowsOf(shown))) L.push(siblingLegend(rowsOf(shown)).trim());
+  for (const e of rowsOf(shown)) {
     L.push("");
-    L.push(`## round ${e.round} — ${verdict}`);
+    L.push(`## round ${attemptId(e)} — ${historyLabel(e)}`);
     if (e.summary) L.push(`change: ${e.summary}`);
-    if (e.d_composite != null) {
-      const parts = [];
-      if (hasEval) parts.push(`eval ${sd(e.d_eval)}`);
-      if (hasCost) parts.push(`cost ${sd(e.d_cost)}`);
-      if (hasSteps) parts.push(`steps ${sd(e.d_steps)}`);
-      parts.push(`composite ${sd(e.d_composite)}`);
-      L.push(`delta vs incumbent (${multi ? "averaged across models" : "composite"}): ${parts.join(", ")}`);
-    } else if (e.round > 0 && e.candidate_hash && !e.accepted) {
-      L.push("train: not evaluated for this attempt — the validation note below is its only score");
-    }
-    if (e.note) L.push(`note: ${e.note}`);
+    if (e.d_composite != null) L.push(deltaLine(e, activeSet, refByModel, multi ? " (averaged across models)" : ""));
+    if (e.note) L.push(`note: ${briefNote(e.note)}`);
   }
   // Pull files: the bulky material lives read-only beside the working directory. The agent reads only
   // what it needs, triggered by what it is about to do.
   L.push("");
   L.push("# On demand (read-only, beside your working directory)");
-  L.push(`- ${multi ? "../evidence/current/<model>/<task>-rep<i>.md" : "../evidence/current/<task>-rep<i>.md"} — every rollout of the current skill, all tasks and replicates.`);
+  L.push(`- ${multi ? "../evidence/current/<model>/<task>-rep<i>.md" : "../evidence/current/<task>-rep<i>.md"} — every rollout of the current skill; INDEX.md there has one row for each.`);
   L.push("- ../evidence/attempts/round-K/ — the rollouts of each trained past attempt.");
-  L.push("- ../history/ledger.md — every attempt: verdict, summary, reasoning, deltas, note.");
-  L.push("- ../history/round-K.diff — exactly what round K changed.");
+  L.push("- ../history/ledger.md — every attempt in full, then train eval per task and attempt.");
+  L.push("- ../history/round-K.diff — what round K changed in its own parent. A REJECTED diff is not in your skill.");
   L.push("- ../tasks/<id>.md — the full training task statements.");
+  if (repair) return L.join("\n");
   L.push("");
   L.push(
     (authorFromScratch
       ? "Create the initial skill. You have "
+      : refEvidence?.length
+      ? "Produce ONE merged skill that you expect to beat both parents: start from parent 1 (your working " +
+        "directory) and bring in what makes the other parent better where it is ahead. You have "
       : "Make ONE coherent, focused change to the skill that you expect to raise the composite score " +
         "(a new file plus the reference that wires it in counts as one change). You have ") +
       "full file authority in your working directory: EDIT files, ADD new files, DELETE files, and create " +
-      "subdirectories — splitting into multiple files is welcome where it helps the eval model. SKILL.md is the entry point the eval model " +
-      "always sees; every other file must be reachable from SKILL.md through a chain of references " +
-      "(`./skill/<path>` mentions or markdown links; chains through other .md files count). An unreferenced " +
-      "(orphan) file, a pointer to a missing file, or a top-level file/dir named `eval`, `skill-building`, " +
-      "`.git`, or `node_modules` (reserved — silently stripped from the committed skill) fails a deterministic " +
-      "check and costs you a retry. " +
+      "subdirectories — splitting into multiple files is welcome where it helps the eval model. The hard rules " +
+      "above are checked deterministically, and breaking one costs you a retry. " +
+      (authorFromScratch
+        ? "Replace the placeholder `description:` in SKILL.md's frontmatter with one sentence on what the skill does and when to use it. "
+        : "Leave SKILL.md's frontmatter alone: `name` and `description` are fixed, and edits to them are undone. ") +
       (goal
         ? "Keep every change true to the objective above — general and portable, never an adapter " +
           "for this eval harness."
         : "Keep the skill GENERAL — a portable method for this kind of task, not an adapter for this eval " +
-          "harness: never reference the harness's file names (the tasks above name their input files and " +
-          "output paths — those come from the task prompt at eval time, not from the skill), its file " +
+          "harness: never reference the harness's file names (the statements in ../tasks/ name their input files " +
+          "and output paths — those come from the task prompt at eval time, not from the skill), its file " +
           "formats, the benchmark's name, or grading conditions, in any skill file or bundled script.")
   );
   return L.join("\n");
@@ -414,31 +547,86 @@ export function renderForAgent(attempts, incumbent, incumbentByModel, models, { 
 // The meta-skill update's input (pipeline §3): the FULL attempt log, compact — summaries/reasonings/
 // verdicts/deltas, no diffs. Unlike the briefing (which shows only the recent tail), the update always
 // sees every attempt: the lessons are re-derived from scratch each time, so a wrong lesson cannot
-// outlive the next update.
-function renderHistoryForMeta(attempts, formula = null) {
+// outlive the next update. `table` (taskTable) follows the log; `setup` is prepended for the meta-skill
+// update, whose agent, unlike the mutator, has no briefing to say how attempts are scored and selected.
+export function renderHistoryForMeta(attempts, formula = null, { setup = null, table = null, refByModel = null } = {}) {
   // Same guard as renderForAgent: in-progress 'mutating' placeholders are not attempts.
   attempts = attempts.filter((e) => e.candidate_hash || e.note !== "mutating");
   // Delta lines name only the metrics the run's formula reads (same rule as every briefing score
   // line); with no formula (legacy callers) all three raw metrics render.
   const active = formula ? activeMetrics(formula) : new Set(METRICS);
-  const L = ["# Full attempt log (every round, oldest first)"];
+  const L = [...(setup ? [setup, ""] : []), "# Full attempt log (every round, oldest first)", VERDICT_LEGEND + siblingLegend(attempts)];
+  const idOf = new Map();
+  for (const e of attempts) if (e.candidate_hash && !NEVER_SCORED.test(e.note ?? "") && !idOf.has(e.candidate_hash)) idOf.set(e.candidate_hash, attemptId(e));
   for (const e of attempts) {
-    const verdict = e.round === 0 ? "SEED" : e.accepted ? "KEPT" : "REJECTED";
     L.push("");
-    L.push(`## round ${e.round}${e.sequence ? `.${e.sequence}` : ""} — ${verdict}${e.strategy_role ? ` (${e.strategy_role})` : ""}`);
+    L.push(`## round ${attemptId(e)} — ${historyLabel(e)}${e.strategy_role ? ` (${e.strategy_role})` : ""}`);
+    if (e.round > 0) {
+      const refs = (() => { try { return JSON.parse(e.ref_hashes ?? "[]"); } catch { return []; } })();
+      const parents = [e.parent_hash, ...refs].map((h) => idOf.get(h)).filter((x) => x != null);
+      if (parents.length) L.push(`parent: round ${parents.join(" merged with round ")}`);
+    }
     if (e.summary) L.push(`change: ${e.summary}`);
     if (e.reasoning) L.push(`reasoning: ${e.reasoning}`);
     if (e.d_composite != null) {
-      const dv = { eval: e.d_eval, cost: e.d_cost, steps: e.d_steps };
-      const parts = METRICS.filter((m) => active.has(m)).map((m) => `${m} ${sd(dv[m])}`);
-      parts.push(`composite ${sd(e.d_composite)}`);
-      L.push(`delta vs incumbent: ${parts.join(", ")}`);
-    } else if (e.round > 0 && e.candidate_hash && !e.accepted) {
+      L.push(deltaLine(e, active, refByModel));
+    } else if (e.round > 0 && historyLabel(e) === "REJECTED") {
       L.push("train: not evaluated for this attempt — the validation note below is its only score");
     }
     if (e.note) L.push(`note: ${e.note}`);
   }
+  if (table) L.push("", table);
   return L.join("\n");
+}
+
+// Train eval per task (rows) and trained attempt (columns), as a markdown table: which tasks moved with
+// which change, and which stay lost whatever is tried. Averaged over replicates and models. "" when nothing
+// was trained. TRAIN evaluations only — `suite` is the training suite.
+const TABLE_ATTEMPTS = 12;
+function taskTable({ db, suite, runId, models, replicates }) {
+  const columns = [];
+  const seen = new Set();
+  for (const e of db.attemptsFor(runId)) {
+    if (!e.candidate_hash || seen.has(e.candidate_hash)) continue;
+    const byTask = new Map();
+    for (const m of models) {
+      const ev = db.evaluationFor({ genomeHash: e.candidate_hash, model: m, replicates, suiteId: suite.suiteId, split: suite.split });
+      for (const c of ev ? db.cellsFor(ev.id) : []) {
+        const score = c.condition === "skill" && c.status === "complete" ? cellMeanScore(c) : null;
+        if (score != null) (byTask.get(c.task) ?? byTask.set(c.task, []).get(c.task)).push(score);
+      }
+    }
+    if (!byTask.size) continue;
+    seen.add(e.candidate_hash);
+    columns.push({ id: attemptId(e), label: historyLabel(e), byTask });
+  }
+  if (!columns.length) return "";
+  const shown = columns.length > TABLE_ATTEMPTS ? [columns[0], ...columns.slice(1 - TABLE_ATTEMPTS)] : columns;
+  const tasks = [...new Set(shown.flatMap((c) => [...c.byTask.keys()]))].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+  const cell = (c, t) => { const v = c.byTask.get(t); return v ? num(v.reduce((x, y) => x + y, 0) / v.length) : "-"; };
+  return [
+    `# Train eval per task and attempt (mean of ${replicates} replicate${replicates === 1 ? "" : "s"}${models.length > 1 ? ` x ${models.length} models` : ""}; attempts not evaluated on train are absent${shown.length < columns.length ? `; first and last ${TABLE_ATTEMPTS - 1} of ${columns.length} shown` : ""})`,
+    `| task | ${shown.map((c) => `${c.id} ${c.label}`).join(" | ")} |`,
+    `|---|${shown.map(() => "---").join("|")}|`,
+    ...tasks.map((t) => `| ${t} | ${shown.map((c) => cell(c, t)).join(" | ")} |`),
+  ].join("\n");
+}
+
+// evidence/current/INDEX.md: one row per rollout of the skill being edited, so the agent can pick what to
+// open instead of opening everything. `rows` = [{ model, cell, tests, file }].
+function evidenceIndex(rows, multi) {
+  const status = (c) => `${c.status === "complete" ? "ok" : c.status}${c.outcome && c.outcome !== "ok" ? ` (${String(c.outcome).replace(/[|\r\n]+/g, " ").slice(0, 80)})` : ""}`;
+  return [
+    "# Every rollout of the current skill on the training suite",
+    `| task |${multi ? " model |" : ""} rep | score | failing tests | steps | output tokens | status | file |`,
+    `|---|${multi ? "---|" : ""}---|---|---|---|---|---|---|`,
+    ...rows.map(({ model, cell: c, tests, file }) => {
+      const failing = tests.filter((t) => t.score < 0.999).map((t) => `${t.name} ${num(t.score)}`);
+      const names = failing.slice(0, 5).join(", ").replace(/[|\r\n]+/g, " ") + (failing.length > 5 ? `, +${failing.length - 5} more` : "");
+      const score = c.status === "complete" ? cellMeanScore(c) : null;
+      return `| ${c.task} |${multi ? ` ${model} |` : ""} ${c.replicate} | ${score == null ? "-" : num(score)} | ${names || "-"} | ${c.steps ?? "-"} | ${c.output_tokens ?? "-"} | ${status(c)} | ${file ?? "(none)"} |`;
+    }),
+  ].join("\n");
 }
 
 // The ambient container material the loop stages beside the writable skill/ (mutate.js writes each
@@ -448,16 +636,14 @@ function renderHistoryForMeta(attempts, formula = null) {
 // and best-effort per slice: a missing genome dir or an untrained attempt drops that evidence, never
 // the round. `basis` is buildOne's evidenceBasis; basis.byModel[m].evalId is the TRAIN eval of the
 // genome THIS candidate mutates. Exported so the staging rules are testable without a full run.
-export function assembleStagedFiles({ db, suite, runId, basis, models, replicates, formula = null }) {
+export function assembleStagedFiles({ db, suite, runId, basis, models, replicates, formula = null, refHashes = [], refByModel = null }) {
   const staged = [];
   const multi = models.length > 1;
   // Evidence filename: the <model>/<task>-rep<i> rule the briefing documents — a model subdir only on
   // multi-model runs, so single-model containers stay flat.
   const evName = (task, replicate, model) => `${multi ? `${model}/` : ""}${task}-rep${replicate}.md`;
-  // round-K, or round-K.<seq> for a branching/population sub-candidate (sequence 0 = the sole greedy
-  // candidate → no suffix) — the SAME "round K.S" labels the ledger uses, so a ledger entry maps
-  // straight to its diff and evidence dir. Shared by evidence/attempts/ and history/round-K.diff.
-  const label = (e) => `round-${e.round}${e.sequence > 0 ? `.${e.sequence}` : ""}`;
+  // The ledger's own "round K.S" ids, so an entry maps straight to its diff and evidence dir.
+  const label = (e) => `round-${attemptId(e)}`;
 
   // tasks/<id>.md — the full training task statements (task ids already name on-disk dirs, used as-is).
   try {
@@ -467,15 +653,26 @@ export function assembleStagedFiles({ db, suite, runId, basis, models, replicate
     }
   } catch {}
 
-  // evidence/current/ — every rollout of the genome this candidate mutates, all tasks and replicates.
+  // evidence/current/ — every rollout of the genome this candidate mutates, all tasks and replicates,
+  // and INDEX.md over them.
   try {
+    const rows = [];
     for (const m of models) {
       const evalId = basis?.byModel?.[m]?.evalId;
       if (!evalId) continue;
+      const files = new Set();
       for (const row of db.excerptsFor(evalId)) {
-        staged.push({ rel: `evidence/current/${evName(row.task, row.replicate, m)}`, content: row.excerpt ?? "" });
+        const name = evName(row.task, row.replicate, m);
+        files.add(name);
+        staged.push({ rel: `evidence/current/${name}`, content: row.excerpt ?? "" });
+      }
+      for (const cell of db.cellsFor(evalId).filter((c) => c.condition === "skill")) {
+        const name = evName(cell.task, cell.replicate, m);
+        rows.push({ model: m, cell, tests: db.testsFor(evalId, "skill", cell.task, cell.replicate), file: files.has(name) ? name : null });
       }
     }
+    rows.sort((a, b) => a.cell.task.localeCompare(b.cell.task, "en", { numeric: true }) || a.model.localeCompare(b.model) || a.cell.replicate - b.cell.replicate);
+    if (rows.length) staged.push({ rel: "evidence/current/INDEX.md", content: evidenceIndex(rows, multi) });
   } catch {}
 
   // evidence/attempts/round-K/ — the rollouts of each PAST attempt that was train-evaluated. An
@@ -483,7 +680,7 @@ export function assembleStagedFiles({ db, suite, runId, basis, models, replicate
   // in-progress 'mutating' placeholder exactly as renderForAgent does.
   try {
     for (const e of db.attemptsFor(runId).filter((a) => a.candidate_hash || a.note !== "mutating")) {
-      if (!e.candidate_hash) continue;
+      if (!e.candidate_hash || NEVER_SCORED.test(e.note ?? "")) continue; // a duplicate's rollouts are its twin's
       for (const m of models) {
         let ev = null;
         try { ev = db.evaluationFor({ genomeHash: e.candidate_hash, model: m, replicates, suiteId: suite.suiteId, split: suite.split }); } catch {}
@@ -499,20 +696,31 @@ export function assembleStagedFiles({ db, suite, runId, basis, models, replicate
 
   // history/ledger.md — the full compact attempt log (the same render the meta-skill update sees).
   try {
-    staged.push({ rel: "history/ledger.md", content: renderHistoryForMeta(db.attemptsFor(runId), formula) });
+    let table = null;
+    try { table = taskTable({ db, suite, runId, models, replicates }); } catch {}
+    staged.push({ rel: "history/ledger.md", content: renderHistoryForMeta(db.attemptsFor(runId), formula, { table, refByModel }) });
   } catch {}
 
   // history/round-K.diff — exactly what each attempt changed. Per-attempt best-effort: a pruned or odd
   // genome dir yields "" (skipped), never a failed round.
   try {
     for (const e of db.attemptsFor(runId)) {
-      if (!e.candidate_hash || !e.parent_hash || e.note === "no change") continue;
+      if (!e.candidate_hash || !e.parent_hash || /^(?:no change|duplicate of )/.test(e.note ?? "")) continue;
       try {
         const d = diffGenomes(genomeDir(e.parent_hash), genomeDir(e.candidate_hash), { maxLines: 400 });
         if (d) staged.push({ rel: `history/${label(e)}.diff`, content: d });
       } catch {}
     }
   } catch {}
+
+  // history/parent-N-vs-parent-1.diff — a crossover's parents against each other ("-" = only in the
+  // skill being edited, "+" = only in parent N).
+  for (const [i, hash] of refHashes.entries()) {
+    try {
+      const d = basis?.subject?.candidateHash && diffGenomes(genomeDir(basis.subject.candidateHash), genomeDir(hash), { maxLines: 400 });
+      if (d) staged.push({ rel: `history/parent-${i + 2}-vs-parent-1.diff`, content: d });
+    } catch {}
+  }
 
   return staged;
 }
@@ -567,11 +775,10 @@ export async function runLoop() {
   // a different optimization, hence a different run — so "Add rounds" replays them via launchJson below.
   const weights = { wCost: Number(arg("--w-cost", cfg.score.wCost)), wSteps: Number(arg("--w-steps", cfg.score.wSteps)) };
   const minImprovement = Number(arg("--min-improvement", cfg.score.minImprovement));
-  // Noise calibration for the lenient KEEP gate (pipeline §2): the mean PAIRED per-task composite
-  // delta must clear minImprovement − t(df) · SE — ties are kept, only decisive losses rejected.
-  // SE/df pool the run's prior-round residuals (valNoisePool + noise.js) and t(df) converges to
-  // gateZ as they accumulate. 0 disables (raw minImprovement gate). Like minImprovement, NOT part
-  // of the run identity — it tunes acceptance, not what is being optimized.
+  // Noise calibration for the lenient KEEP gate (pipeline §2, strategies/gate.js): the band around
+  // minImprovement is t(df)·SE of the PAIRED per-task composite deltas; inside it is a tie (kept), below
+  // it a decisive loss (rejected). t(df) converges to gateZ as the noise estimate's df accumulate. 0
+  // disables the band (raw minImprovement gate).
   const gateZ = Number(arg("--gate-z", cfg.score.gateZ));
   // Meta-skill update cadence (pipeline §3): every N rounds rebuild the run's lessons from the full
   // attempt log into the briefing. 0 = off. (--distill-every is the accepted legacy spelling — never
@@ -746,6 +953,7 @@ export async function runLoop() {
   function failureEvidence(byModel) {
     const acc = new Map(); // task -> Map(testName -> { sum, n })
     const scoreAcc = new Map(); // task -> { eval, cost, steps, composite: [] } — one entry per model
+    const repAcc = new Map(); // task -> [{ model, scores: one per finished replicate, unfinished }]
     for (const m of Object.keys(byModel ?? {})) {
       const evalId = byModel[m]?.evalId;
       if (!evalId) continue;
@@ -757,8 +965,17 @@ export async function runLoop() {
         tests.set(r.name, e);
       }
       for (const t of perTaskScores(db, cfg, evalId, refByModel[m] ?? { cost: 1, steps: 1 }, formula)) {
-        const s = scoreAcc.get(t.task) ?? scoreAcc.set(t.task, { eval: [], cost: [], steps: [], composite: [] }).get(t.task);
+        const s = scoreAcc.get(t.task) ?? scoreAcc.set(t.task, { eval: [], cost: [], steps: [], composite: [], costX: [], stepsX: [] }).get(t.task);
         for (const k of ["eval", "cost", "steps", "composite"]) if (t[k] != null) s[k].push(t[k]);
+        for (const k of ["cost", "steps"]) if (t[k] != null && refByModel[m]?.[k]) s[`${k}X`].push(t[k] / refByModel[m][k]);
+      }
+      for (const c of db.cellsFor(evalId).filter((c) => c.condition === "skill").sort((a, b) => a.replicate - b.replicate)) {
+        const reps = repAcc.get(c.task) ?? repAcc.set(c.task, []).get(c.task);
+        let r = reps.find((x) => x.model === m);
+        if (!r) reps.push(r = { model: m, scores: [], unfinished: 0 });
+        const score = c.status === "complete" ? cellMeanScore(c) : null;
+        if (score == null) r.unfinished++;
+        else r.scores.push(score);
       }
     }
     const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
@@ -771,6 +988,8 @@ export async function runLoop() {
         task,
         mean,
         scores: s ? { eval: avg(s.eval), cost: avg(s.cost), steps: avg(s.steps), composite: avg(s.composite) } : null,
+        vsSeed: s ? { cost: avg(s.costX), steps: avg(s.stepsX) } : null,
+        reps: repAcc.get(task) ?? [],
         failing: ts.filter((x) => x.mean < 0.999).sort((x, y) => x.mean - y.mean),
         passing: ts.filter((x) => x.mean >= 0.999),
       });
@@ -806,7 +1025,7 @@ export async function runLoop() {
 
   console.log(`skill mutator v4 — pluggable strategies + custom formula, self-contained (no skill-eval at runtime)`);
   console.log(`models=${models.join(", ")}${models.length > 1 ? " (gate = AVERAGE composite)" : ""} replicates=${replicates} rounds=${rounds} mutator=${mutatorModel} sandbox=${launcher.mode}`);
-  console.log(`strategy=${strategy.id}${Object.keys(strategyOpts).length ? ` ${JSON.stringify(strategyOpts)}` : ""}  formula: ${proseFor(formula)}  minImprovement=${minImprovement}  gateZ=${gateZ}${gateZ > 0 ? " (lenient: keep unless below minImprovement − t·SE; SE pooled from the run's paired per-task residuals, t → gateZ as pooled df accumulate)" : ""}${metaSkillEvery > 0 ? `  metaSkillEvery=${metaSkillEvery}` : ""}`);
+  console.log(`strategy=${strategy.id}${Object.keys(strategyOpts).length ? ` ${JSON.stringify(strategyOpts)}` : ""}  formula: ${proseFor(formula)}  minImprovement=${minImprovement}  gateZ=${gateZ}${gateZ > 0 ? " (lenient: ties kept, rejected only when decisively worse — band = t·SE of the paired per-task deltas)" : ""}${metaSkillEvery > 0 ? `  metaSkillEvery=${metaSkillEvery}` : ""}`);
   console.log(`build budget: initial ${Math.round(buildTimeoutMs / 1000)}s, then heartbeat ${Math.round(buildHeartbeatMs / 1000)}s idle; mutate: initial ${Math.round(mutateTimeoutMs / 1000)}s, heartbeat ${Math.round(mutateHeartbeatMs / 1000)}s idle`);
   console.log(`suite=${suiteName}  validation suite=${valName} (auto-run each round — ranking + the KEEP/REJECT gate)${holdout ? `  test suite=${holdoutName} (NOT auto-run — test on demand from the dashboard)` : ""}${floor ? "  no-skill floor=on (report only)" : ""}`);
   console.log(solveEnabled
@@ -902,14 +1121,29 @@ export async function runLoop() {
   // a 5-of-30-cell val eval silently becoming the baseline). Abort loudly; the partial eval stays
   // in the store and resumes (only its failed cells re-run) when the run is relaunched. Candidate
   // rounds get a softer treatment (rejected round) in the round loop below.
-  const bailOnPartial = (e) => {
-    if (!(e instanceof EvalIncompleteError)) throw e;
-    console.error(`\nRUN ABORTED — ${e.message}`);
-    console.error(`Relaunching this run resumes the partial evaluation (only unfinished cells re-run).`);
+  const abortRun = (...lines) => {
+    console.error(`\nRUN ABORTED — ${lines.join("\n")}`);
     db.finishRun(runId, "failed");
     releaseWorkLease();
     db.close();
     process.exit(1);
+  };
+  // The environment is down for every candidate alike (evaluator.js info.outage). Rejecting this one and
+  // moving on would burn the remaining rounds on edits nobody measured, so stop with the round open.
+  const stopForOutage = (e, round, sequence) => {
+    db.setAttemptOutcome(runId, round, sequence, { accepted: null, note: `${OUTAGE_NOTE}: ${e.message.slice(0, 300)}` });
+    abortRun(e.message, relaunchAdvice(e, `The environment failed, not the candidate. Relaunching this run continues round ${round} with the same candidate; finished cells are not re-run.`));
+  };
+  const relaunchAdvice = (e, otherwise) => e.info?.newRun
+    ? `Relaunching starts a new run from the seed, measured entirely under the new version. To continue this run instead, restore the old version first.`
+    : otherwise;
+  const bailOnPartial = (e) => {
+    if (!(e instanceof EvalIncompleteError)) throw e;
+    abortRun(e.message, relaunchAdvice(e, `Relaunching this run resumes the partial evaluation (only unfinished cells re-run).`));
+  };
+  // Same policy for a seed eval that can't provide the refs every composite is divided by.
+  const seedRefsOrAbort = (byModel, what) => {
+    try { return seedRefs(byModel, models, formula, what); } catch (e) { return abortRun(e.message); }
   };
 
   // A crash mid-mutate leaves that round's 'mutating' placeholder card behind — delete ghosts so
@@ -958,7 +1192,7 @@ export async function runLoop() {
     // Measure each model's raw seed cost/steps (ref omitted → raw) → per-model reference. With --floor on
     // this same seed-on-train eval also runs the control cells (seedConditions), measured once for the run.
     const seedRaw = await scoreAcrossModels(seedHash, suite, null, seedConditions(suite)).catch(bailOnPartial);
-    for (const m of models) refByModel[m] = { cost: seedRaw.byModel[m]?.cost ?? 1, steps: seedRaw.byModel[m]?.steps ?? 1 };
+    Object.assign(refByModel, seedRefsOrAbort(seedRaw.byModel, `the training suite (${suiteName})`));
     const seed = await scoreAcrossModels(seedHash, suite, refByModel, seedConditions(suite)).catch(bailOnPartial);
     db.setAttemptOutcome(runId, 0, { scores: seed.avg, accepted: true });
     logRound(0, `seed ${seedHash.slice(0, 12)}`, seed, null);
@@ -977,7 +1211,7 @@ export async function runLoop() {
     // the refs are always derived at runtime, never read from the run row. With --floor newly turned on
     // over an existing run, seedConditions tops up the seed's control cells here (design v3 §4.2).
     const seedRaw = await scoreAcrossModels(seedHash, suite, null, seedConditions(suite)).catch(bailOnPartial);
-    for (const m of models) refByModel[m] = { cost: seedRaw.byModel[m]?.cost ?? 1, steps: seedRaw.byModel[m]?.steps ?? 1 };
+    Object.assign(refByModel, seedRefsOrAbort(seedRaw.byModel, `the training suite (${suiteName})`));
     // A crash between opening the seed card and settling its score leaves round 0 unsettled; settle it now
     // from the (cached / resumed) seed eval so the incumbent has real scores — resume relies on round 0
     // being a settled, accepted incumbent.
@@ -995,14 +1229,86 @@ export async function runLoop() {
   // model's OWN seed cost/steps on the VALIDATION suite, measured once at the seed (fresh) and re-derived
   // from the cache on resume (no spend). This is the seed's first VALIDATION eval (a real spend at
   // round 0), so a candidate's gate delta is normalized to the same seed footing as the train curve.
-  const valRefByModel = {};
+  const valSeedRaw = await scoreAcrossModels(seedHash, val, null).catch(bailOnPartial);
+  const valRefByModel = seedRefsOrAbort(valSeedRaw.byModel, `the validation suite (${valName})`);
+  const valSeed = (() => { // the same evaluation, now normalized — a DB read, so a partial eval isn't re-run
+    const byModel = Object.fromEntries(models.map((m) => {
+      const { evalId } = valSeedRaw.byModel[m];
+      return [m, { ...scoreEvaluation(db, cfg, evalId, valRefByModel[m], formula), evalId }];
+    }));
+    return { byModel, avg: averageScores(Object.values(byModel)) };
+  })();
+
+  // Paired per-task deltas of one validation eval against another (pipeline §2, noise.js): the same task
+  // under the same model, so task difficulty cancels and what spreads is replicate noise. DB reads only.
+  // null when there is nothing to pair, including an eval against itself.
+  function pairedVal(candByModel, baseByModel) {
+    const usable = models.filter((m) => {
+      const a = candByModel?.[m]?.evalId, b = baseByModel?.[m]?.evalId;
+      return a && b && a !== b;
+    });
+    const rows = (byModel) => Object.fromEntries(usable.map((m) => [m, perTaskScores(db, cfg, byModel[m].evalId, valRefByModel[m], formula)]));
+    return pairedTaskDeltas(rows(candByModel), rows(baseByModel));
+  }
+
+  // A genome's VALIDATION scores, the only scale the search ranks on. The composite is anchored to the
+  // seed: seed composite + mean paired per-task delta vs the seed. With every cell complete that IS the
+  // plain aggregate; when cells failed, the aggregate silently drops the lost tasks, so a skill whose hard
+  // tasks crashed would outrank an identical one. One evaluation per genome per process (the Map); a
+  // genome this process hasn't scored is a cache hit in the store.
+  const valScored = new Map([[seedHash, valSeed]]);
+  async function valOf(hash) {
+    if (!valScored.has(hash)) {
+      const cs = await scoreAcrossModels(hash, val, valRefByModel);
+      const vsSeed = pairedVal(cs.byModel, valSeed.byModel);
+      valScored.set(hash, vsSeed ? { ...cs, avg: { ...cs.avg, composite: valSeed.avg.composite + vsSeed.mean } } : cs);
+    }
+    return valScored.get(hash);
+  }
+
+  // Round 0 is an accepted attempt like any other, so the champion rule needs its validation composite too.
   {
-    const valSeedRaw = await scoreAcrossModels(seedHash, val, null).catch(bailOnPartial);
-    for (const m of models) valRefByModel[m] = { cost: valSeedRaw.byModel[m]?.cost ?? 1, steps: valSeedRaw.byModel[m]?.steps ?? 1 };
+    const s0 = attempts.find((a) => a.round === 0);
+    db.setAttemptOutcome(runId, 0, { scores: { eval: s0.eval, cost: s0.cost, steps: s0.steps, composite: s0.composite }, accepted: true, valComposite: valSeed.avg.composite });
+    attempts = db.attemptsFor(runId);
+  }
+  reportResolution();
+
+  // What this validation suite can and cannot see, said once before the search starts spending on it.
+  function reportResolution() {
+    const cells = models.map((m) => {
+      const byTask = new Map();
+      for (const c of db.cellsFor(valSeed.byModel[m].evalId)) {
+        if (c.condition !== "skill" || c.status !== "complete") continue;
+        const v = composite({ eval: cellMeanScore(c), cost: cellCost(c, cfg), steps: c.steps }, valRefByModel[m], formula);
+        if (v != null) (byTask.get(c.task) ?? byTask.set(c.task, []).get(c.task)).push(v);
+      }
+      return [...byTask.values()];
+    });
+    const nTasks = Math.max(...cells.map((t) => t.length));
+    const few = nTasks < MIN_VAL_TASKS ? `only ${nTasks} validation task${nTasks === 1 ? "" : "s"} (${MIN_VAL_TASKS}+ recommended)` : null;
+    const r = nullEffectSE(cells);
+    console.log("");
+    if (!r) {
+      console.log(`validation resolution: unknown — one replicate per task shows no replicate noise; the gate can only estimate it from the spread across tasks`);
+      if (few) console.warn(`  ⚠ ${few}: expect most edits to read as ties.`);
+      return;
+    }
+    // The band a round-1 comparison will face, and the true effect that clears it ~84% of the time (one
+    // SE beyond the band's edge).
+    const band = gateZ > 0 ? tMultiplier(gateZ, Math.max(1, nTasks - 1)) * r.se : 0;
+    const detectable = band + r.se;
+    console.log(
+      `validation resolution: two evals of the SAME skill differ by about ±${f4(r.se)} composite (1 SE, ${nTasks} tasks × ${replicates} replicates)` +
+        (gateZ > 0 ? ` — deltas within ±${f4(band)} are ties; an edit must be truly better by about ${f4(detectable)} to be called a win reliably` : ` — gateZ=0: no noise band, so deltas of that size are decided by luck`)
+    );
+    if (few || detectable > MAX_DETECTABLE) {
+      console.warn(`  ⚠ ${[few, detectable > MAX_DETECTABLE ? `an effect smaller than ${f4(detectable)} is hard to tell from noise` : null].filter(Boolean).join("; ")}. More validation tasks help most, then more replicates; until then read ties as "unknown", not "harmless".`);
+    }
   }
 
   const incumbentFrom = (rows) => {
-    const e = championAttempt(rows);
+    const e = incumbentAttempt(rows);
     return e ? { round: e.round, candidateHash: e.candidate_hash, scores: { eval: e.eval, cost: e.cost, steps: e.steps, composite: e.composite } } : null;
   };
   const settledAttempts = generationRecovery
@@ -1011,76 +1317,40 @@ export async function runLoop() {
   let incumbent = incumbentFrom(settledAttempts);
   // Per-model breakdown of the incumbent for the agent briefing (cache hits → no spend).
   let incumbentByModel = incumbent ? (await scoreAcrossModels(incumbent.candidateHash, suite, refByModel).catch(bailOnPartial)).byModel : {};
-  // The incumbent's VALIDATION scores — the baseline the gate pairs each candidate against. Re-derived
-  // from the cached val eval on start/resume (no spend), like incumbentByModel.
-  let incumbentVal = incumbent ? await scoreAcrossModels(incumbent.candidateHash, val, valRefByModel).catch(bailOnPartial) : null;
-  let incumbentValByModel = incumbentVal?.byModel ?? {};
-  let incumbentValScores = incumbentVal?.avg ?? null;
+  // The incumbent's VALIDATION scores. Re-derived from the cached val eval on start/resume (no spend).
+  let incumbentVal = incumbent ? await valOf(incumbent.candidateHash).catch(bailOnPartial) : null;
   let startRound = generationRecovery?.round ?? (attempts[attempts.length - 1].round + 1);
   if (generationRecovery) console.log(`resuming incomplete ${strategy.id} generation ${generationRecovery.round} (${generationRecovery.rows.length} persisted sibling row(s))`);
 
-  // Paired per-task composite deltas, candidate vs a baseline on ONE suite (pipeline §2): same task
-  // under the same model → one pair, so task difficulty cancels and the spread of the deltas measures
-  // the replicate noise the gate must clear. Pairs pool across models (each model contributes its own
-  // task pairs — equal weight, like the gate's average). Reads only the DB (no extra eval spend).
-  // Returns { mean, n, ds } or null when there is nothing to pair (e.g. round 0 has no incumbent eval).
-  // Called on the VALIDATION suite (candByModel=candidate's val, baselineByModel=incumbent's val,
-  // refs=valRefByModel); the gate statistic's SE/df are then derived by pooledPaired (noise.js) from
-  // these raw deltas plus the run's prior-round residual pool (valNoisePool below).
-  function pairedDeltas(candByModel, baselineByModel, refs) {
-    const ds = [];
-    for (const m of models) {
-      const a = candByModel?.[m]?.evalId;
-      const b = baselineByModel?.[m]?.evalId;
-      if (!a || !b || a === b) continue;
-      const ref = refs?.[m] ?? { cost: 1, steps: 1 };
-      const cand = new Map(perTaskScores(db, cfg, a, ref, formula).map((t) => [t.task, t.composite]));
-      for (const t of perTaskScores(db, cfg, b, ref, formula)) {
-        const c = cand.get(t.task);
-        if (c != null && t.composite != null) ds.push(c - t.composite);
-      }
-    }
-    const n = ds.length;
-    if (!n) return null;
-    const mean = ds.reduce((x, y) => x + y, 0) / n;
-    return { mean, n, ds };
-  }
-
-  // The run's prior-round residual pool — the noise scale the gate's SE is estimated from (noise.js,
-  // pooled July 2026). Every earlier candidate holding COMPLETE val evals under THIS process's cache
-  // fingerprint is paired against the incumbent it faced (championAttempt replayed over the round
-  // prefix — the same reconstruction resume itself uses), its deltas centered on their own mean so
-  // the candidate's genuine effect drops out and only replicate spread pools; df += n−1 per
-  // candidate. Pure DB reads (evaluationFor — can never trigger an eval), recomputed each round:
-  // no incremental state, so a live run and a resume build the identical pool.
+  // The spread of every earlier comparison in the run — what noise.js pools with a candidate's own spread
+  // once there are enough of them. Each earlier candidate holding COMPLETE val evals under THIS process's
+  // cache fingerprint is paired against the genome it was mutated from: the incumbent it faced
+  // (greedy/branching) or its pool parent (population). Variance is taken around the comparison's own
+  // mean, so a genuine effect drops out and only noise pools. Pure DB reads (evaluationFor can never
+  // trigger an eval), recomputed each round: no incremental state, so a live run and a resume build the
+  // identical list.
   function valNoisePool(uptoRound) {
-    const rows = db.attemptsFor(runId);
     const valFp = suiteFingerprints[valName];
-    const residuals = [];
-    const seen = new Set(); // a re-submitted identical genome reuses the same cached evals — the
-    let df = 0;             // identical comparison carries no new noise information, pool it once
-    for (const a of rows) {
-      if (!a.candidate_hash || !(a.round > 0 && a.round < uptoRound)) continue;
-      const base = incumbentFrom(rows.filter((p) => p.round < a.round));
-      if (!base?.candidateHash || base.candidateHash === a.candidate_hash) continue;
-      const key = `${a.candidate_hash}::${base.candidateHash}`;
+    const evalsOf = (hash) => {
+      const byModel = {};
+      for (const m of models) {
+        const e = db.evaluationFor({ genomeHash: hash, model: m, replicates, suiteId: val.suiteId, split: val.split, evalFingerprint: valFp });
+        if (e?.status === "complete") byModel[m] = { evalId: e.id };
+      }
+      return byModel;
+    };
+    const out = [];
+    const seen = new Set(); // a re-submitted identical genome reuses the same cached evals: count it once
+    for (const a of db.attemptsFor(runId)) {
+      if (!a.candidate_hash || !a.parent_hash || !(a.round > 0 && a.round < uptoRound)) continue;
+      const key = `${a.candidate_hash}::${a.parent_hash}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      const candByModel = {};
-      const baseByModel = {};
-      for (const m of models) {
-        const ce = db.evaluationFor({ genomeHash: a.candidate_hash, model: m, replicates, suiteId: val.suiteId, split: val.split, evalFingerprint: valFp });
-        const be = db.evaluationFor({ genomeHash: base.candidateHash, model: m, replicates, suiteId: val.suiteId, split: val.split, evalFingerprint: valFp });
-        if (ce?.status !== "complete" || be?.status !== "complete" || ce.id === be.id) continue;
-        candByModel[m] = { evalId: ce.id };
-        baseByModel[m] = { evalId: be.id };
-      }
-      const pd = pairedDeltas(candByModel, baseByModel, valRefByModel);
-      if (!pd || pd.n < 2) continue; // a single pair centers to 0 — no spread information
-      for (const d of pd.ds) residuals.push(d - pd.mean);
-      df += pd.n - 1;
+      const d = pairedVal(evalsOf(a.candidate_hash), evalsOf(a.parent_hash));
+      const variance = sampleVariance(d?.ds);
+      if (variance != null) out.push({ variance, df: d.n - 1 });
     }
-    return { residuals, df };
+    return out;
   }
 
   // v4: per-strategy scratch state carried across rounds. `population` uses it for the pool; others
@@ -1106,7 +1376,7 @@ export async function runLoop() {
     if (!incumbent || !cand.parentHash || cand.parentHash === incumbent.candidateHash) {
       return { subject: incumbent, byModel: incumbentByModel, subjectIsParent: false };
     }
-    const cs = await scoreAcrossModels(cand.parentHash, suite, refByModel);
+    const cs = await scoreAcrossModels(cand.parentHash, suite, refByModel).catch(bailOnPartial);
     const rec = db.attemptsFor(runId).find((a) => a.candidate_hash === cand.parentHash);
     return {
       subject: { round: rec?.round ?? incumbent.round, candidateHash: cand.parentHash, scores: cs.avg },
@@ -1122,7 +1392,7 @@ export async function runLoop() {
     const basis = await evidenceBasis(cand);
     const refEvidence = [];
     for (const h of cand.refHashes ?? []) {
-      const cs = await scoreAcrossModels(h, suite, refByModel); // cache hit — pool members are already evaluated
+      const cs = await scoreAcrossModels(h, suite, refByModel).catch(bailOnPartial); // cache hit — pool members are already evaluated
       refEvidence.push({ hash: h, scores: cs.avg, failures: failureEvidence(cs.byModel) });
     }
     const solveRows = solveEnabled ? db.bestSolutions(runId) : null;
@@ -1131,51 +1401,83 @@ export async function runLoop() {
     // not the scratch flag — so the briefing flips back to "improve" the moment a body exists.
     let authorFromScratch = false;
     try { authorFromScratch = skillBody(genomeDir(cand.parentHash)) === ""; } catch { /* pruned/odd genome — default to the improve frame */ }
-    fs.writeFileSync(BRIEFING_FILE, renderForAgent(db.attemptsFor(runId), basis.subject, basis.byModel, models, {
+    const parentDir = genomeDir(cand.parentHash);
+    const writeBriefing = (repair) => fs.writeFileSync(BRIEFING_FILE, renderForAgent(db.attemptsFor(runId), basis.subject, basis.byModel, models, {
       failures: failureEvidence(basis.byModel), formula, strategyHint: briefingHint,
       meta: db.runById(runId)?.meta_md ?? null, gatedOnValidation: true,
       solve: solveRows, mutatorModel, goal, description: skillDesc,
       subjectIsParent: basis.subjectIsParent, refEvidence: refEvidence.length ? refEvidence : null,
-      authorFromScratch,
+      authorFromScratch, poolSize: strategy.id === "population" ? Math.max(1, Number(strategyOpts.pool ?? 4)) : null,
+      refByModel, repair,
     }));
+    writeBriefing(false);
     // Each mutate invocation gets a fresh CONTAINER (mutate.js stages skill/ + read-only refs/solve/
     // briefing copies into it — the agent's whole visible world). The critic and the commit read the
     // skill subdir (m.dir); a retry re-stages a sibling container rooted at the previous attempt's
     // skill dir, so the agent continues from its own broken output.
     let containerDir = outDirBase;
-    let base = genomeDir(cand.parentHash);
+    let base = parentDir;
     const refDirs = (cand.refHashes ?? []).map((h) => genomeDir(h));
     // Ambient evidence/history/tasks material (the briefing's "On demand" paths). Assembled once and
     // re-staged into each retry's fresh sibling container. Best-effort: a failure here degrades to
     // staging less, never to failing the round.
     let staged = [];
-    try { staged = assembleStagedFiles({ db, suite, runId, basis, models, replicates, formula }); } catch { staged = []; }
+    try { staged = assembleStagedFiles({ db, suite, runId, basis, models, replicates, formula, refHashes: cand.refHashes ?? [], refByModel }); } catch { staged = []; }
     let feedback = null;
+    let first = null; // the change as its author described it; a repair must not overwrite that
     let m, refs;
     for (let attempt = 0; ; attempt++) {
       m = await mutate(base, containerDir, { historyFile: BRIEFING_FILE, model: mutatorModel, launcher, timeoutMs: mutateTimeoutMs, heartbeatMs: mutateHeartbeatMs, feedback, refs: refDirs, solveTranscripts: solveRows ?? [], staged });
+      if (first) m = { ...m, ...first, summary: first.summary && `${first.summary}${m.ok ? ` (+ structural fix: ${m.summary ?? "no summary"})` : ""}` };
       if (!m.ok) break;
-      refs = checkReferences(m.dir);
+      try { restoreFrontmatter(m.dir, parentDir, { authored: authorFromScratch }); } catch { /* pruned/odd genome — the critic has the last word */ }
+      refs = checkReferences(m.dir, { parentDir });
       if (refs.ok || attempt >= criticRetries) break;
-      // Kind-aware complaints: an orphan or reserved name needs different surgery than a dangling
-      // pointer, and the fix-retry only works if the agent is told WHICH surgery.
-      const describe = (b) =>
-        b.kind === "orphan"
-          ? `orphan → "${b.file}" is not reachable from SKILL.md by any chain of references — add a \`./skill/${b.file}\` mention or a markdown link from SKILL.md (or another reachable file), or delete the file`
-          : b.kind === "reserved-name"
-            ? `reserved-name → "${b.ref}" is a RESERVED name that is silently stripped from the committed skill — rename it (e.g. references/, guides/) and update every pointer`
-            : `${b.kind} → ${b.ref} (in ${b.file})`;
-      const why = refs.broken.map(describe).join("; ");
+      const why = refs.broken.map(describeProblem).join("; ");
       console.log(`  structural check failed — asking the mutator to fix in-context (try ${attempt + 1}/${criticRetries}): ${why}`);
+      first ??= { summary: m.summary, reasoning: m.reasoning, objective: m.objective };
       feedback =
-        `Your previous edit left ${refs.broken.length} structural problem(s): ${why}. The files in your working ` +
-        `directory ARE that previous attempt — fix EVERY problem (repair or remove broken pointers, wire orphaned ` +
-        `files into SKILL.md's reference chain, rename reserved names) while keeping your intended improvement. ` +
-        `Never leave a pointer to a file that does not exist.`;
+        `Your previous edit left ${refs.broken.length} structural problem(s): ${why}.\n\n` +
+        `Your previous change was: ${first.summary ?? "(not described)"}${first.reasoning ? `\nReason: ${first.reasoning}` : ""}\n\n` +
+        `The files in your working directory ARE that previous attempt. Fix EVERY problem listed, keep the change ` +
+        `itself, and make only the structural repair: do not add another improvement. Never leave a pointer to a ` +
+        `file that does not exist.`;
+      writeBriefing(true);
       base = m.dir;
       containerDir = `${outDirBase}.fix${attempt + 1}`;
     }
     return { m, refs, candidateDir: m.dir };
+  }
+
+  // buildOne, plus the rule against paying twice for one idea: a candidate that is byte-identical to its
+  // parent or to a skill already scored in this run gets ONE more try, told what it repeated. Returns
+  // buildOne's result with `committed`, and `twin` when the second try was a repeat as well. A genome whose
+  // evaluation never completed is not a twin: asking for it again is how that evaluation resumes.
+  async function buildDistinct(cand, outDirBase, briefingHint, sequence, round) {
+    let hint = briefingHint;
+    for (let attempt = 0; ; attempt++) {
+      const built = await buildOne(cand, attempt ? `${outDirBase}.retry` : outDirBase, hint);
+      if (!built.m.ok || !built.refs.ok) return built;
+      built.committed = commitGenome(built.candidateDir);
+      const { hash } = built.committed;
+      const isParent = hash === cand.parentHash;
+      const row = db.attemptsFor(runId).find((a) => a.candidate_hash === hash && !(a.round === round && (a.sequence ?? 0) === sequence) && !NEVER_SCORED.test(a.note ?? ""));
+      if (!isParent && !row) return built;
+      if (attempt) return { ...built, twin: { isParent, id: row && attemptId(row) } };
+      const what = isParent ? "left the skill exactly as you received it"
+        : `produced a skill byte-identical to round ${attemptId(row)} (${row.round > 0 && row.accepted == null ? "another candidate of this round" : `${historyLabel(row)}${row.d_composite != null ? `, train Δcomposite ${sd(row.d_composite)}` : ""}`})`;
+      console.log(`  the change ${what} — asking for a different one`);
+      hint = `${briefingHint ? `${briefingHint}\n\n` : ""}Your previous try this round ${what}, so it was discarded without scoring. Make a materially different change.`;
+    }
+  }
+
+  // The training tasks' own text, for the copied-material note. Read once; TRAIN only.
+  let trainTexts = null;
+  function copiedTrainingText(cand, hash) {
+    try {
+      trainTexts ??= taskTexts(suite, suite.dir);
+      return memoNote(memorisedText({ parentDir: genomeDir(cand.parentHash), candidateDir: genomeDir(hash), tasks: trainTexts }));
+    } catch { return null; }
   }
 
   // Meta-skill update (pipeline §3): hand the FULL attempt log to an agent (same mutator model —
@@ -1187,7 +1489,14 @@ export async function runLoop() {
       fs.mkdirSync(WORK_DIR, { recursive: true });
       const historyFile = path.join(WORK_DIR, `meta-r${round}.history.md`);
       const outFile = path.join(WORK_DIR, `meta-r${round}.lessons.md`);
-      fs.writeFileSync(historyFile, renderHistoryForMeta(db.attemptsFor(runId), formula));
+      const setup = [
+        "# How attempts are scored and selected",
+        `${maximizeSentence(formula)} Each genome is scored on ${suite.tasks.length} training and ${val.tasks.length} validation tasks, ${replicates} replicate${replicates === 1 ? "" : "s"} each${models.length > 1 ? `, averaged over ${models.length} eval models` : ""}. Validation decides; the training scores are the evidence below.`,
+        `Search strategy: ${strategy.label}. ${strategy.description}`,
+        strategy.id === "population" ? "Selection: a child survives while it ranks in the pool; its note also compares it with its own parent." : "Selection: a candidate is kept unless it is decisively worse than the incumbent or than the best skill so far, so a kept TIE is not evidence that its edit helped.",
+      ].join("\n");
+      const table = taskTable({ db, suite, runId, models, replicates });
+      fs.writeFileSync(historyFile, renderHistoryForMeta(db.attemptsFor(runId), formula, { setup, table, refByModel }));
       const res = await updateMetaSkill(historyFile, outFile, { model: mutatorModel, launcher, timeoutMs: mutateTimeoutMs, heartbeatMs: mutateHeartbeatMs });
       if (res.ok) {
         db.setRunMeta(runId, res.text, round);
@@ -1204,18 +1513,24 @@ export async function runLoop() {
   // raises the cap server-side) extends a RUNNING loop with no new process. Falls back to the --rounds arg
   // for legacy/CLI runs with no stored cap.
   for (let r = startRound; r <= (db.roundsTarget(runId) ?? rounds); r++) {
-    // The gate's pooled noise scale for this round: prior rounds' centered residuals (valNoisePool),
-    // shared by every candidate this round — siblings don't feed each other's band, so the statistic
-    // is order-independent within a generation.
-    const noisePool = gateZ > 0 ? valNoisePool(r) : null;
+    // The spread of the run's earlier comparisons (valNoisePool), shared by every candidate this round —
+    // siblings don't feed each other's band, so the statistic is order-independent within a generation.
+    const noisePool = gateZ > 0 ? valNoisePool(r) : [];
+    // The best skill kept so far, when kept ties have moved the incumbent off it: the gate also refuses a
+    // candidate decisively below THIS one, so a chain of ties can't walk the search downhill (gate.js).
+    // Population needs no anchor — its pool never evicts its best member.
+    const best = strategy.id === "population" || !(gateZ > 0) ? null : championAttempt(db.attemptsFor(runId).filter((a) => a.round < r));
+    const anchor = best && best.candidate_hash !== incumbent.candidateHash
+      ? { round: best.round, val: await valOf(best.candidate_hash).catch(bailOnPartial) }
+      : null;
     // Strategy decides what to mutate this round (greedy: 1 candidate; branching: K; population: M
     // rank-picked from pool with per-child crossover). All strategies see the same ctx shape.
     const ctx = {
-      round: r, incumbent, incumbentByModel, refByModel, formula, models, minImprovement, gateZ,
+      runId, round: r, incumbent, incumbentByModel, refByModel, formula, models, minImprovement, gateZ,
       // The incumbent's VALIDATION scores — the scale strategies rank on (results[].scored is
       // validation). incumbent.scores stays TRAIN (display/briefing); population seeds its pool
       // from this so the seed entry is comparable to children inserted with validation composites.
-      incumbentGateScores: incumbentValScores,
+      incumbentGateScores: incumbentVal?.avg ?? null,
       attempts: db.attemptsFor(runId), strategyOpts, state: ctxState, db,
     };
     const plan = strategy.planRound(ctx);
@@ -1232,11 +1547,14 @@ export async function runLoop() {
         refHashes,
         siblingGroup: row.sibling_group ?? generated.siblingGroup,
         role: row.strategy_role ?? generated.role,
+        // The hint describes the parents, which just came from the row instead of this re-planned round.
+        ...(strategy.candidateHint ? { briefingHint: strategy.candidateHint({ index: i, total: plan.candidates.length, round: r, refHashes }) } : {}),
       };
     }
     const isMulti = plan.candidates.length > 1;
+    const versus = strategy.id === "population" ? " vs its parent" : "";
     const results = [];
-    const rSummaries = [];  // running list for branching-style diversity
+    const rSiblings = [];  // { objective, summary, label } of this round's earlier candidates
 
     for (let i = 0; i < plan.candidates.length; i++) {
       const cand = plan.candidates[i];
@@ -1247,32 +1565,30 @@ export async function runLoop() {
       // different ("diversity without temperature": even a temperature-locked mutator diversifies
       // when it can SEE what it just tried).
       let hint = cand.briefingHint;
-      if (isMulti && i > 0 && rSummaries.length) {
+      if (isMulti && i > 0 && rSiblings.length) {
         hint = (hint ?? "") + (typeof strategy.siblingContext === "function"
-          ? strategy.siblingContext(rSummaries)
-          : "\n\nSiblings this round so far:\n" + rSummaries.map((s, j) => `  ${j + 1}. ${s}`).join("\n"));
+          ? strategy.siblingContext(rSiblings)
+          : "\n\nSiblings this round so far (not scored yet; make a different change):\n" + rSiblings.map((s) => `- ${s.label}: ${s.summary} (diff: ../history/round-${s.label}.diff)`).join("\n"));
       }
       const label = isMulti ? `round ${r}.c${i}` : `round ${r}`;
       const prior = priorBySequence.get(i);
       const terminalPrior = prior && (
         !prior.candidate_hash
-        || prior.note === "no change"
-        || String(prior.note ?? "").startsWith("mutate failed:")
-        || String(prior.note ?? "").startsWith("structural check failed")
-        || String(prior.note ?? "").startsWith("eval incomplete")
+        || NEVER_SCORED.test(prior.note ?? "")
       );
       let m;
       let committed;
       let resumedCandidate = false;
       if (prior && prior.note !== "mutating") {
         if (terminalPrior) {
-          console.log(`\n${label}: already settled before crash â€” reusing its rejection`);
+          console.log(`\n${label}: already settled before crash — reusing its rejection`);
           results.push({ ok: false });
           continue;
         }
         resumedCandidate = true;
         committed = { hash: prior.candidate_hash };
         m = { ok: true, summary: prior.summary, reasoning: prior.reasoning };
+        if (stoppedByOutage(prior)) db.setAttemptOutcome(runId, r, i, { accepted: null, note: "" });
         console.log(`\n${label}: reusing committed candidate ${committed.hash.slice(0, 12)} from interrupted generation`);
       } else {
       // Row-first for the MUTATE phase too: open this candidate's card as 'mutating' the moment the
@@ -1282,7 +1598,7 @@ export async function runLoop() {
       // INSERT OR REPLACE; a crash leaves it for clearStaleMutating at the next loop start. The
       // briefing renderers filter it out, so the agent never sees its own placeholder.
       db.recordAttempt({ runId, round: r, sequence: i, candidateHash: null, parentHash: cand.parentHash, refHashes: cand.refHashes, accepted: null, note: "mutating", siblingGroup: cand.siblingGroup, strategyRole: cand.role });
-      const built = await buildOne(cand, outDir, hint);
+      const built = await buildDistinct(cand, outDir, hint, i, r);
       m = built.m;
 
       if (!m.ok) {
@@ -1298,9 +1614,18 @@ export async function runLoop() {
         results.push({ ok: false });
         continue;
       }
-      committed = commitGenome(built.candidateDir);
+      committed = built.committed;
+      if (built.twin && !built.twin.isParent) {
+        db.recordAttempt({ runId, round: r, sequence: i, candidateHash: committed.hash, parentHash: cand.parentHash, refHashes: cand.refHashes, summary: m.summary, reasoning: m.reasoning, accepted: false, note: `duplicate of round ${built.twin.id} — byte-identical skill, not scored again`, siblingGroup: cand.siblingGroup, strategyRole: cand.role });
+        console.log(`\n${label}: REJECTED — the same skill as round ${built.twin.id}, twice in a row`);
+        results.push({ ok: false });
+        continue;
+      }
       if (committed.hash === cand.parentHash) {
-        db.recordAttempt({ runId, round: r, sequence: i, candidateHash: committed.hash, parentHash: cand.parentHash, refHashes: cand.refHashes, summary: m.summary, reasoning: m.reasoning, scores: incumbent.scores, deltas: { eval: 0, cost: 0, steps: 0, composite: 0 }, accepted: false, note: "no change", siblingGroup: cand.siblingGroup, strategyRole: cand.role });
+        // The row's scores are the genome's own, i.e. its parent's — not the incumbent's, which for a
+        // population child is usually a different skill.
+        const { subject } = await evidenceBasis(cand);
+        db.recordAttempt({ runId, round: r, sequence: i, candidateHash: committed.hash, parentHash: cand.parentHash, refHashes: cand.refHashes, summary: m.summary, reasoning: m.reasoning, scores: subject.scores, deltas: { eval: 0, cost: 0, steps: 0, composite: 0 }, accepted: false, note: "no change", siblingGroup: cand.siblingGroup, strategyRole: cand.role });
         console.log(`\n${label}: REJECTED — change was a no-op`);
         results.push({ ok: false });
         continue;
@@ -1311,52 +1636,56 @@ export async function runLoop() {
         // Row-first liveness: record before eval so the dashboard animates.
         db.recordAttempt({ runId, round: r, sequence: i, candidateHash: committed.hash, parentHash: cand.parentHash, refHashes: cand.refHashes, summary: m.summary, reasoning: m.reasoning, siblingGroup: cand.siblingGroup, strategyRole: cand.role });
       }
-      if (m.summary) rSummaries.push(m.summary);
+      if (m.summary) rSiblings.push({ objective: m.objective ?? null, summary: m.summary, label: attemptId({ round: r, sequence: i }) });
+      const copied = copiedTrainingText(cand, committed.hash);
+      if (copied) console.log(`  advisory: ${copied}`);
 
       // VALIDATION runs first and is the only input to ranking + KEEP/REJECT. Training is deferred
       // until after strategy integration, so rejected candidates do not consume train cells.
-      // Validation is normalized to the seed's val refs and paired against the incumbent's val eval.
+      // Validation is normalized to the seed's val refs and paired against the genome this candidate was
+      // mutated from: the incumbent (greedy/branching) or the pool parent (population) — against the pool
+      // leader, a child that improved on a weaker parent would be logged as a regression.
       // A candidate whose eval settles below minEvalCompleteness (even after the evaluator's orphan
       // sweep + retry) is not scoreable: reject the ROUND — unlike a seed/baseline eval this must not
       // abort the run; the incumbent stands and the partial eval resumes if that genome is requested again.
+      // An outage is the exception (stopForOutage).
       let vcs;
       try {
-        vcs = await scoreAcrossModels(committed.hash, val, valRefByModel);
+        vcs = await valOf(committed.hash);
       } catch (err) {
         if (!(err instanceof EvalIncompleteError)) throw err;
+        if (err.info?.outage) stopForOutage(err, r, i);
         db.setAttemptOutcome(runId, r, i, { accepted: false, note: `eval incomplete (${err.info?.complete ?? "?"}/${err.info?.total ?? "?"} cells complete) — candidate not scoreable this round` });
         console.log(`\n${label}: ERROR — ${err.message}`);
         results.push({ ok: false });
         continue;
       }
-      const valDeltas = {
-        eval: vcs.avg.eval - incumbentValScores.eval,
-        cost: vcs.avg.cost - incumbentValScores.cost,
-        steps: vcs.avg.steps - incumbentValScores.steps,
-        composite: vcs.avg.composite - incumbentValScores.composite,
-      };
-      // Strategy-facing fields carry VALIDATION. Train/display fields are attached only if the
-      // strategy selects this candidate below.
-      // Paired per-task gate statistic (pipeline §2) — gateDecision reads .paired.se/.paired.df for
-      // the noise threshold; the mean equals valDeltas.composite up to cell imbalance. SE/df pool
-      // the candidate's own deltas with the run's prior-round residuals (noise.js).
-      const paired = pooledPaired(pairedDeltas(vcs.byModel, incumbentValByModel, valRefByModel), noisePool);
+      const parentVal = await valOf(cand.parentHash).catch(bailOnPartial);
+      const own = pairedVal(vcs.byModel, parentVal.byModel);
+      // Every delta is a paired mean over the tasks both evals completed, so the per-metric lines
+      // decompose the composite one exactly. Strategy-facing fields carry VALIDATION; train/display
+      // fields are attached only if the strategy selects this candidate below.
+      const valDeltas = own?.means ?? Object.fromEntries(["eval", "cost", "steps", "composite"].map((k) => [k, vcs.avg[k] - parentVal.avg[k]]));
+      const paired = pooledPaired(own, noisePool);
+      const vsBest = anchor ? pooledPaired(pairedVal(vcs.byModel, anchor.val.byModel), noisePool) : null;
       console.log(`\n${label} (${committed.hash.slice(0, 12)}): ${m.summary ?? "(no summary)"}`);
-      console.log(`    validation composite ${f4(vcs.avg.composite)} (${sd(valDeltas.composite)}) ← ranking + KEEP/REJECT gate`);
-      if (paired?.se != null && gateZ > 0) {
-        const mult = tMultiplier(gateZ, paired.df);
-        console.log(`    paired Δcomposite (validation) over ${paired.n} task pair(s): mean ${sd(paired.mean)}  pooled robust SE ${f4(paired.se)} (${paired.df} df)  → gate threshold ${f4(minImprovement - mult * paired.se)} (t = ${mult.toFixed(2)} for z=${gateZ})`);
-      }
+      console.log(`    validation composite ${f4(vcs.avg.composite)} (${sd(valDeltas.composite)}${versus}) ← ${strategy.id === "population" ? "pool ranking" : "ranking + KEEP/REJECT gate"}`);
+      const reading = compareVerdict(paired, { minImprovement, gateZ });
+      if (reading) console.log(`    vs ${strategy.id === "population" ? "its parent" : "the incumbent"}: ${reading.verdict.toUpperCase()} — ${reading.stats}`);
+      const bestReading = compareVerdict(vsBest, { gateZ });
+      if (bestReading) console.log(`    vs the best kept skill (round ${anchor.round}): ${bestReading.verdict.toUpperCase()} — ${bestReading.stats}`);
       results.push({
         ok: true,
         cand: committed,
+        parentHash: cand.parentHash,
         scored: vcs,
         deltas: valDeltas,
         paired,
-        valScored: vcs,
+        anchor: vsBest && { ...vsBest, round: anchor.round },
         m,
         label,
         trainingLabel: isMulti ? `c${i} training` : "training",
+        copied,
       });
     }
 
@@ -1371,21 +1700,23 @@ export async function runLoop() {
       if (!selected.length) break;
 
       let retrySelection = false;
-      for (const { kept, result: res } of selected) {
+      for (const { kept, index, result: res } of selected) {
         try {
           console.log(`    ${res.label}: ${kept ? "selected by validation; running training evidence" : "rejected; running training evidence for the change history"}`);
           const cs = await scoreAcrossModels(res.cand.hash, suite, refByModel);
           const s = cs.avg;
+          const base = (await evidenceBasis(res)).subject.scores; // same baseline as the validation deltas
           res.displayScored = cs;
           res.displayDeltas = {
-            eval: s.eval - incumbent.scores.eval,
-            cost: s.cost - incumbent.scores.cost,
-            steps: s.steps - incumbent.scores.steps,
-            composite: s.composite - incumbent.scores.composite,
+            eval: s.eval - base.eval,
+            cost: s.cost - base.cost,
+            steps: s.steps - base.steps,
+            composite: s.composite - base.composite,
           };
           logRound(r, res.trainingLabel, cs, res.displayDeltas);
         } catch (err) {
           if (!(err instanceof EvalIncompleteError)) throw err;
+          if (err.info?.outage) stopForOutage(err, r, index);
           res.trainingError = err;
           // A kept candidate NEEDS train scores (it becomes the incumbent) — re-integrate without it.
           // A rejected candidate's train eval is evidence only — just proceed without the evidence.
@@ -1412,28 +1743,28 @@ export async function runLoop() {
       // Persist the TRAIN scores/deltas (the dashboard headline + the mutator's change history). The gate
       // ran on VALIDATION, so lead the note with the validation deltas — decomposed per formula metric
       // (activeMetrics) so a rejection reads as WHAT moved, never WHERE (no per-task validation
-      // data) — then the gate's own teaching note (e.g. "kept as a statistical tie").
+      // data) — then the strategy's own note: the gate's verdict, or why a sibling/pool rival won.
       const noteMetrics = activeMetrics(formula);
       const detail = ["eval", "cost", "steps"]
         .filter((x) => noteMetrics.has(x) && res.deltas[x] != null)
         .map((x) => `Δ${x} ${sd(res.deltas[x])}`)
         .join(", ");
-      const note = `validation Δcomposite ${sd(res.deltas.composite)}${detail ? ` (${detail})` : ""}${k.note ? ` — ${k.note}` : ""}`;
-      const outcomeNote = res.trainingError
+      const note = `validation Δcomposite ${sd(res.deltas.composite)}${versus}${detail ? ` (${detail})` : ""}${k.note ? ` — ${k.note}` : ""}`;
+      const outcomeNote = (res.trainingError
         ? `${note}; ${k.kept ? "selected by validation, but training evidence was incomplete, so the candidate was excluded" : "training evidence incomplete"}`
-        : note;
-      db.setAttemptOutcome(runId, r, k.index, { scores: res.displayScored?.avg, deltas: res.displayDeltas, accepted: k.kept, note: outcomeNote, poolSnapshot: snap });
+        : note) + (res.copied ? `; ${res.copied}` : "");
+      db.setAttemptOutcome(runId, r, k.index, { scores: res.displayScored?.avg, deltas: res.displayDeltas, valComposite: res.scored.avg.composite, accepted: k.kept, note: outcomeNote, poolSnapshot: snap });
     }
     // Update the incumbent from the strategy's chosen winner. For population the winner might be a
     // pool member from a prior generation — resolve its scores via attemptsFor lookup in that case.
-    if (outcome.incumbentHash && outcome.incumbentHash !== incumbent.candidateHash) {
+    const moved = !!outcome.incumbentHash && outcome.incumbentHash !== incumbent.candidateHash;
+    if (moved) {
       const winnerRes = results.find((r) => r.ok && r.cand?.hash === outcome.incumbentHash);
       if (winnerRes) {
         // Display/briefing scores = TRAIN; the next round's gate baseline = VALIDATION.
         incumbent = { round: r, candidateHash: winnerRes.cand.hash, scores: winnerRes.displayScored.avg };
         incumbentByModel = winnerRes.displayScored.byModel;
-        incumbentValByModel = winnerRes.valScored.byModel;
-        incumbentValScores = winnerRes.valScored.avg;
+        incumbentVal = winnerRes.scored;
       } else {
         // Population fell back to an older pool member — re-derive its scores from the DB, and the
         // gate baseline from the cached val eval (no spend) so the next round pairs against the
@@ -1441,16 +1772,14 @@ export async function runLoop() {
         const rec = db.attemptsFor(runId).find((a) => a.candidate_hash === outcome.incumbentHash);
         if (rec) {
           incumbent = { round: rec.round, candidateHash: rec.candidate_hash, scores: { eval: rec.eval, cost: rec.cost, steps: rec.steps, composite: rec.composite } };
-          const it = await scoreAcrossModels(rec.candidate_hash, suite, refByModel).catch(bailOnPartial);
-          incumbentByModel = it.byModel;
-          const iv = await scoreAcrossModels(rec.candidate_hash, val, valRefByModel).catch(bailOnPartial);
-          incumbentValByModel = iv.byModel;
-          incumbentValScores = iv.avg;
+          incumbentByModel = (await scoreAcrossModels(rec.candidate_hash, suite, refByModel).catch(bailOnPartial)).byModel;
+          incumbentVal = await valOf(rec.candidate_hash).catch(bailOnPartial);
         }
       }
-      console.log(`  KEEP — ${models.length > 1 ? "average " : ""}composite improved${outcome.note ? ` (${outcome.note})` : ""}`);
-    } else if (results.some((r) => r.ok)) {
-      console.log(`  REJECT — ${models.length > 1 ? "average " : ""}composite did not improve${outcome.note ? ` (${outcome.note})` : ""}`);
+    }
+    if (moved || results.some((r) => r.ok)) {
+      const word = strategy.id === "population" ? (moved ? "NEW POOL LEADER" : "POOL LEADER UNCHANGED") : moved ? "KEEP" : "REJECT";
+      console.log(`  ${word}${outcome.note ? ` — ${outcome.note}` : ""}`);
     }
 
     // Periodic meta-skill update (pipeline §3) — after the round settles, so the freshest
@@ -1458,13 +1787,29 @@ export async function runLoop() {
     if (metaSkillEvery > 0 && r % metaSkillEvery === 0) await refreshMetaSkill(r);
   }
 
-  // Champion. The test suite is NEVER evaluated by the loop — testing is on-demand (the dashboard's
-  // "Run test" button / `run.mjs --test-run`), so the mutation spend and the test spend stay separate
-  // and a test measurement only happens when you ask for one.
-  const champ = incumbent;
-  console.log(`\nchampion: round ${champ.round} ${champ.candidateHash.slice(0, 12)}  composite ${f4(champ.scores.composite)} (eval ${f4(champ.scores.eval)}, cost ${f4(champ.scores.cost)}, steps ${f4(champ.scores.steps)})`);
-  console.log(`genome: ${genomeDir(champ.candidateHash)}`);
-  console.log(`validation suite ${valName} (gate): champion validation composite ${f4(incumbentValScores?.composite)} (eval ${f4(incumbentValScores?.eval)}, cost ${f4(incumbentValScores?.cost)}, steps ${f4(incumbentValScores?.steps)})`);
+  // The run's result. The champion is the best kept skill (champion.js); the search incumbent is where the
+  // next round would continue from, which kept ties can leave slightly below it. The test suite is NEVER
+  // evaluated by the loop — testing is on-demand (the dashboard's "Run test" button / `run.mjs
+  // --test-run`), so the mutation spend and the test spend stay separate and a test measurement only
+  // happens when you ask for one.
+  const champ = championAttempt(db.attemptsFor(runId));
+  const champVal = await valOf(champ.candidate_hash).catch(bailOnPartial);
+  console.log(`\nchampion: round ${champ.round} ${champ.candidate_hash.slice(0, 12)}  composite ${f4(champ.composite)} (eval ${f4(champ.eval)}, cost ${f4(champ.cost)}, steps ${f4(champ.steps)})`);
+  console.log(`genome: ${genomeDir(champ.candidate_hash)}`);
+  console.log(`validation suite ${valName} (gate): champion validation composite ${f4(champVal.avg.composite)} (eval ${f4(champVal.avg.eval)}, cost ${f4(champVal.avg.cost)}, steps ${f4(champVal.avg.steps)})`);
+  console.log(incumbent.candidateHash === champ.candidate_hash
+    ? `search incumbent: the champion itself`
+    : `search incumbent: round ${incumbent.round} ${incumbent.candidateHash.slice(0, 12)}  validation composite ${f4(incumbentVal?.avg?.composite)} — a tie kept after the champion; more rounds continue from here`);
+  if (champ.candidate_hash === seedHash) {
+    console.log(`champion vs seed: the seed itself — no kept change scored above it on validation`);
+  } else {
+    const gain = pooledPaired(pairedVal(champVal.byModel, valSeed.byModel), gateZ > 0 ? valNoisePool(Infinity) : []);
+    const se = gain?.se != null ? ` ± ${f4(gain.se)} (1 SE)` : "";
+    const proven = compareVerdict(gain, { gateZ })?.verdict === "tie" ? " — within noise: no demonstrated improvement over the seed" : "";
+    if (gain) console.log(`champion vs seed on validation: Δcomposite ${sd(gain.mean)}${se}, paired over ${gain.n} task${gain.n === 1 ? "" : "s"}${proven}`);
+    const scored = new Set(db.attemptsFor(runId).filter((a) => a.val_composite != null).map((a) => a.candidate_hash)).size;
+    console.log(`  the champion was SELECTED on this validation data (the best of ${scored} skills scored on it), so this gain is optimistic; the test suite is the unbiased measure`);
+  }
   if (holdout) console.log(`test suite ${holdoutName}: not evaluated — use the dashboard's "Run test" (or run.mjs --test-run ${runId} --suite ${holdoutArg}) to measure the champion lineage (seed → current champion) on it.`);
 
   db.finishRun(runId, "complete");

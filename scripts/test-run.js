@@ -1,12 +1,13 @@
 // The on-demand test runner: evaluate a finished run's CHAMPION LINEAGE — every genome that was the
 // champion at some round, from the seed (round 0) to the current champion (championLineage) — on a
 // user-chosen test suite, giving the full test curve across rounds, not just the endpoint. Rounds that
-// kept the incumbent introduce no new genome, so the distinct champions are exactly the per-round test
+// produced no new best introduce no new genome, so the distinct champions are exactly the per-round test
 // subjects. The mutation loop never touches the test suite — testing happens only when you ask (the
 // dashboard's "Run test" button, or this CLI), so the test measurement can't steer the search and its
 // spend is a deliberate, separate act. Each lineage point APPENDS one row to the run's test timeline
-// (db.test_runs). INCREMENTAL: points that already have a completed test on this suite at this
-// replicate count are skipped, so re-testing after more mutation rounds computes only the new
+// (db.test_runs). INCREMENTAL: points that already have a complete measurement on this suite, AS IT IS
+// NOW (same eval fingerprint: suite files, evaluator, agent, limits), at this replicate count are
+// skipped, so re-testing after more mutation rounds computes only the new
 // champions; a different --replicates deliberately re-measures the whole lineage (evaluations are
 // content-addressed per replicate count, so same-count re-asks never re-spend). Refuses while the run
 // is still mutating — testing and mutating never run in parallel.
@@ -36,7 +37,7 @@ import { jobGuardExe } from "./sandbox/jobguard.js";
 import { genomeDir } from "./genome.js";
 import { rawScores } from "./score.js";
 import { defaultCompositeFrom, proseFor } from "./formulas.js";
-import { resolveSuite } from "./loop.js";
+import { resolveSuite, seedRefs } from "./loop.js";
 
 const arg = (n, fb = null) => {
   const i = process.argv.indexOf(n);
@@ -121,19 +122,29 @@ export async function runTest() {
   }
 
   // The champion lineage: every genome that was the champion at some round, seed first (pool-leader
-  // rule on population runs, last-accepted otherwise — championLineage replays championAttempt over
-  // each round prefix). The current champion is its last entry.
+  // rule on population runs, best validation composite otherwise — championLineage replays
+  // championAttempt over each round prefix). The current champion is its last entry.
   const lineage = championLineage(db.attemptsFor(runId));
   if (!lineage.length) { console.error("this run has no champion yet (no accepted round with a genome)"); process.exit(1); }
 
-  // Incremental: skip lineage points already measured on this suite at THIS replicate count (a
-  // completed test_runs row — failed/stale rows don't count, so a crashed pass resumes here).
-  const done = new Set(
+  const { scoreAcrossModels, fingerprintFor } = makeEvaluator({ db, cfg: runtimeCfg, launcher, models, replicates, concurrency, maxTurns, keep, formula });
+
+  // Incremental: skip lineage points already measured on this suite at THIS replicate count (a completed
+  // test_runs row; a failed one doesn't count, so a crashed pass resumes here). The row only says that a
+  // test once finished. Whether it still measures THIS suite is the evaluation cache's call, on the same
+  // fingerprint scoreAcrossModels reuses: after an edit to the suite or the evaluator the old numbers
+  // describe something else, and skipping the point would leave a curve that mixes the two.
+  const evalFingerprint = fingerprintFor(suite);
+  const isCurrent = (genomeHash) => models.every((model) =>
+    db.completeEvaluation({ genomeHash, suiteId: suite.suiteId, split: suite.split, model, replicates, evalFingerprint })?.status === "complete");
+  const finished = new Set(
     db.testRunsFor(runId)
       .filter((t) => t.suite_id === suiteId && t.status === "complete" && t.genome_hash
         && Number(t.replicates ?? run.replicates) === replicates)
       .map((t) => t.genome_hash)
   );
+  const done = new Set([...finished].filter(isCurrent));
+  const outdated = lineage.filter((a) => finished.has(a.candidate_hash) && !done.has(a.candidate_hash)).length;
   const todo = lineage.filter((a) => !done.has(a.candidate_hash));
 
   // The session's point cap: already-measured points + the NEW points --tests asks for (default: all
@@ -144,21 +155,29 @@ export async function runTest() {
 
   // Per-model cost/steps refs from the CACHED seed train eval rows (pure DB reads — no re-eval, and no
   // need to re-resolve the train suite, whose original path may have moved). Always the RUN's replicate
-  // count — the normalization reference is the run's own seed measurement, whatever this test uses.
-  const refByModel = {};
+  // count and the RUN's recorded cache contract — the normalization reference is the run's own seed
+  // measurement, whatever this test uses. Missing refs are an error, before any test spend: a stand-in
+  // of 1 would put these composites on a different scale from every other number of the run.
+  let trainFingerprint;
+  try { trainFingerprint = JSON.parse(run.suite_fingerprints ?? "{}")[run.suite] ?? undefined; } catch {}
+  const seedRaw = {};
   for (const m of models) {
-    const ev = run.seed_hash ? db.evaluationFor({ genomeHash: run.seed_hash, model: m, replicates: run.replicates, suiteId: run.suite }) : null;
-    const raw = ev ? rawScores(db, cfg, ev.id) : null;
-    refByModel[m] = { cost: raw?.cost ?? 1, steps: raw?.steps ?? 1 };
+    const ev = run.seed_hash ? db.evaluationFor({ genomeHash: run.seed_hash, model: m, replicates: run.replicates, suiteId: run.suite, evalFingerprint: trainFingerprint }) : null;
+    if (ev && ev.status !== "running") seedRaw[m] = rawScores(db, cfg, ev.id);
+  }
+  let refByModel;
+  try { refByModel = seedRefs(seedRaw, models, formula, `the training suite (${run.suite})`); } catch (e) {
+    console.error(`cannot test run ${runId}: ${e.message}. The run's own seed evaluation is missing from this data store; resume the run once to re-measure it.`);
+    releaseWorkLease();
+    db.close();
+    process.exit(1);
   }
 
-  const { scoreAcrossModels } = makeEvaluator({ db, cfg: runtimeCfg, launcher, models, replicates, concurrency, maxTurns, keep, formula });
-
   const last = lineage[lineage.length - 1];
-  console.log(`test run — run ${runId}  lineage: ${lineage.length} champion(s), seed → round ${last.round} (${last.candidate_hash.slice(0, 12)})  ·  ${lineage.length - todo.length} already measured, ${todo.length} to test${target - done.size < todo.length ? ` (capped at ${target - done.size} this session)` : ""}`);
+  console.log(`test run — run ${runId}  lineage: ${lineage.length} champion(s), seed → round ${last.round} (${last.candidate_hash.slice(0, 12)})  ·  ${lineage.length - todo.length} already measured, ${todo.length} to test${outdated ? ` (${outdated} of them measured before, but on an older version of this suite or evaluator)` : ""}${target - done.size < todo.length ? ` (capped at ${target - done.size} this session)` : ""}`);
   console.log(`suite=${suiteId}  models=${models.join(", ")}  replicates=${replicates}  formula: ${proseFor(formula)}`);
   if (!todo.length) {
-    console.log("nothing to do — every champion in the lineage already has a completed test on this suite at this replicate count.");
+    console.log("nothing to do — every champion in the lineage already has a complete, up-to-date test on this suite at this replicate count.");
     releaseWorkLease();
     db.close();
     return;

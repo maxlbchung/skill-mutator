@@ -70,6 +70,28 @@ export function commitGenome(srcSkillDir) {
   }
 }
 
+// Put the parent's frontmatter back on an edited skill. The evaluator strips frontmatter, so a mutated
+// name/description is never measured: it would ship unvetted, change when the skill triggers in real use,
+// and make two identical skills hash differently. In the authoring round (`authored`: the parent is the
+// --scratch stub) the description is the mutator's to write, and only the name is kept.
+export function restoreFrontmatter(candidateDir, parentDir, { authored = false } = {}) {
+  const file = path.join(candidateDir, "SKILL.md");
+  const text = fs.readFileSync(file, "utf-8").replace(/^\uFEFF/, "");
+  const parentText = fs.readFileSync(path.join(parentDir, "SKILL.md"), "utf-8").replace(/^\uFEFF/, "");
+  const parent = splitFrontmatter(parentText);
+  const own = splitFrontmatter(text);
+  // An unclosed block can't be told from the body; the critic reports it.
+  if (!parent.fm || (!own.fm && /^---\r?\n/.test(text))) return;
+  let head = parentText.slice(0, parentText.length - parent.body.length);
+  if (authored && own.fm) {
+    const name = frontmatterName(parent.fm, null);
+    const fm = !name ? own.fm : /^name:/m.test(own.fm) ? own.fm.replace(/^name:.*$/m, () => `name: ${name}`) : `name: ${name}\n${own.fm}`;
+    head = `---\n${fm}\n---\n`;
+  }
+  const next = (head.endsWith("\n") ? head : `${head}\n`) + own.body;
+  if (next !== text) fs.writeFileSync(file, next);
+}
+
 // The --scratch seed: a frontmatter-only SKILL.md (empty body — the eval prompt embeds only the
 // body, so the solver gets the bare task). Deterministic on purpose: content depends on nothing
 // but the skill NAME, so re-committing from the source skill dir OR from the published stub

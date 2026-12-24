@@ -14,7 +14,7 @@ function terminateTree(pid) {
   else { try { process.kill(pid, "SIGTERM"); } catch {} }
 }
 
-// run(cmd, args, opts) → Promise<{ code, stdout, stderr, timedOut }>. The unified launcher contract
+// run(cmd, args, opts) → Promise<{ code, stdout, stderr, timedOut, spawnError? }>. The unified launcher contract
 // (§7): same signature as omnibox.js. `stdio:'ignore'` is honored for spawns that write their own
 // files (the supervisor); otherwise stdout/stderr are captured and returned.
 export function createLauncher() {
@@ -22,7 +22,7 @@ export function createLauncher() {
     mode: "none",
     // timeoutMs is the INITIAL budget; heartbeatMs + heartbeatFile (mutate only) switch to a resettable
     // idle timeout once the watched log starts growing (see watchdog.js). Eval spawns pass neither, so
-    // they keep the historical single-shot timeout.
+    // they keep the historical single-shot timeout. opts.binds is for omnibox.js; nothing is confined here.
     run(cmd, args, { cwd, env, timeoutMs, heartbeatMs, heartbeatFile, stdio } = {}) {
       return new Promise((resolve) => {
         const capture = stdio !== "ignore";
@@ -56,7 +56,7 @@ export function createLauncher() {
         });
         child.on("error", (e) => {
           wd.stop();
-          resolve({ code: 1, stdout: out, stderr: `${err}\n${e.message}`, timedOut });
+          resolve({ code: 1, stdout: out, stderr: `${err}\n${e.message}`, timedOut, spawnError: e.code ?? e.message });
         });
       });
     },

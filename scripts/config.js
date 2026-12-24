@@ -106,12 +106,13 @@ const DEFAULTS = {
   solveAttempts: 3,
   solveMinScore: 0.7,
   // score.gateZ (pipeline §2, lenient variant, pooled July 2026): the KEEP gate's noise
-  // calibration. A candidate's mean PAIRED per-task composite delta must clear
-  // minImprovement − t(df) · SE — SE is a robust (MAD) noise estimate pooled across the run's
-  // rounds, and t(df) is the Student-t quantile for gateZ at the pooled df (wide while the pool is
-  // small, converging to gateZ as evidence accumulates). A statistical tie is KEPT and only a
-  // decisive loss below the floor is rejected. gateZ = 0 restores the raw
-  // minImprovement gate (pre-§2 behavior).
+  // calibration. A candidate's mean PAIRED per-task composite delta is read against a band of
+  // ±t(df) · SE around minImprovement: above it is a WIN, inside it a TIE (kept, but no evidence that
+  // the edit helped), below it a LOSS (rejected). SE comes from the sample variance of the candidate's
+  // own per-task deltas, pooled with the median variance of earlier rounds once there are three; t(df)
+  // is the Student-t quantile for gateZ at the pooled df (wide while data is scarce, converging to
+  // gateZ). The same band rejects a candidate that is decisively worse than the best kept skill so
+  // far. gateZ = 0 restores the raw minImprovement gate (pre-§2 behavior).
   score: { wCost: 0.1, wSteps: 0.02, minImprovement: 0.0, gateZ: 1.0 },
   suites: {},
   // Extra folders the dashboard scans for seed skills (beyond demo/). Each entry is a dir that either

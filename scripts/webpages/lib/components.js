@@ -60,10 +60,19 @@ export function runNameEditor(ctx, run, opts = {}) {
 }
 
 // ── verdict + stage derivation ──────────────────────────────────────────────
+// The gate writes its reading into the attempt's note ("verdict WIN|TIE|LOSS", strategies/gate.js); the
+// labels mirror attemptLabel there (the static server only serves webpages/). A branching loser ("not
+// selected: …") is REJECTED too. Any other row without a verdict (older run, z = 0, failed candidate)
+// shows plain kept / reject. `cls` stays kept/reject either way.
 export function verdict(a) {
   if (a.round === 0) return { cls: "seed", label: "seed", vcls: "v-seed" };
-  if (a.accepted === true) return { cls: "kept", label: "kept", vcls: "v-kept" };
-  if (a.accepted === false) return { cls: "reject", label: "reject", vcls: "v-reject" };
+  const gate = /\bverdict (WIN|TIE|LOSS)\b/.exec(a.note ?? "")?.[1] ?? null;
+  if (a.accepted === true) {
+    if (gate === "WIN") return { cls: "kept", label: "win", vcls: "v-kept", gate };
+    if (gate === "TIE") return { cls: "kept", label: "tie (kept)", vcls: "v-tie", gate };
+    return { cls: "kept", label: "kept", vcls: "v-kept", gate };
+  }
+  if (a.accepted === false) return { cls: "reject", label: gate || /\bnot selected: /.test(a.note ?? "") ? "rejected" : "reject", vcls: "v-reject", gate };
   return { cls: "running", label: "running", vcls: "v-running" };
 }
 
@@ -189,9 +198,9 @@ export function nodeCard(a, { selected = false, onClick, modelCount = 1, label =
   else if (st.running && st.total) headline = `${st.graded < st.total ? `grading ${st.graded}/${st.total}` : "scoring"}${st.evalSoFar != null ? ` · eval ${st.evalSoFar.toFixed(2)} so far` : ""}`;
   else headline = a.summary || (a.round === 0 ? "seed genome" : "(no summary)");
 
-  // verdict text only for the states worth flagging (reject / running / mutating) — seed & kept are
-  // conveyed by the card's top-border colour, so their badges are dropped to reduce clutter.
-  const showBadge = v.cls === "reject" || v.cls === "running";
+  // verdict text only for the states worth flagging: reject / running / mutating, and WIN vs TIE on a kept
+  // round (the green border alone would pass a tie off as progress). Seed and plain kept go by the border.
+  const showBadge = v.cls === "reject" || v.cls === "running" || (v.cls === "kept" && !!v.gate);
   // On a failure, the full note (incl. the [see …log] pointer) rides along as the headline's hover title.
   const headlineTitle = (st.mutateFailed || st.criticFailed) && a.note ? a.note : null;
   const node = el("div", { class: `node ${v.cls}${selected ? " sel" : ""}${compact ? " compact" : ""}`, onclick: onClick },

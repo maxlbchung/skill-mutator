@@ -15,6 +15,9 @@
 // remain (`solveAttempts` total passes, attempt 0 included; solved tasks are skipped). After
 // exhaustion, if ANY task's best score is still below `solveMinScore` the run must ABORT — the
 // mutator model is not capable enough on this suite to produce demonstrations worth distilling.
+// Only the model's own work counts as an attempt: a cell lost to the environment (cells' outcome infra-*)
+// is re-run once at the same attempt, and if it is lost again the run stops without a verdict, resumable
+// at that attempt — a usage limit is not evidence that the model can't solve the task.
 // State lives in the `solutions` table + runs.solve_status, so a resume is a zero-spend no-op once
 // complete, and a prior abort re-aborts deterministically unless the knobs were loosened.
 
@@ -26,7 +29,7 @@ import { cellDirName, replicateWidth } from "./eval/cells.js";
 import { cellCost } from "./eval/cost.js";
 import { buildSolveEvidence } from "./eval/excerpt.js";
 import { genomeDir } from "./genome.js";
-import { solveIdentity, sha256, stableJson } from "./identity.js";
+import { buildAgentVersion, solveIdentity, sha256, stableJson } from "./identity.js";
 
 // "Solved — stop retrying" threshold (a float-safe 1.0). Distinct from solveMinScore, which is the
 // abort floor: a task between the two consumes its retries but does not abort the run.
@@ -46,7 +49,8 @@ function bestByTask(rows) {
 }
 
 // Run (or resume) the solve phase for a run. Returns { ok: true, byTask } or
-// { ok: false, message, byTask } — the caller aborts the run on !ok.
+// { ok: false, message, byTask } — the caller aborts the run on !ok (outage: true = not the model's
+// failure; relaunching continues where it stopped).
 export async function ensureSolved({ db, cfg, launcher, runId, seedHash, suite, mutatorModel, concurrency, maxTurns, solveAttempts, solveMinScore }) {
   assertModelPriced(cfg, mutatorModel);
   if (!(Number.isInteger(Number(concurrency)) && Number(concurrency) >= 1)) throw new TypeError("solve concurrency must be an integer >= 1");
@@ -72,6 +76,8 @@ export async function ensureSolved({ db, cfg, launcher, runId, seedHash, suite, 
     solveAttempts,
     buildTimeoutMs: cfg.buildTimeoutMs,
     buildHeartbeatMs: cfg.buildHeartbeatMs,
+    sandbox: cfg.sandbox,
+    omnigent: cfg.omnigent,
     pricingHash: sha256(stableJson(cfg.pricing)),
   });
   const storedIdentity = db.solveIdentity(runId);
@@ -92,18 +98,18 @@ export async function ensureSolved({ db, cfg, launcher, runId, seedHash, suite, 
   }
 
   db.setSolveStatus(runId, "running");
-  const nextAttempt = rows.length ? Math.max(...rows.map((r) => r.attempt)) + 1 : 0;
 
-  for (let k = nextAttempt; k < solveAttempts; k++) {
+  for (let k = 0; k < solveAttempts; k++) {
     const best = bestByTask(rows);
-    const unsolved = tasks.filter((t) => !solved(best, t));
-    if (!unsolved.length) break;
+    const tried = new Set(rows.filter((r) => r.attempt === k).map((r) => r.task)); // resume: this pass got part-way
+    const unsolved = tasks.filter((t) => !solved(best, t) && !tried.has(t));
+    if (!unsolved.length) continue;
     console.log(`\nsolve phase (mutator ${mutatorModel}, attempt ${k + 1}/${solveAttempts}): solving ${unsolved.length} train task(s) bare (no skill)…`);
 
     const workDir = path.join(SOLVE_DIR, runId, `attempt-${k}`);
     fs.mkdirSync(workDir, { recursive: true });
-    const skip = tasks.filter((t) => solved(best, t)).map((t) => ({ condition: "control", task: t, replicate: 0 }));
-    const res = await evaluate(genomeDir(seedHash), suite.dir, {
+    const run1 = async (todo) => (await evaluate(genomeDir(seedHash), suite.dir, {
+      agentVersion: buildAgentVersion(),
       model: mutatorModel,
       replicates: 1,
       conditions: ["control"],
@@ -111,12 +117,19 @@ export async function ensureSolved({ db, cfg, launcher, runId, seedHash, suite, 
       maxTurns,
       workDir,
       launcher,
-      skip,
-    });
+      skip: tasks.filter((t) => !todo.includes(t)).map((t) => ({ condition: "control", task: t, replicate: 0 })),
+    })).cells;
+    let cells = await run1(unsolved);
+    const lost = cells.filter((c) => c.status !== "complete");
+    if (lost.length) {
+      console.log(`  ⚠ ${lost.length} task(s) lost to the environment (${lost[0].outcome}) — re-running them at the same attempt`);
+      cells = [...cells.filter((c) => c.status === "complete"), ...(await run1(lost.map((c) => c.task)))];
+    }
 
-    for (const c of res.cells) {
+    for (const c of cells) {
+      if (c.status !== "complete") continue;
       const cellDir = path.join(workDir, "cells", cellDirName({ model: mutatorModel, condition: "control", task: c.task, replicate: 0 }, width));
-      const score = c.status === "complete" && c.total ? c.score_sum / c.total : 0;
+      const score = c.total ? c.score_sum / c.total : 0;
       let evidence = null;
       try { evidence = buildSolveEvidence({ cellDir, promptFile: path.join(workDir, "prompts", c.task, "control.md") }); } catch {}
       db.saveSolution(runId, {
@@ -134,10 +147,18 @@ export async function ensureSolved({ db, cfg, launcher, runId, seedHash, suite, 
         tests: c.tests,
       });
       const retry = score < SOLVED_AT && k + 1 < solveAttempts;
-      console.log(`  task ${c.task}: ${f2(score)}${c.status !== "complete" ? ` (${c.status})` : ""}${retry ? " (will retry)" : ""}`);
+      console.log(`  task ${c.task}: ${f2(score)}${c.outcome !== "ok" ? ` (${c.outcome})` : ""}${retry ? " (will retry)" : ""}`);
     }
     db.markBestSolutions(runId);
     rows = db.solutionsFor(runId);
+    const stuck = cells.filter((c) => c.status !== "complete");
+    if (stuck.length) {
+      return {
+        ok: false, outage: true, byTask: summarize(rows),
+        message: `solve phase STOPPED — ${stuck.length} task(s) could not be run at all, twice: ${stuck.map((c) => `${c.task} (${c.outcome})`).join(", ")}.\n` +
+          `This says nothing about the mutator model. Relaunch the run to continue at attempt ${k + 1}/${solveAttempts}.`,
+      };
+    }
   }
 
   const byTask = summarize(rows);

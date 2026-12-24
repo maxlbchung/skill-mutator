@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { checkReferences } from "../scripts/critic.js";
+import { checkReferences, describeProblem } from "../scripts/critic.js";
 
 function genome(files) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "critic-test-"));
@@ -72,6 +72,24 @@ test("escapes (.. and absolute) are broken", () => {
   const r = checkReferences(dir);
   assert.equal(r.ok, false);
   assert.deepEqual([...new Set(r.broken.map((b) => b.kind))], ["escape"]);
+});
+
+test("`..` that stays inside the skill is an ordinary link, even into a directory named like a staged one", () => {
+  const files = {
+    "SKILL.md": "---\nname: x\ndescription: y\n---\nSee [a](references/a.md). Run ./skill/scripts/run.py\n",
+    "references/a.md": "Rules: [r](../guide/rules.md#rules).\n",
+    "guide/rules.md": "# Rules\nok\n",
+    "scripts/run.py": "open('../tasks/x.txt')\n",
+    "tasks/x.txt": "x\n",
+  };
+  assert.deepEqual(checkReferences(genome(files)), { ok: true, broken: [] });
+  // The same words with nothing of that name in the skill point at the mutator's staging area.
+  const { "guide/rules.md": _g, "tasks/x.txt": _t, ...bare } = files;
+  assert.deepEqual(checkReferences(genome(bare)).broken.map((b) => `${b.kind} ${b.file}`).sort(),
+    ["container-path references/a.md", "container-path scripts/run.py", "missing-doc references/a.md"]);
+  // An own reference first does not hide a staging pointer after it.
+  const mixed = { ...files, "references/a.md": files["references/a.md"] + "Then ../evidence/current/t1.md\n" };
+  assert.deepEqual(checkReferences(genome(mixed)).broken.map((b) => b.ref), ["../evidence/"]);
 });
 
 test("an unreferenced file is an orphan", () => {
@@ -152,4 +170,60 @@ test("nested .git / node_modules are flagged at their segment", () => {
   });
   const reserved = checkReferences(dir).broken.filter((b) => b.kind === "reserved-name").map((b) => b.file);
   assert.deepEqual(reserved, ["sub/node_modules"]);
+});
+
+const FM = "---\nname: x\ndescription: d\n---\n";
+const kinds = (files, opts) => checkReferences(genome(files), opts).broken.map((b) => b.kind);
+
+test("prose and URLs are not pointers: sentence punctuation, my-skill/x, https://host/skill/x", () => {
+  assert.deepEqual(kinds({ "SKILL.md": `${FM}Read ./skill/guide.md. Use your skill/experience.\nSee https://x.io/skill/docs.md and my-skill/a.md.\n`, "guide.md": "g" }), []);
+  assert.deepEqual(kinds({ "SKILL.md": `${FM}Read ./skill/gone.md.\n` }), ["missing-skill-file"]);
+});
+
+test("files a reachable script uses are reachable; so are bare paths from the skill root", () => {
+  assert.deepEqual(kinds({
+    "SKILL.md": `${FM}Run \`python ./skill/solve.py\`; background in references/notes.md.\n`,
+    "solve.py": "import helpers\nopen('table.json')\n", "helpers.py": "x = 1\n", "table.json": "{}", "references/notes.md": "n",
+  }), []);
+});
+
+test("both anchor styles are accepted for a heading with punctuation", () => {
+  for (const a of ["a--b", "a-b"]) assert.deepEqual(kinds({ "SKILL.md": `${FM}[g](guide.md#${a})\n`, "guide.md": "## A & B\n" }), []);
+});
+
+test("content that can only lose is caught: frontmatter, empty body, size, binary, staging paths, syntax", () => {
+  assert.deepEqual(kinds({ "SKILL.md": "---\nname: x\ndescription: d\n\n# x\n" }), ["frontmatter"]);
+  assert.deepEqual(kinds({ "SKILL.md": "---\nname: x\n---\nbody\n" }), ["frontmatter"]);
+  assert.deepEqual(kinds({ "SKILL.md": FM }), ["empty-body"]);
+  assert.deepEqual(kinds({ "SKILL.md": FM + "word ".repeat(13000) }), ["too-large"]);
+  assert.deepEqual(kinds({ "SKILL.md": `${FM}See \`../evidence/current/t1-rep0.md\`.\n` }), ["container-path"]);
+  assert.deepEqual(kinds({ "SKILL.md": `${FM}\`./skill/a.json\` \`./skill/b.mjs\`\n`, "a.json": "{,}", "b.mjs": "export const = 1;\n" }), ["syntax", "syntax"]);
+  for (const b of checkReferences(genome({ "SKILL.md": FM })).broken) assert.match(describeProblem(b), /no instructions/);
+});
+
+test("skeletons and either JS module style parse; checking a script never runs it", () => {
+  const flag = path.join(os.tmpdir(), `critic-ran-${process.pid}`);
+  assert.deepEqual(kinds({
+    "SKILL.md": `${FM}\`./skill/answer.template.json\` \`./skill/shape.json\` \`./skill/a.js\` \`./skill/b.js\` \`./skill/c.py\`\n`,
+    "answer.template.json": "{ fill me }", "shape.json": '{"name": <the name>}',
+    "a.js": `require("fs").writeFileSync(${JSON.stringify(flag)}, "x");\n`, "b.js": 'import fs from "node:fs";\n',
+    "c.py": `open(${JSON.stringify(flag)}, "w")\n`,
+  }), []);
+  assert.ok(!fs.existsSync(flag));
+});
+
+test("a problem the parent already had is not the mutator's; a new one is", () => {
+  const seed = { "SKILL.md": `${FM}Do it. See [v](voice.md).\n`, "LICENSE.txt": "MIT", "bad.json": "{,}" };
+  const parentDir = genome(seed);
+  assert.deepEqual(kinds({ ...seed, "SKILL.md": `${FM}Do it well. See [v](voice.md).\n` }, { parentDir }), []);
+  assert.deepEqual(kinds({ ...seed, "extra.md": "e" }, { parentDir }), ["orphan"]);
+});
+
+test("every shipped seed skill passes on its own", () => {
+  const root = path.resolve(import.meta.dirname, "..");
+  const seeds = [...fs.readdirSync(path.join(root, "skills")).map((d) => path.join(root, "skills", d)), path.join(root, "demo", "seed-skill-clean")];
+  for (const d of seeds.filter((d) => fs.existsSync(path.join(d, "SKILL.md")))) {
+    // eval/ and skill-building/ sit in the source folder only; a committed genome never has them
+    assert.deepEqual(checkReferences(d).broken.filter((b) => b.kind !== "reserved-name"), [], d);
+  }
 });

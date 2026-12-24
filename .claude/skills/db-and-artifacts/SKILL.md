@@ -30,9 +30,9 @@ that's the resume/dedup cache. `attempts` is per-run history; `genomes` is globa
 | table | one row = | key semantics |
 |---|---|---|
 | `runs` | one mutation run | `status`: `'running'` is only settled to `'complete'` by a clean loop exit — a crashed loop leaves it `'running'` forever (cross-check with run-status). `launch_json` = exact replay spec; `rounds_target` = live round cap; `meta_md` = the meta skill (cross-round lessons, `metaSkillEvery`). |
-| `attempts` | one candidate in one round (`sequence` > 0 = branching/population siblings) | `accepted` 1/0/NULL; `note` carries the reject reason (`mutate timed out`, critic text) or, on an accepted row, the lenient gate's tie annotation (`within noise … kept as a statistical tie`); `ref_hashes` = extra merge parents (JSON array); round 0 = the seed. |
-| `evaluations` | one (genome, suite, split, model, replicates) evaluation | `status='complete'` ⇒ reusable cache hit — earned ONLY with every cell complete (since 2026-07-08); `'partial'` ⇒ settled with failed cells (resumable like `'running'`: failed cells re-run on the next request; scores are survivor-means, excluded from aggregate charts, flagged ⚠ in the UI); `'running'` ⇒ in flight / crashed (resumable). Below `minEvalCompleteness` (config, 0.9) the evaluator refuses to score it (EvalIncompleteError) after one auto-retry + orphan sweep (`scripts/reap.js`). |
-| `cells` | one (condition, task, replicate) build | statuses: `pending → building → grading → complete` / `failed`; raw token counts + steps live here. A settled eval can NOT hold `building` cells — finishEvaluation settles all non-terminal cells to `failed`, and openDb repairs legacy stuck rows on open. |
+| `attempts` | one candidate in one round (`sequence` > 0 = branching/population siblings) | `accepted` 1/0/NULL; `note` carries the reject reason (`mutate timed out`, critic text, `duplicate of round K` = never scored) or the gate's reading: `verdict WIN|TIE|LOSS` with Δ, SE and noise band (TIE is kept but proves nothing), or why a sibling / pool rival won; `composite`/`d_*` are TRAIN, `val_composite` is the VALIDATION composite the gate and champion rank on (NULL on runs older than the column); `d_*` compare with `parent_hash`; `ref_hashes` = extra merge parents (JSON array); round 0 = the seed. |
+| `evaluations` | one (genome, suite, split, model, replicates) evaluation | `status='complete'` ⇒ reusable cache hit — earned ONLY with every cell complete (since 2026-07-08); `'partial'` ⇒ settled with failed cells (resumable like `'running'`: failed cells re-run on the next request; scores are survivor-means, excluded from aggregate charts, flagged ⚠ in the UI); `'running'` ⇒ in flight / crashed (resumable). Below `minEvalCompleteness` (config, 0.9) of its SKILL cells, or with any task left without a score, the evaluator refuses to score it (EvalIncompleteError) after one auto-retry + orphan sweep (`scripts/reap.js`). `eval_fingerprint = 'retired:…'` ⇒ its suite was edited mid-evaluation; never reused. |
+| `cells` | one (condition, task, replicate) build | statuses: `pending → building → grading → complete` / `failed`; raw token counts + steps live here. `outcome` says how it ended (`eval/scheduler.js` `classifyBuild`): `ok`, `max-turns`, `tool-hang: <tool>`, `context-overflow`, `grader-crash: …` are all scored (`complete`); `infra-*` is why a cell is `failed` (NULL on cells older than the column). A settled eval can NOT hold `building` cells — finishEvaluation settles all non-terminal cells to `failed`, and openDb repairs legacy stuck rows on open. |
 | `tests` | one grader test score within a cell | drill-down for "which test lost the points". |
 | `genomes` | one immutable skill snapshot | `parent_hash` chain = lineage (`lineageOf` uses a recursive CTE). |
 | `excerpts` | worst-rollout transcript tail per cell | the ONLY transcript piece surviving artifact pruning. |
@@ -49,9 +49,11 @@ SELECT id, suite, models, status, created_at, ended_at FROM runs ORDER BY create
 SELECT round, sequence, accepted, note, d_composite, summary
   FROM attempts WHERE run_id = '<id>' ORDER BY round, sequence;
 
--- The champion (last kept) of a run
-SELECT round, candidate_hash, composite FROM attempts
-  WHERE run_id = '<id>' AND accepted = 1 ORDER BY round DESC LIMIT 1;
+-- The champion of a greedy/branching run: the best KEPT skill on validation (scripts/champion.js).
+-- Runs older than val_composite: ORDER BY round DESC (last kept). Population: the top entry of the
+-- latest pool_snapshot. The skill the search continues from is the last kept one, not this.
+SELECT round, candidate_hash, val_composite FROM attempts
+  WHERE run_id = '<id>' AND accepted = 1 ORDER BY val_composite DESC, round LIMIT 1;
 
 -- Why did round N fail? Cells first, then tests
 SELECT c.status, c.task, c.replicate, c.output_tokens, c.steps
@@ -77,12 +79,17 @@ mutator.db                       the index (WAL — -wal/-shm siblings are norma
 genomes/<64-hex-hash>/           immutable skill snapshots — NEVER edit (hashTree(dir)==hash;
                                  dedup/resume/diff/lineage all depend on it)
 evals/<hash16>__<suite>[__model]/  per-evaluation cell artifacts:
-    <condition>/<task>/rep<i>/     stream.jsonl, result.json, eval.log, the built workspace
+    cells/<model>__<cond>__<task>__<rep>/  stream.jsonl, stderr.log, result.json, eval.log + the
+                                 agent's workspace, moved here after grading. While a cell RUNS its
+                                 workspace is <tmp>/work-XXXXXX/project (path in the cell's .workspace)
                                  completed cells are PRUNED unless the run used --keep;
                                  DB rows + excerpts survive
 mutator-work/round-N/            one mutate CONTAINER — the agent's whole visible world:
     skill/                       the candidate being edited (committed to genomes/ on success)
-    refs/parent-N/, solve/       read-only staged copies (merge parents, solve transcripts)
+                                 (round-N.cI = sibling I; .retry = second try after a duplicate;
+                                 .fixK = repair after a critic complaint)
+    refs/parent-N/, solve/, evidence/, history/, tasks/, guide/
+                                 read-only staged copies; evidence/current/INDEX.md lists them
     briefing.md, feedback.md     the exact inputs this mutate got
     mutate.log                   the mutator's live transcript (survives timeouts — first stop
                                  when a round died; older stores: flat round-N.mutate.log)

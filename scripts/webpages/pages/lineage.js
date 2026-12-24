@@ -112,9 +112,10 @@ function countRounds(attempts) {
 
 // ── tree model (greedy/branching): every attempt as a node under its actual parent ───────────────
 // A genome node per distinct candidate_hash (first-producing attempt wins); a mutate/critic failure is
-// a dead leaf hanging off the incumbent it tried to mutate. The champion is the LAST ACCEPTED genome
-// (in greedy/branching "accepted" means "became the incumbent"), and onPath is its ancestor chain —
-// the violet path to the winner; everything off it is a path to a non-winner.
+// a dead leaf hanging off the incumbent it tried to mutate. The champion is the best kept genome
+// (bestKept), and onPath is its ancestor chain — the violet path to the winner; everything off it is a
+// path to a non-winner. The search can stand PAST the champion: kept ties score a little lower and hang
+// off it as grey nodes.
 export function buildTreeModel(attempts, baseline = null) {
   const byId = new Map();
   const seed = attempts.find((a) => a.round === 0) || null;
@@ -145,8 +146,7 @@ export function buildTreeModel(attempts, baseline = null) {
   const seq = (id) => byId.get(id).attempt?.sequence ?? 0;
   for (const arr of children.values()) arr.sort((x, y) => byId.get(x).round - byId.get(y).round || seq(x) - seq(y));
 
-  let champion = null;
-  for (let i = attempts.length - 1; i >= 0; i--) { const a = attempts[i]; if (a.accepted && a.candidate_hash) { champion = a.candidate_hash; break; } }
+  const champion = bestKept(attempts);
   const onPath = new Set();
   for (let h = champion; h && byId.has(h) && !onPath.has(h); h = byId.get(h).parent) onPath.add(h);
 
@@ -264,10 +264,18 @@ export function buildPopulationModel(attempts, baseline = null) {
   return { columns, edges, cellPos, champion, roundCount: countRounds(attempts), hasBaseline: !!baseline, seedHash: seed?.candidate_hash || null, width, height, maxRound };
 }
 
-// Champion — mirrors scripts/champion.js. With pools (population), "accepted" only means ADMITTED to
-// the pool, so the last-accepted attempt can be the pool's worst member; the champion is the FINAL
-// pool's best-composite member (the leader the strategy names incumbent and the loop reports).
-// Without pools (greedy/branching), accepted does mean "became the incumbent" → last accepted wins.
+// Champion — both mirror championAttempt in scripts/champion.js (server-side; not importable here).
+// Without pools (greedy/branching): the kept genome with the highest validation composite, the earliest
+// on a tie; a run recorded before val_composite existed has nothing to rank and keeps last-kept.
+function bestKept(attempts) {
+  const kept = attempts.filter((a) => a.accepted && a.candidate_hash);
+  if (!kept.length) return null;
+  if (kept.some((a) => a.val_composite == null)) return kept[kept.length - 1].candidate_hash;
+  return kept.reduce((best, a) => (a.val_composite > best.val_composite ? a : best)).candidate_hash;
+}
+
+// With pools (population), "accepted" only means ADMITTED to the pool, so the last-accepted attempt can
+// be the pool's worst member; the champion is the FINAL pool's best-composite member.
 function lastChampion(attempts, pools, hasPools) {
   const bestOf = (pool) => {
     let best = null;
@@ -278,8 +286,7 @@ function lastChampion(attempts, pools, hasPools) {
     const leader = bestOf(pools[pools.length - 1]);
     if (leader) return leader;
   }
-  for (let i = attempts.length - 1; i >= 0; i--) { const a = attempts[i]; if (a.accepted && a.candidate_hash) return a.candidate_hash; }
-  return bestOf(pools[pools.length - 1]);
+  return bestKept(attempts) ?? bestOf(pools[pools.length - 1]);
 }
 
 // ── ASCII lineage (left) — every attempt as a real parent→child TREE. The champion's ancestor chain

@@ -8,18 +8,27 @@
 // rehydrates ctx.state.pool. Round 0's pool is [{hash: seed, composite: seedComposite}].
 
 import crypto from "node:crypto";
+import { compareVerdict } from "./gate.js";
+
+// The random draws of one child: a stream of numbers in [0,1) that depends only on the run, the round and
+// the child's index. An interrupted generation is planned again on resume, and must pick the same parents
+// for the children it had not started yet.
+export function childDraws(runId, round, index) {
+  let n = 0;
+  return () => crypto.createHash("sha256").update(`${runId}|${round}|${index}|${n++}`).digest().readUInt32BE(0) / 2 ** 32;
+}
 
 // Rank-weighted selection: rank 1 (best) has weight N, rank 2 has weight N-1, …, rank N has weight 1.
 // A stronger tilt (e.g. exponential) is easy to swap in; rank is chosen for its transparency + its
 // insensitivity to score-scale under different formulas.
-function rankPick(pool, excludeHash = null) {
+function rankPick(pool, draw, excludeHash = null) {
   const sorted = [...pool]
     .filter((e) => e.hash !== excludeHash)
     .sort((a, b) => (b.composite ?? -Infinity) - (a.composite ?? -Infinity));
   if (!sorted.length) return null;
   const weights = sorted.map((_, i) => sorted.length - i);
   const total = weights.reduce((a, b) => a + b, 0);
-  let r = Math.random() * total;
+  let r = draw() * total;
   for (let i = 0; i < sorted.length; i++) {
     r -= weights[i];
     if (r <= 0) return sorted[i].hash;
@@ -45,6 +54,15 @@ export default {
   description: "Maintain a pool of N genomes; each generation, produce M children via mutate + crossover, evict the worst.",
   needsRefs: true,
 
+  // One child's framing. A function of the child's own refs because the driver rebuilds it on resume from
+  // the parents stored in the child's row. Those normally equal the re-planned ones (childDraws), but the
+  // row is what the child was really built from, and the hint must never promise a MERGE section it lacks.
+  candidateHint({ index, total, round, refHashes }) {
+    return refHashes?.length
+      ? `You are producing child ${index + 1} of ${total} for generation ${round} — a CROSSOVER of two parents. The second parent's genome is available read-only at the directory named in the MERGE section of your instructions, and its scores are in the "Merge parent" section below.`
+      : `You are producing child ${index + 1} of ${total} for generation ${round} — a change to ONE parent, drawn from the pool with better-ranked skills more likely. Your working directory holds that parent, which may not be the best skill found so far.`;
+  },
+
   planRound(ctx) {
     const M = Math.max(1, Number(ctx.strategyOpts?.children ?? 2));
     const crossoverRate = Math.max(0, Math.min(1, Number(ctx.strategyOpts?.crossoverRate ?? 0.5)));
@@ -52,19 +70,18 @@ export default {
     const siblingGroup = `pop-${ctx.round}-${crypto.randomBytes(3).toString("hex")}`;
     const candidates = [];
     for (let i = 0; i < M; i++) {
-      const parentHash = rankPick(ctx.state.pool);
+      const draw = childDraws(ctx.runId, ctx.round, i);
+      const parentHash = rankPick(ctx.state.pool, draw);
       let refHashes = [];
-      const doCross = ctx.state.pool.length >= 2 && Math.random() < crossoverRate;
+      const doCross = ctx.state.pool.length >= 2 && draw() < crossoverRate;
       if (doCross) {
-        const p2 = rankPick(ctx.state.pool, parentHash);
+        const p2 = rankPick(ctx.state.pool, draw, parentHash);
         if (p2) refHashes = [p2];
       }
       candidates.push({
         parentHash,
         refHashes,
-        briefingHint: refHashes.length
-          ? `You are producing child ${i + 1} of ${M} for generation ${ctx.round} — a CROSSOVER of two parents. The second parent's genome is available read-only at the directory named in the MERGE section of your instructions.`
-          : `You are producing child ${i + 1} of ${M} for generation ${ctx.round} — a single-parent MUTATE off a rank-picked pool member.`,
+        briefingHint: this.candidateHint({ index: i, total: M, round: ctx.round, refHashes }),
         role: refHashes.length ? "cross-child" : "mut-child",
         siblingGroup,
       });
@@ -92,14 +109,25 @@ export default {
     pool.sort((a, b) => (b.composite ?? -Infinity) - (a.composite ?? -Infinity));
     const nextPool = pool.slice(0, N);
     const leader = nextPool[0];
-    // A child is "kept" in the DB sense if it survived the truncation.
-    const kept = results.map((r, i) => ({
-      index: i,
-      kept: !!r?.cand?.hash
-        && !existingHashes.has(r.cand.hash)
-        && firstChildByHash.get(r.cand.hash) === i
-        && nextPool.some((e) => e.hash === r.cand.hash),
-    }));
+    // A child is "kept" in the DB sense if it survived the truncation. The note says how it placed AND
+    // how it compares with its own parent (results[].paired is parent-relative here): pool rank alone
+    // can't tell the mutator whether the edit helped, since a child can improve on a weak parent and
+    // still be evicted, or regress from a strong one and still get in.
+    const cutoff = nextPool[nextPool.length - 1]?.composite;
+    const kept = results.map((r, i) => {
+      const hash = r?.cand?.hash;
+      const c = r?.scored?.avg?.composite;
+      if (!hash || c == null) return { index: i, kept: false, verdict: null, note: null };
+      const v = compareVerdict(r.paired, { minImprovement: Number(ctx.minImprovement ?? 0), gateZ: ctx.gateZ });
+      const rank = nextPool.findIndex((e) => e.hash === hash);
+      const isKept = !existingHashes.has(hash) && firstChildByHash.get(hash) === i && rank >= 0;
+      const place = existingHashes.has(hash) ? "not admitted: identical to a genome already in the pool"
+        : firstChildByHash.get(hash) !== i ? `not admitted: identical to sibling c${firstChildByHash.get(hash)}`
+        : isKept ? `admitted to the pool at rank ${rank + 1} of ${nextPool.length}`
+        : `not admitted: composite ${c.toFixed(4)} is below the pool's cutoff ${cutoff.toFixed(4)} (${N} slots)`;
+      const versus = v ? `; verdict ${v.verdict.toUpperCase()} vs its parent — ${v.stats}` : "";
+      return { index: i, kept: isKept, verdict: v?.verdict ?? null, note: `${place}${versus}` };
+    });
     return {
       keeps: kept,
       incumbentHash: leader?.hash ?? ctx.incumbent.candidateHash,

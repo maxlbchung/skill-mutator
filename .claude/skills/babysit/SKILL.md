@@ -117,6 +117,7 @@ node run.mjs --real --skill-dir <seed> --suite <train> --val <val> --holdout <te
 1. **The verdict row**: `SELECT round, sequence, accepted, note, d_composite, summary FROM
    attempts WHERE run_id='<id>' ORDER BY round, sequence` (query.mjs, read-only). Greedy = one
    attempt per round; branching/population = a round is "rejected" only if every sibling was.
+   Read the `verdict` in the note: a kept TIE is within noise and is not progress.
 2. **Round-1 sanity** (first check only): seed eval `status='complete'` (not `'partial'` ⚠);
    scores non-degenerate — all-zero suggests a harness/suite problem, all-perfect means no
    headroom for the mutator to show anything. Either one → stop and report, don't extend.
@@ -148,7 +149,8 @@ Post the user one line per round: `round N: accepted/rejected, val Δ, one-phras
   yes): `node run.mjs --test-run <runId> --suite <test-suite>` — evaluates the champion lineage
   on the holdout, incrementally (already-measured points skip), report-only. Same single-writer
   rule: only when no loop is live.
-- Final report: round-by-round trajectory (accepted/rejected + val/composite), champion vs seed,
+- Final report: round-by-round trajectory (WIN / TIE / rejected + val/composite), champion vs seed (the
+  loop prints the paired gain ± SE at the end; it is selected on validation, so call it optimistic),
   holdout gap if measured, total cost, and a verdict — stuck (with the recurring defect named),
   plateaued, or still climbing.
 

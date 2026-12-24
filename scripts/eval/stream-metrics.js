@@ -1,6 +1,7 @@
-// ─── COPIED VERBATIM from skill-eval ────────────────────────────────────────────────────────────
-// upstream: skill-eval/scripts/stream-metrics.js @ f5fa677 (2026-06-15). Provenance: VERBATIM (re-sync
-// wholesale; leaf module, node builtins only). Do NOT edit by hand — diff against upstream on re-sync.
+// ─── ADAPTED from skill-eval ────────────────────────────────────────────────────────────────────
+// upstream: skill-eval/scripts/stream-metrics.js @ f5fa677 (2026-06-15). LOCAL DIVERGENCE: the usage/step
+// accounting is upstream's; how the session ENDED (stop, pendingTool, backgroundTasks, agentVersion) is
+// ours — see scheduler.js classifyBuild. Merge by hand on re-sync.
 // ────────────────────────────────────────────────────────────────────────────────────────────────
 //
 // Token/step accounting from `claude --output-format stream-json` (design §12 — the
@@ -71,9 +72,19 @@ export async function parseStreamMetrics(streamFile) {
   let durationMs = null;
   let failed = false;
   let resultSeen = false;
+  // How the session ended. stop = { subtype, reason, apiStatus, text } of the last result event.
+  let stop = null;
+  let agentVersion = null;
+  let backgroundTasks = 0;
+  const openTools = new Map(); // tool_use id → name, until its tool_result arrives
+  const ending = () => ({
+    stop, agentVersion, backgroundTasks,
+    // A subagent call is the model working, not a tool running: waiting on it is waiting on the API.
+    pendingTool: [...openTools.values()].find((n) => !/^(?:Agent|Task)$/.test(n)) ?? null,
+  });
 
   if (!fs.existsSync(streamFile)) {
-    return { ...ZERO, steps: 0, durationMs, failed, resultSeen };
+    return { ...ZERO, steps: 0, durationMs, failed, resultSeen, ...ending() };
   }
 
   const rl = createInterface({ input: createReadStream(streamFile), crlfDelay: Infinity });
@@ -90,11 +101,16 @@ export async function parseStreamMetrics(streamFile) {
     if (obj.type === "assistant" && Array.isArray(obj.message?.content)) {
       for (const block of obj.message.content) {
         if (block.type === "tool_use") {
-          if (block.id) toolUseIds.add(block.id);
+          if (block.id) { toolUseIds.add(block.id); openTools.set(block.id, block.name ?? "?"); }
           else anonymousToolUseCount++;
         }
       }
     }
+    if (obj.type === "user" && Array.isArray(obj.message?.content)) {
+      for (const block of obj.message.content) if (block.type === "tool_result") openTools.delete(block.tool_use_id);
+    }
+    if (obj.type === "system" && obj.subtype === "init" && obj.claude_code_version) agentVersion = obj.claude_code_version;
+    if (obj.type === "system" && obj.subtype === "background_tasks_changed") backgroundTasks = obj.tasks?.length ?? 0;
     if (obj.type === "assistant" && obj.message?.usage) {
       const key = obj.message.id || obj.request_id || obj.uuid;
       if (key) assistantUsageByMessage.set(key, usageBreakdown(obj.message.usage));
@@ -105,7 +121,8 @@ export async function parseStreamMetrics(streamFile) {
       if (modelUsage) aggregateResultUsage = modelUsage;
       if (obj.usage) resultUsage = usageBreakdown(obj.usage);
       if (Number.isFinite(obj.duration_ms)) durationMs = obj.duration_ms;
-      if (obj.is_error || obj.subtype === "error") failed = true;
+      failed = !!obj.is_error || /^error/.test(obj.subtype ?? "");
+      stop = { subtype: obj.subtype ?? null, reason: obj.terminal_reason ?? null, apiStatus: obj.api_error_status ?? null, text: String(obj.result ?? obj.errors?.join("; ") ?? "").slice(0, 400) };
     }
 
     // streaming events (when --verbose emits content_block / message_delta)
@@ -133,5 +150,6 @@ export async function parseStreamMetrics(streamFile) {
     durationMs,
     failed,
     resultSeen,
+    ...ending(),
   };
 }

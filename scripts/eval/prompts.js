@@ -1,6 +1,6 @@
-// ─── COPIED VERBATIM from skill-eval ────────────────────────────────────────────────────────────
-// upstream: skill-eval/scripts/prompts.js @ f5fa677 (2026-06-15). Provenance: VERBATIM (re-sync
-// wholesale; leaf module). Do NOT edit by hand — diff against upstream on re-sync.
+// ─── ADAPTED from skill-eval ────────────────────────────────────────────────────────────────────
+// upstream: skill-eval/scripts/prompts.js @ f5fa677 (2026-06-15). LOCAL DIVERGENCE: the skill prompt opens
+// with the "Base directory" line (assemblePrompts). Otherwise upstream — merge by hand on re-sync.
 // ────────────────────────────────────────────────────────────────────────────────────────────────
 //
 // Assembles the two build prompts (design §2, §8). The model is a CLI flag, not part of the prompt, so
@@ -176,7 +176,11 @@ export function assemblePrompts({ skillDir, evalSpec, promptOverride }) {
   const task = buildTaskBlock(spec);
 
   const control = `${task}\n`;
+  // The first line is how Claude Code itself introduces a loaded skill. It also keeps the skill's own first
+  // characters off the front of the prompt, where a leading "/" is read as a slash command ("/clear …"
+  // returned success without ever calling the model).
   const skill =
+    `Base directory for this skill: ./skill\n\n` +
     `${skillBody(skillDir)}\n\n` +
     `---\n\n` +
     `The files bundled with this skill are available in \`./skill/\` — read them as needed.\n\n` +

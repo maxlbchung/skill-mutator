@@ -53,12 +53,13 @@ function preflight() {
   }
 }
 
-// Build the `omnibox run` argv: bind-mount the cell cwd, allow the configured egress hosts, then the
+// Build the `omnibox run` argv: bind-mount the cwd plus whatever else the spawn declares in `binds` (a
+// cell's workspace and its artifact dir are separate trees), allow the configured egress hosts, then the
 // command. The agent runs inside the box with the cwd bind-mounted and results read back from files
 // (the cwd is shared, so result.json / stream.jsonl land where the orchestrator already reads them).
-function omniboxArgs({ cwd, egress, cmd, args }) {
+export function omniboxArgs({ cwd, binds = [], egress, cmd, args }) {
   const a = ["run"];
-  if (cwd) a.push("--bind", cwd);
+  for (const dir of new Set([cwd, ...binds].filter(Boolean))) a.push("--bind", dir);
   for (const host of egress || []) a.push("--allow-net", host);
   a.push("--", cmd, ...args);
   return a;
@@ -71,10 +72,10 @@ export function createLauncher(opts = {}) {
     mode: "omnigent",
     // timeoutMs is the INITIAL budget; heartbeatMs + heartbeatFile (mutate only) switch to a resettable
     // idle timeout once the watched log starts growing (see watchdog.js) — same semantics as none.js.
-    run(cmd, args, { cwd, env, timeoutMs, heartbeatMs, heartbeatFile, stdio } = {}) {
+    run(cmd, args, { cwd, binds, env, timeoutMs, heartbeatMs, heartbeatFile, stdio } = {}) {
       return new Promise((resolve) => {
         const capture = stdio !== "ignore";
-        const child = spawn(OMNIBOX_BIN, omniboxArgs({ cwd, egress, cmd, args }), {
+        const child = spawn(OMNIBOX_BIN, omniboxArgs({ cwd, binds, egress, cmd, args }), {
           // cwd intentionally NOT set on the host process — omnibox binds it inside the box.
           env: env ? { ...process.env, ...env } : process.env,
           windowsHide: true,
@@ -99,7 +100,7 @@ export function createLauncher(opts = {}) {
         });
         child.on("error", (e) => {
           wd.stop();
-          resolve({ code: 1, stdout: out, stderr: `${err}\n${e.message} (is the '${OMNIBOX_BIN}' CLI on PATH? omnigent mode needs Omnigent + WSL2 on Windows)`, timedOut });
+          resolve({ code: 1, stdout: out, stderr: `${err}\n${e.message} (is the '${OMNIBOX_BIN}' CLI on PATH? omnigent mode needs Omnigent + WSL2 on Windows)`, timedOut, spawnError: e.code ?? e.message });
         });
       });
     },

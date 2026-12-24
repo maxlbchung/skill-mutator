@@ -5,6 +5,9 @@
 // See scripts/webpages/pages/lineage.js.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { championAttempt } from "../scripts/champion.js";
+import { attemptLabel } from "../scripts/strategies/gate.js";
+import { verdict } from "../scripts/webpages/lib/components.js";
 import { buildPopulationModel, buildTreeModel, buildAsciiRows, parseRefs } from "../scripts/webpages/pages/lineage.js";
 
 const snap = (arr) => JSON.stringify(arr.map(([hash, composite]) => ({ hash, composite })));
@@ -168,7 +171,7 @@ test("tree model: rejects and failures are nodes under the incumbent they mutate
 
 test("tree model: the champion's ancestor chain is the path to the winner", () => {
   const m = buildTreeModel(greedyTree, null);
-  assert.equal(m.champion, "k4", "last accepted genome wins");
+  assert.equal(m.champion, "k4", "no val_composite recorded: last accepted genome wins");
   assert.deepEqual([...m.onPath].sort(), ["k1", "k4", "seed"], "onPath = winner + its ancestors");
   assert.ok(!m.onPath.has("r2"), "a rejected candidate is not on the winner's path");
 });
@@ -189,4 +192,34 @@ test("tree model: a multi-parent child yields a dashed donor edge (merge), prima
   ];
   const m = buildTreeModel(branching, null);
   assert.deepEqual(m.merges, [{ from: "a", to: "x" }], "one donor edge from a; the primary parent b is not doubled");
+});
+
+test("tree model: with validation composites the champion is the BEST kept genome, not the last", () => {
+  const val = { seed: 0.5, k1: 0.7, r2: 0.9, k4: 0.69 }; // k4 is a kept tie just below k1; r2 was rejected
+  const rows = greedyTree.map((a) => ({ ...a, val_composite: val[a.candidate_hash] ?? null }));
+  const m = buildTreeModel(rows, null);
+  assert.equal(m.champion, "k1");
+  assert.deepEqual([...m.onPath].sort(), ["k1", "seed"], "the kept tie after the champion is off the winner's path");
+});
+
+test("the page's champion rule agrees with scripts/champion.js on every shape", () => {
+  const drift = greedyTree.map((a, i) => ({ ...a, val_composite: a.candidate_hash ? [0.5, 0.7, 0.9, null, 0.69][i] : null }));
+  for (const rows of [greedyTree, drift, drift.slice(0, 3), greedyTree.slice(0, 1)]) {
+    const expected = championAttempt(rows).candidate_hash;
+    assert.equal(buildTreeModel(rows, null).champion, expected);
+    assert.equal(buildPopulationModel(rows, null).champion, expected);
+  }
+});
+
+test("the badge shows the gate's verdict and agrees with attemptLabel; rows without one keep kept/reject", () => {
+  const row = (accepted, note) => ({ round: 2, accepted, note });
+  const badge = (accepted, note) => verdict(row(accepted, note)).label;
+  for (const [accepted, note] of [[true, "x — verdict WIN: better"], [true, "x — verdict TIE: within noise"], [false, "x — verdict LOSS: worse"], [false, "x — not selected: sibling c1 scored higher by 0.05; not gated itself"],
+    [false, "not admitted: below the cutoff; verdict WIN vs its parent"], [true, "admitted to the pool at rank 3 of 4; verdict LOSS vs its parent"]])
+    assert.equal(badge(accepted, note).toUpperCase(), attemptLabel(row(accepted, note)).toUpperCase());
+  assert.equal(badge(true, null), "kept");
+  assert.equal(badge(true, "within noise … kept as a statistical tie"), "kept");
+  assert.equal(badge(false, "mutate timed out"), "reject");
+  assert.equal(badge(null, "mutating"), "running");
+  assert.deepEqual([verdict(row(true, "verdict TIE")).cls, verdict(row(true, "verdict TIE")).vcls], ["kept", "v-tie"]);
 });

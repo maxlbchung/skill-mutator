@@ -8,18 +8,22 @@
 // that adds a rule genuinely raises capability, exactly as a real claude reading the skill would.
 //
 // The skill-eval supervisor spawns us as: -p <prompt> --model <id> --output-format stream-json
-// --verbose --disable-slash-commands --max-turns N --dangerously-skip-permissions  (cwd = the cell
-// dir, our stdout -> stream.jsonl). We emit the minimal stream-json the harness needs: one assistant
-// event (a thinking block + tool_use steps) + a terminal result event with token usage.
+// --verbose --disable-slash-commands --max-turns N --dangerously-skip-permissions (plus isolation flags),
+// prompt on stdin, cwd = an anonymous workspace, our stdout -> stream.jsonl. We emit the minimal
+// stream-json the harness needs: one assistant event (a thinking block + tool_use steps) + a terminal
+// result event with token usage.
 //
 // STRONG MODE (the solve phase's "capable mutator model"): when --model matches
 // SKILL_EVAL_FAKE_STRONG_MODEL (default claude-opus-4-8), ALL rules are applied even with no ./skill/
 // present — a bare-task control cell still yields a perfect deliverable, like a strong model solving
 // the task unaided. Scriptable imperfection for the solve retry/abort paths (attempt index parsed
-// from the cwd's /attempt-<k>/ segment, task from the cell dir name):
+// from the cell dir's /attempt-<k>/ segment, task from its name; the supervisor passes the cell dir to
+// scripted agents, and only to them, as SKILL_EVAL_FAKE_CELL):
 //   SKILL_EVAL_FAKE_SOLVE_FLAKY_TASK + SKILL_EVAL_FAKE_SOLVE_PASS_AT=<k> — that task skips `dedupe`
 //     (imperfect) until attempt k, then solves — exercises the per-task retry;
 //   SKILL_EVAL_FAKE_SOLVE_FAIL_TASK — that task ALWAYS skips `dedupe` — exercises the abort.
+// OUTAGE: while the file named by SKILL_EVAL_FAKE_OUTAGE exists, every cell ends the way the real CLI ends
+// when the API is overloaded.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -81,15 +85,15 @@ function skillBytes(cwd) {
 
 // The task id from the cell dir name (<model>__<condition>__<task>__<replicate>, cells.js) and the
 // solve attempt index from the /attempt-<k>/ work-dir segment — the scripting knobs key on both.
-function cellIdentity(cwd) {
-  const parts = path.basename(cwd).split("__");
+function cellIdentity(cell = process.env.SKILL_EVAL_FAKE_CELL ?? "") {
+  const parts = path.basename(cell).split("__");
   const task = parts.length >= 4 ? parts[parts.length - 2] : null;
-  const m = /[\\/]attempt-(\d+)[\\/]/.exec(cwd + path.sep);
+  const m = /[\\/]attempt-(\d+)[\\/]/.exec(cell + path.sep);
   return { task, attempt: m ? Number(m[1]) : null };
 }
 
-function strongRules(cwd) {
-  const { task, attempt } = cellIdentity(cwd);
+function strongRules() {
+  const { task, attempt } = cellIdentity();
   if (task && task === process.env.SKILL_EVAL_FAKE_SOLVE_FAIL_TASK) return RULES.filter((r) => r !== "dedupe");
   if (task && task === process.env.SKILL_EVAL_FAKE_SOLVE_FLAKY_TASK) {
     const passAt = Number(process.env.SKILL_EVAL_FAKE_SOLVE_PASS_AT ?? 1);
@@ -99,10 +103,14 @@ function strongRules(cwd) {
 }
 
 function main() {
+  if (process.env.SKILL_EVAL_FAKE_OUTAGE && fs.existsSync(process.env.SKILL_EVAL_FAKE_OUTAGE)) {
+    emit({ type: "result", subtype: "success", is_error: true, terminal_reason: "api_error", api_error_status: 529, result: "API Error: 529 Overloaded" });
+    process.exit(1);
+  }
   const cwd = process.cwd();
   const isSkill = fs.existsSync(path.join(cwd, "skill"));
   const strong = argOf("--model") === (process.env.SKILL_EVAL_FAKE_STRONG_MODEL ?? "claude-opus-4-8");
-  const rules = strong ? strongRules(cwd) : isSkill ? readRules(cwd) : [];
+  const rules = strong ? strongRules() : isSkill ? readRules(cwd) : [];
 
   try {
     const inPath = path.join(cwd, "original.csv");

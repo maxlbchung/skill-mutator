@@ -46,3 +46,19 @@ test("no JSON anywhere → null (caller falls back to {summary:null,reasoning:nu
 test("a JSON array is not a result object → null", () => {
   assert.equal(extractResultJson('["not", "a", "result"]'), null);
 });
+
+test("a sentence after the JSON neither hangs nor loses the summary", () => {
+  assert.deepEqual(JSON.parse(extractResultJson(`${LINE}\n\nLet me know if you want more.`)), OBJ);
+  assert.equal(extractResultJson("{ not json"), null, "an unclosed brace at position 0 used to loop forever");
+});
+
+test("the last object with a summary wins over nested and later ones", () => {
+  const nested = { summary: "outer", reasoning: "r", details: { summary: "inner" } };
+  assert.equal(JSON.parse(extractResultJson(`${LINE}\n${JSON.stringify(nested)}\n{"note": 1}`)).summary, "outer");
+});
+
+test("malformed JSON still yields the summary: raw newline, bare quotes, a reply cut off", () => {
+  assert.deepEqual(JSON.parse(extractResultJson('{"summary": "line one\nline two", "reasoning": "why"}')), { summary: "line one line two", reasoning: "why" });
+  assert.deepEqual(JSON.parse(extractResultJson('{"summary": "say "stop" early", "reasoning": "it "helps""}')), { summary: 'say "stop" early', reasoning: 'it "helps"' });
+  assert.deepEqual(JSON.parse(extractResultJson('{"summary": "done", "reasoning": "because the')), { summary: "done", reasoning: "because the" });
+});

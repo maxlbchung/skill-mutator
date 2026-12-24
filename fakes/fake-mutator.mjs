@@ -13,6 +13,10 @@
 // so you see eval-driven keeps, a kept multi-file restructuring, cost-driven keeps, then a regression
 // rejected with a negative delta.
 //
+// Told that its previous try was a repeat (the briefing's "Make a materially different change"), it appends
+// a filler line instead, so the loop's duplicate retry yields a new genome. SKILL_EVAL_FAKE_REPEAT=1 makes
+// it repeat itself anyway. When the briefing asks for an "objective" field it adds one.
+//
 // SKILL_EVAL_FAKE_ORPHAN=1 additionally scripts the critic's fix-retry path: the first mutate creates
 // an UNREFERENCED notes.md (an orphan the reachability check must flag); the loop hands the complaint
 // back via --feedback and the fake then wires notes.md into SKILL.md's reference chain.
@@ -36,8 +40,11 @@ function args() {
   return { sub: a[0], flags };
 }
 
+let briefing = "";
+
 function emit(summary, reasoning) {
-  process.stdout.write(JSON.stringify({ summary, reasoning }) + "\n");
+  const objective = briefing.includes('"objective"') ? { objective: `fake objective behind: ${summary}` } : {};
+  process.stdout.write(JSON.stringify({ summary, reasoning, ...objective }) + "\n");
   process.exit(0);
 }
 
@@ -50,8 +57,9 @@ function readRules(dir) {
   }
 }
 
-function mutate({ out: outDir, ref, feedback }) {
+function mutate({ out: outDir, history, ref, feedback }) {
   const refs = ref == null ? [] : [].concat(ref);
+  try { briefing = fs.readFileSync(history, "utf-8"); } catch {}
 
   // Critic fix-retry (--feedback): the working dir IS our previous attempt. The only scripted
   // breakage is the env-gated orphan below — fix it by wiring notes.md into SKILL.md.
@@ -70,6 +78,11 @@ function mutate({ out: outDir, ref, feedback }) {
   if (process.env.SKILL_EVAL_FAKE_ORPHAN === "1" && !fs.existsSync(path.join(outDir, "notes.md"))) {
     fs.writeFileSync(path.join(outDir, "notes.md"), "# Notes\n\nEdge cases observed in the training data.\n");
     emit("add notes.md with training observations", "captures observations in a new file (deliberately left unreferenced to exercise the critic).");
+  }
+
+  if (briefing.includes("Make a materially different change") && process.env.SKILL_EVAL_FAKE_REPEAT !== "1") {
+    fs.appendFileSync(path.join(outDir, "SKILL.md"), `\n<!-- filler ${briefing.length} -->\n`);
+    emit("append a filler line (retry after a repeat)", "the previous try reproduced an existing skill; this one is new, if pointless.");
   }
 
   // v4 merge: if any --ref parents were supplied, adopt the UNION of the base's + every ref's rule
@@ -162,8 +175,8 @@ function mutate({ out: outDir, ref, feedback }) {
 function metaSkill({ history, out }) {
   let text = "";
   try { text = fs.readFileSync(history, "utf-8"); } catch {}
-  const kept = (text.match(/— KEPT/g) || []).length;
-  const rejected = (text.match(/— REJECTED/g) || []).length;
+  const kept = (text.match(/^## .*— (?:WIN|TIE|KEPT)/gm) || []).length;
+  const rejected = (text.match(/^## .*— REJECTED/gm) || []).length;
   fs.writeFileSync(
     out,
     `- so far ${kept} attempt(s) were KEPT and ${rejected} REJECTED on this suite.\n` +

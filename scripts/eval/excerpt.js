@@ -31,20 +31,46 @@ export const SOLVE_EXCERPT_MAX_CHARS = 6000;
 export const SOLVE_EVIDENCE_MAX_CHARS = 10000;
 
 // Cell files that are harness plumbing, not evidence (the transcript is summarized separately).
-const HARNESS_FILES = new Set(["stream.jsonl", "supervisor.log", "stderr.log", "eval.log", "result.json"]);
+const HARNESS_FILES = new Set(["stream.jsonl", "supervisor.log", "stderr.log", "eval.log", "result.json", ".done", ".failed", ".workspace"]);
 
 const clip = (s, n) => {
   const t = String(s).replace(/\s+/g, " ").trim();
   return t.length > n ? t.slice(0, n) + "…" : t;
 };
 
+// Per-item budgets of a trajectory line. `brief` is one flattened line each, for tail excerpts. `full` is
+// what the staged evidence uses: the 50k section budget was never the limit there, these were — the agent
+// wrote a program or ran a command and the mutator saw its first 200 characters on one line.
+const DETAIL = {
+  brief: { text: 400, input: 200, error: 300, output: 0, result: 400, lines: false },
+  full: { text: 1500, input: 1500, error: 800, output: 400, result: 1500, lines: true },
+};
+
+// Cut to n characters, saying how much is gone.
+const cut = (s, n) => { const t = String(s).trim(); return t.length > n ? `${t.slice(0, n)}… [+${t.length - n} chars]` : t; };
+
+// A tool call's input as the agent wrote it: `key: value` lines with real newlines, not escaped JSON. The
+// long values (file bodies, commands) come last and share what the short ones leave.
+function toolInput(input, n) {
+  const pairs = Object.entries(input ?? {}).map(([k, v]) => [k, typeof v === "string" ? v : JSON.stringify(v)]).sort((a, b) => a[1].length - b[1].length);
+  let left = n;
+  return pairs.map(([k, v]) => { const t = cut(v, Math.max(80, left)); left -= t.length; return t.includes("\n") ? `${k}:\n${t}` : `${k}: ${t}`; }).join("\n");
+}
+
+const toolResultText = (b) => typeof b.content === "string"
+  ? b.content
+  : Array.isArray(b.content) ? b.content.filter((x) => x?.type === "text").map((x) => x.text).join(" ") : "";
+
 // One stream.jsonl → a compact trajectory: assistant text, tool calls (name + clipped input), tool
-// ERRORS (successful tool output is bulky and low-signal), and the final result. `keepThinking`
+// errors, and the final result. `detail: "full"` (DETAIL) keeps newlines, longer items, and the start of
+// successful tool output — what the agent was looking at when it went wrong. `keepThinking`
 // additionally keeps the model's thinking blocks (clipped per block) — the reasoning is the whole
 // point of a solve-phase demonstration, and the contrast material in a failure excerpt. Overflow:
 // keeps the TAIL by default (failures materialize at the end of a trajectory), or head+tail with
 // elide: "middle" (a demonstration's approach sits at the START, its conclusion at the end).
-export function excerptStream(streamFile, { maxChars = EXCERPT_MAX_CHARS, keepThinking = false, thinkingClip = 800, elide = "tail" } = {}) {
+export function excerptStream(streamFile, { maxChars = EXCERPT_MAX_CHARS, keepThinking = false, thinkingClip = 800, elide = "tail", detail = "brief" } = {}) {
+  const d = DETAIL[detail];
+  const show = (s, n) => (d.lines ? cut(s, n) : clip(s, n));
   let raw;
   try { raw = fs.readFileSync(streamFile, "utf-8"); } catch { return null; }
   const lines = [];
@@ -55,20 +81,20 @@ export function excerptStream(streamFile, { maxChars = EXCERPT_MAX_CHARS, keepTh
     try { obj = JSON.parse(text); } catch { continue; }
     if (obj.type === "assistant" && Array.isArray(obj.message?.content)) {
       for (const b of obj.message.content) {
-        if (b.type === "text" && b.text?.trim()) lines.push(`[assistant] ${clip(b.text, 400)}`);
-        else if (keepThinking && b.type === "thinking" && b.thinking?.trim()) lines.push(`[thinking] ${clip(b.thinking, thinkingClip)}`);
-        else if (b.type === "tool_use") lines.push(`[tool] ${b.name ?? "?"} ${clip(JSON.stringify(b.input ?? {}), 200)}`);
+        if (b.type === "text" && b.text?.trim()) lines.push(`[assistant] ${show(b.text, d.text)}`);
+        else if (keepThinking && b.type === "thinking" && b.thinking?.trim()) lines.push(`[thinking] ${show(b.thinking, thinkingClip)}`);
+        else if (b.type === "tool_use") lines.push(`[tool] ${b.name ?? "?"} ${d.lines ? toolInput(b.input, d.input) : clip(JSON.stringify(b.input ?? {}), d.input)}`);
       }
     } else if (obj.type === "user" && Array.isArray(obj.message?.content)) {
       for (const b of obj.message.content) {
-        if (b.type !== "tool_result" || !b.is_error) continue;
-        const t = typeof b.content === "string"
-          ? b.content
-          : Array.isArray(b.content) ? b.content.filter((x) => x?.type === "text").map((x) => x.text).join(" ") : "";
-        if (t.trim()) lines.push(`[tool error] ${clip(t, 300)}`);
+        if (b.type !== "tool_result") continue;
+        const t = toolResultText(b);
+        if (!t.trim()) continue;
+        if (b.is_error) lines.push(`[tool error] ${show(t, d.error)}`);
+        else if (d.output) lines.push(`[tool output] ${show(t, d.output)}`);
       }
     } else if (obj.type === "result" && typeof obj.result === "string" && obj.result.trim()) {
-      lines.push(`[result] ${clip(obj.result, 400)}`);
+      lines.push(`[result] ${show(obj.result, d.result)}`);
     }
   }
   if (!lines.length) return null;
@@ -153,21 +179,36 @@ function graderVerdict(cellDir) {
   } catch { return null; }
 }
 
-// Assemble ONE cell's evidence blob: what the agent was asked, the task files it saw, what it
+// cells.outcome in the mutator's terms, or null for a cell that ended normally. First in the blob: a run
+// that was cut off reads very differently from one that finished and was wrong.
+const OUTCOMES = [
+  [/^max-turns/, "The agent RAN OUT OF TURNS and was stopped mid-work. What it had written by then was graded as is."],
+  [/^tool-hang: ?(.*)/, "The run was KILLED: its last tool call ($1) ran on with no output until the time limit. What was on disk by then was graded as is."],
+  [/^context-overflow/, "The run was STOPPED: the conversation outgrew the model's context window. What was on disk by then was graded as is."],
+  [/^grader-crash: ?(.*)/s, "The deliverable CRASHED THE GRADER, so it scored 0 ($1). It is malformed in some way the grader could not read."],
+  [/^infra-/, "This run was lost to the environment, not to the skill, and has no score. Ignore it as evidence."],
+];
+function outcomeNote(outcome) {
+  for (const [rx, note] of OUTCOMES) { const m = rx.exec(outcome ?? ""); if (m) return note.replace("$1", () => m[1] ?? ""); }
+  return null;
+}
+
+// Assemble ONE cell's evidence blob: how it ended if not normally, what the agent was asked, the task files it saw, what it
 // delivered, how the grader judged it, and how the rollout went. Every section is best-effort — a
 // cell with only a transcript still yields trajectory-only evidence. trajectoryMaxChars/maxChars/
-// elide size the trajectory section and whole blob: tail-clipped at the defaults, full-capture
+// elide/detail size the trajectory section and whole blob: tail-clipped at the defaults, full-capture
 // (FULL_* + middle elide) for captureExcerpts.
-export function buildEvidence({ cellDir, promptFile, keepThinking = false, trajectoryMaxChars = EXCERPT_MAX_CHARS, maxChars = EVIDENCE_MAX_CHARS, elide = "tail" }) {
+export function buildEvidence({ cellDir, promptFile, keepThinking = false, trajectoryMaxChars = EXCERPT_MAX_CHARS, maxChars = EVIDENCE_MAX_CHARS, elide = "tail", detail = "brief", outcome = null }) {
   const S = [];
   const push = (title, body) => { if (body && String(body).trim()) S.push(`═══ ${title} ═══\n${String(body).trim()}`); };
+  push("HOW THIS RUN ENDED", outcomeNote(outcome));
   push("task given to the agent", taskBlock(promptFile, 1200));
   push("task files in the cell workspace", filesSection(cellDir, {
     cap: 3600, perFile: 2000, topLevelOnly: true, skip: (n) => HARNESS_FILES.has(n),
   }));
   push("agent's deliverable (output/)", filesSection(path.join(cellDir, "output"), { cap: 3000, perFile: 2400 }));
   push("grader result", graderVerdict(cellDir));
-  push("trajectory (how the rollout went)", excerptStream(path.join(cellDir, "stream.jsonl"), { keepThinking, maxChars: trajectoryMaxChars, elide }));
+  push("trajectory (how the rollout went)", excerptStream(path.join(cellDir, "stream.jsonl"), { keepThinking, maxChars: trajectoryMaxChars, elide, detail }));
   if (!S.length) return null;
   const out = S.join("\n\n");
   return out.length > maxChars ? out.slice(0, maxChars) + "…" : out;
@@ -195,14 +236,19 @@ export function buildSolveEvidence({ cellDir, promptFile }) {
 // At eval-end (cells settled, artifacts not yet pruned): persist an evidence blob for EVERY skill
 // cell — all tasks, all replicates, any status (a failed/crashed cell's partial artifacts are
 // evidence too, especially for cost blowups). Each blob carries the complete compacted trajectory,
-// FULL_*-budgeted and middle-elided. Capture must never fail the round, so each cell is best-effort.
+// FULL_*-budgeted and middle-elided. Capture must never fail the round, so each cell is best-effort. A
+// cell with no transcript on disk is skipped: when a partial evaluation is resumed, its earlier cells were
+// already captured and pruned, and capturing the empty dir again replaced their evidence with a stub.
 export function captureExcerpts(db, evalId, { workDir, model, replicates }) {
   const width = replicateWidth(replicates);
   for (const c of db.cellsFor(evalId)) {
     if (c.condition !== "skill") continue;
     const dir = path.join(workDir, "cells", cellDirName({ model, condition: "skill", task: c.task, replicate: c.replicate }, width));
+    if (!fs.existsSync(path.join(dir, "stream.jsonl"))) continue;
     try {
       const ex = buildEvidence({
+        outcome: c.outcome,
+        detail: "full",
         cellDir: dir,
         promptFile: path.join(workDir, "prompts", c.task, "skill.md"),
         keepThinking: true,

@@ -145,7 +145,11 @@ full in the DB) rather than incrementally editing the summary.
    rounds accumulate. The pool is rebuilt from the DB each round (no incremental state — a resume
    reconstructs it identically; only complete val evals under the current cache fingerprint enter).
    Incumbent re-rolling is NOT implemented (evals are cached by identity; would need a
-   force-fresh-eval seam).
+   force-fresh-eval seam). **December 2026:** the MAD estimate is gone (most tasks tie exactly, so it
+   collapsed toward 0 and, in simulation, rejected about 40% of no-effect edits). SE now uses the sample variance of
+   the candidate's own deltas, pooled with the median earlier variance once there are 3; verdicts are
+   WIN / TIE (kept) / LOSS; a candidate decisively worse than the best kept skill is rejected; and the
+   champion is the best kept skill on validation, no longer the last one kept.
 3. **Meta skill** (§3) — small, high leverage, and the enabler for parallel strategies.
    **DONE**: every `metaSkillEvery` rounds (`--meta-skill-every`, default off) the mutator-model agent
    rebuilds the FULL attempt log (from scratch, per the fossilization mitigation) into

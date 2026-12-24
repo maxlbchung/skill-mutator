@@ -41,7 +41,8 @@ for the full launcher.
 ---
 
 Improves a skill by evolving it against a task suite. A single agent makes one change at a time; each
-change is evaluated and **kept only if it raises a composite score**, otherwise discarded. The default
+change is evaluated and **kept unless it makes a composite score decisively worse** (scores are noisy,
+so a statistical tie is kept but labelled a tie, never a win), otherwise discarded. The default
 strategy is a greedy hill-climb with a memory of every attempt; two more search topologies are
 selectable per run (see [Mutation strategies](#mutation-strategies)).
 
@@ -50,8 +51,10 @@ round 0 : evaluate the seed skill (its cost/steps set the score's normalization 
 round r : ONE agent — seeing the full change history — makes ONE change -> a candidate skill
           -> reject if it breaks a reference (cheap, no eval)
           -> else evaluate it and compute the composite score
-          -> KEEP iff the composite improved; else REJECT (log the negative delta, discard the change)
-          -> the next round mutates the LAST KEPT skill again
+          -> WIN or TIE: keep it, and the next round mutates it
+          -> LOSS (decisively worse than the incumbent, or than the best skill kept so far):
+             reject it, log the delta, and the next round mutates the LAST KEPT skill again
+end     : the CHAMPION is the kept skill with the best validation composite
 ```
 
 The **composite score** ranks skills by what you care about, in priority order:
@@ -73,11 +76,26 @@ and what is kept**.
 
 ### `greedy` — hill-climb (default)
 
-One candidate per round, always rooted at the incumbent; keep unless the composite falls below the
-lenient noise gate (`minImprovement − t·SE` — SE is a robust noise estimate pooled across the run's
-rounds, `t` the Student-t quantile for `gateZ` at the pooled df, so the band starts wide and
-converges to `gateZ·SE`; statistical ties are kept, only decisive losses rejected). Cheapest strategy (1 mutate + 1 evaluate per round); the lenient gate lets it drift
-across score plateaus instead of getting stuck, at the cost of strict monotonicity.
+One candidate per round, always rooted at the incumbent, judged by the lenient noise gate
+(`strategies/gate.js`). The candidate and the incumbent are compared task by task on the validation
+suite; the mean paired Δcomposite is read against a band of `t·SE` around `minImprovement`:
+
+| verdict | when | outcome |
+| --- | --- | --- |
+| WIN | Δ above the band | kept |
+| TIE | Δ inside the band (edges included) | kept, and logged as a tie: no evidence that the edit helped |
+| LOSS | Δ below the band | rejected |
+
+SE is the spread of the candidate's own per-task deltas over √(tasks), steadied, once the run holds
+three earlier comparisons, by the median spread of those (so one blowup round cannot widen every later
+band). `t` is the Student-t quantile for `gateZ`, wide while there is little data and converging to
+`gateZ`.
+
+Keeping ties lets the search cross score plateaus instead of getting stuck, but a chain of ties can also
+drift downhill. Two things contain that: a candidate decisively worse than the **best skill kept so
+far** is rejected even if it ties the current incumbent, and the run's **champion** (what is reported,
+tested and marked in the dashboard) is the kept skill with the best validation composite, not the last
+one kept. Cheapest strategy (1 mutate + 1 evaluate per round).
 
 ```
 round:      1          2          3
@@ -105,7 +123,7 @@ different" exploration is the `population` strategy's job.)
               ┌────►│ C1a  │ 0.61
               │     └──────┘
  ┌─────────┐  │     ┌──────┐   best = C1b (0.72)
- │incumbent│──┼────►│ C1b  │ 0.72 ──► Δ > minImp − z·SE? KEEP C1b
+ │incumbent│──┼────►│ C1b  │ 0.72 ──► gate: WIN or TIE? KEEP C1b
  └─────────┘  │     └──────┘          C1a, C1c logged as REJECTED siblings
               │     ┌──────┐
               └────►│ C1c  │ 0.58   (C1a set the round objective; C1b, C1c re-implemented it)
@@ -121,7 +139,9 @@ candidates (default 2): parents are drawn by rank-weighted selection, and each c
 two-parent crossover with probability `crossoverRate` (default 0.5), else a single-parent mutate.
 Scored children are inserted into the pool, the pool is truncated back to N by evicting the worst,
 and the pool leader becomes the incumbent. "Kept" here means *survived truncation*, not *beat the
-incumbent* — the pool holds diverse lineages. The pool is snapshotted per generation
+incumbent* — the pool holds diverse lineages. Each child's logged deltas and WIN/TIE/LOSS verdict compare
+it with **its own parent**, so an edit that improved a mid-pool parent reads as an improvement even when
+the child ranks below the leader. The pool is snapshotted per generation
 (`attempts.pool_snapshot`) so a resumed run rehydrates it without re-scoring.
 
 ```
@@ -142,8 +162,8 @@ Options: `{"pool": 4, "children": 2, "crossoverRate": 0.5}`.
 
 | strategy       | mutates/round    | validation evals | train evals                  | keeps                                                       |
 | -------------- | ---------------- | ---------------- | ---------------------------- | ----------------------------------------------------------- |
-| `greedy`     | 1                | 1                | 0 or 1                       | candidate unless Δ composite ≤`minImprovement − t·SE` |
-| `branching`  | K (`width`)    | K                | 0 or 1                       | best sibling unless it fails the gate                       |
+| `greedy`     | 1                | 1                | 0 or 1                       | candidate unless the gate reads LOSS                        |
+| `branching`  | K (`width`)    | K                | 0 or 1                       | best sibling unless the gate reads LOSS                     |
 | `population` | M (`children`) | M                | pool-surviving children only | children surviving pool truncation; incumbent = pool leader |
 
 Strategies that merge (population's cross-children) hand the mutator extra parents via
@@ -178,7 +198,8 @@ scripts/
   score.js              the composite score (eval / cost / steps) over a genome evaluation's skill cells
   genome.js             content-addressed immutable genome store (hashTree(genome) == skillHash)
   mutate.js             the single-agent mutate call (routed through the sandbox launcher)
-  critic.js             deterministic reference-integrity guard (pre-eval, no LLM)
+  critic.js             deterministic structure guard (pre-eval, no LLM): broken pointers, unparseable files …
+  memo-guard.js         advisory: did this edit copy text out of a training task?
   loop.js               the round driver (entry point): plan -> mutate -> evaluate -> score -> integrate
   strategies/           the search topologies: greedy.js · branching.js · population.js
   server.js             the dashboard server (zero-dep HTTP + JSON API over mutator.db)
@@ -228,8 +249,8 @@ node run.mjs --real --skill-dir <your-skill> --suite <train-suite> --val <val-su
 
 `--real` uses the real `claude` to build cells and `agents/claude-mutator.mjs` to make edits. Everything
 after the launcher flags passes through to the loop. Re-running **resumes** — the run, history, and
-genome lineage all live in `mutator.db`; the incumbent is the strategy's current champion; already-evaluated
-genomes are reused only when the full evaluation contract matches (suite-content hash, evaluator
+genome lineage all live in `mutator.db`; the search continues from the last kept skill (the pool leader
+on `population`); already-evaluated genomes are reused only when the full evaluation contract matches (suite-content hash, evaluator
 protocol, model, replicates, max turns, build-agent implementation, and build watchdog settings).
 A crash mid-evaluation re-runs only the unfinished cells.
 
@@ -285,7 +306,7 @@ From `config.json`, overridable per run with the matching flag.
 | `score.wCost`          | —                           | weight on cost (relative to the seed's cost)                                                                                                                                                                                                                                                                                                               | bigger = more pressure to make the skill cheaper. 0.1 ≈ "a 50% cost cut is worth +0.05 eval"                                                                                                  |
 | `score.wSteps`         | —                           | weight on step count                                                                                                                                                                                                                                                                                                                                       | keep ≪ wCost; a minor tie-breaker                                                                                                                                                             |
 | `score.minImprovement` | `--min-improvement`        | the center of the KEEP gate's noise band                                                                                                                                                                                                                                                                                                                   | a hand-set floor; usually leave at 0 and let`gateZ` set the band width from observed noise                                                                                                   |
-| `score.gateZ`          | `--gate-z`                 | noise calibration of the lenient KEEP gate: a change is kept unless it falls below`minImprovement − t·SE` where SE comes from the **paired per-task deltas** vs the incumbent, pooled robustly (MAD) across the run's rounds, and `t` is the Student-t quantile for `gateZ` at the pooled df (wide early, → `gateZ` as rounds accumulate) | 1.0 (default) keeps anything within ~1 standard error of the incumbent (statistical ties drift forward); 0 restores the raw`minImprovement` gate                                             |
+| `score.gateZ`          | `--gate-z`                 | noise calibration of the lenient KEEP gate: a change is kept unless it falls below`minImprovement − t·SE` where SE comes from the **paired per-task deltas** vs the incumbent (their sample variance, pooled with the median variance of earlier rounds once there are three), and `t` is the Student-t quantile for `gateZ` at the pooled df (wide early, → `gateZ` as rounds accumulate). The same band separates WIN from TIE and guards against drifting below the best kept skill | 1.0 (default) keeps anything within ~1 standard error of the incumbent, labelled a tie; about 1 in 6 edits with no effect still reads as a loss, and 1 in 6 as a win. 0 restores the raw`minImprovement` gate                                             |
 | `metaSkillEvery`       | `--meta-skill-every`       | every N rounds, rebuild the run's**meta skill** — cross-round lessons from the full attempt log, prepended to the mutator briefing (unrelated to the solve-phase distillation)                                                                                                                                                                      | 0 (default) = off; 4–6 is a good cadence — one cheap mutator-model call per N rounds, most valuable for branching/population runs where siblings share no other memory                       |
 | `solve`                | `--solve` / `--no-solve` | the one-time**solve phase**: before round 0 the MUTATOR model solves every train task itself, bare (no skill), graded by the same graders; the retained thinking-preserving transcripts ride every briefing as **expert demonstrations** the mutator distills into the skill                                                                   | auto (default): ON for`--real` runs, off for fakes. Costs `#tasks × attempts-used` mutator-model cells, once per run; not part of the run id, so it can be turned on over an existing run |
 | `solveAttempts`        | `--solve-attempts`         | total solve passes per task (imperfect tasks retry; solved tasks are skipped)                                                                                                                                                                                                                                                                              | 3 (default); raise for flaky/hard suites                                                                                                                                                       |
@@ -299,10 +320,16 @@ validation *scalar* Δcomposite and diff, but have no train metrics because that
 
 `--holdout` (optional) names the run's default **test suite — the loop never evaluates it**. Testing
 is on-demand: once you're done mutating, pick a suite on the dashboard and click **▶ Run test** (or
-`node run.mjs --test-run <runId> --suite <name>`) to measure the CURRENT champion on it. Each click
-appends an entry to the run's **test timeline** (under the mutation timeline); re-test after adding
-rounds and the new measurement is appended — the same champion+suite cache-hits its evaluation, so a
-repeat click costs nothing. Test results never gate or steer the search — a held-out set you optimize
+`node run.mjs --test-run <runId> --suite <name>`) to measure the run's
+champion lineage on it: every skill that was the best kept one at some round, from the seed to the
+current champion. Each measurement appends an entry to the run's **test timeline**
+(under the mutation timeline). Points already measured are skipped, so a repeat click costs nothing and a
+re-test after more rounds buys only the new champions; a point counts as measured only while the suite,
+the evaluator and the agent are unchanged, so editing a test suite re-measures the lineage. The run's
+closing "champion vs seed" gain is selected on the validation data it is computed from and therefore
+optimistic; the test suite is the unbiased number.
+
+Test results never gate or steer the search — a held-out set you optimize
 against just becomes a second training set — and testing never runs in parallel with mutating. A wide
 train-vs-test gap is your signal that the suite is too narrow / the gain didn't transfer.
 
@@ -322,6 +349,29 @@ A **suite** is a directory of tasks with one shared grader. Each evaluation runs
 copy of the skill, the build agent runs the task prompt, and the grader scores the result per test.
 The composite score averages over all completed cells (`scripts/eval/`, stateless; results cached by
 genome hash — the same skill+suite is never paid for twice).
+
+**What counts against a skill, and what doesn't.** Each cell records how it ended (`cells.outcome`):
+
+| how the cell ended | what happens |
+| --- | --- |
+| finished; ran out of turns; a tool call hung until the time limit; outgrew the context window | graded on whatever is in `output/` |
+| the output crashes the grader, twice | scores 0 — provided the grader works for that task otherwise |
+| API error, usage limit, agent or provision hook wouldn't start, broken grader | no score; re-run once, then left for the next launch to resume |
+
+An evaluation is refused, not averaged over the survivors, when fewer than `minEvalCompleteness` of its
+**skill** cells have a score, when some task has none, or when more than 20% of its cells crashed the
+grader. If the environment is to blame the run **stops**, and relaunching the same command continues the
+same round with the same candidate; otherwise only that candidate is rejected. Editing a suite, or updating
+the Claude CLI, while a run is using it also stops the run. Scores from before and after such a change can't
+be compared, so relaunching then starts a new run from the seed (undo the change to continue the old one).
+
+**What the build agent can see.** It works in an anonymous temp directory (moved into
+`<data-dir>/evals/…` after grading), so its path names neither this repo nor the suite, split or condition.
+It is started without your own Claude Code setup: no settings files, hooks, MCP servers, `CLAUDE.md`, memory
+or git status, and without environment variables that change behaviour, such as an effort level. Credentials
+and provider variables are passed through. If your authentication lives in user settings (e.g. an
+`apiKeyHelper`), set `SKILL_EVAL_SETTING_SOURCES=user`: your user settings then apply to every cell, and
+its evaluations are cached separately. See `scripts/agent-env.js`.
 
 Suites play exactly three roles — the **three-way split** is the only supported layout (train and
 validation are both required and must be different suites; the loop refuses to start otherwise) — and
@@ -349,6 +399,13 @@ my-suite/
   `inputs` are fixture files copied in; `required` are output files the grader expects.
 - The grader must be **deterministic** and never read the skill — it sees only the cell's outputs.
   Keep the answer key inside the suite dir (it is never copied into cells).
+- The grader is run as `<runner> <task-id> <cell-dir> <result-path>` and writes
+  `{"schemaVersion":1,"tests":[{"name","score"}]}` to `<result-path>` (which is outside the cell dir). It
+  must tell apart:
+  - **a bad deliverable** (missing, malformed, crashing): write a result with the task's usual test names
+    at score 0. A crash instead costs a re-grade and loses the per-test detail;
+  - **its own fault** (missing answer key, fixture or interpreter): **exit with code 3** and write nothing.
+    Those cells get no score and the run stops, rather than blaming the skill.
 - Register the suite in `config.json` under `suites: {"<name>": "<path>"}` (or pass the path
   directly to `--suite`/`--holdout`). Working examples: `demo/suites/clean-train` (minimal),
   `skills/livecodebench/eval/lcb-*` (public-benchmark splits).
@@ -401,20 +458,42 @@ The mutator agent is handed a small briefing (rendered from the `attempts` table
 run**) that holds only the always-needed anchors: the objective, the run's formula and gate, the
 incumbent's eval/cost/steps/composite, a **per-task score table** (worst composite first — failing
 tests and per-task cost/steps alike), the run's **meta skill** (when `metaSkillEvery` is on), and the
-**last 5 attempts** (verdict, summary, train deltas, validation deltas). Everything bulkier is staged
+**last 5 rounds** (every sibling: verdict, summary, train and validation deltas vs its own parent). Tasks
+show each replicate's score, so a flaky task reads differently from one that always fails; cost and steps
+are shown relative to the seed, with what they contribute to the composite. Everything bulkier is staged
 read-only beside its working directory and pulled on demand:
 
 - `../evidence/current/` — every rollout of the incumbent (all tasks and replicates, passing tasks
-  included), as full compacted trajectories captured before artifact pruning
+  included), as full compacted trajectories captured before artifact pruning; `INDEX.md` lists every
+  task's scores with its files
 - `../evidence/attempts/round-K/` — the rollouts of each trained past attempt
 - `../history/ledger.md` + `../history/round-K.diff` — every attempt and its actual file diff vs its
   parent from the genome store, so a rejected change can't be silently re-tried under a different
-  description
+  description; a crossover also gets `parent-2-vs-parent-1.diff`
 - `../tasks/` — the full train task statements
 - `../solve/` — the mutator model's own graded demonstrations (when the solve phase is on)
 
 It never sees the database itself (a one-way, orchestrator-curated projection — a contamination
-boundary). It makes one change and returns `{summary, reasoning}`, both recorded in the history.
+boundary), and nothing about a validation or test task (`test/leakage.test.mjs`). It makes one change and
+returns `{summary, reasoning}`, both recorded in the history.
+
+**What it may touch.** The mutator may read its own container and write only the skill copy; every other
+read, write and shell command is refused by the CLI's permission rules, and your own Claude Code setup is
+left out as for the build agent. If the CLI refuses edits to the skill itself, the round fails with a note
+saying so. `SKILL_EVAL_MUTATOR_PERMISSIONS=bypass` restores the unrestricted mode; the agent can then reach
+everything you can, including the validation and test suites. The setting is part of a run's identity.
+
+**What happens to its edit before scoring.**
+- The frontmatter (name, description) goes back to the parent's: only the body reaches the build agent, so
+  a changed description would create a new skill with the same score. The `--scratch` authoring round keeps
+  the description it writes.
+- `critic.js` rejects what can only waste an eval; the mutator gets one chance to repair it. Problems the
+  parent already had are not held against it.
+- An edit that reproduces an earlier skill of the run byte for byte gets one retry, then is recorded as
+  `duplicate of round K` and not scored again.
+- `memo-guard.js` adds "possible copied training text" to the attempt's note when added lines repeat text
+  found in a single training task. It never rejects.
+- A session stopped by the turn limit still counts if it left a changed, structurally valid skill.
 
 ## Platform
 

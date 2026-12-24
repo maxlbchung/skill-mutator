@@ -1,9 +1,10 @@
-// Zero-dep unified diff over two genome trees — the briefing's "what did this attempt actually
+// Which files differ between two genome trees, and a zero-dep unified diff over two genome trees — the briefing's "what did this attempt actually
 // change" evidence. The change history used to carry only the mutator's self-reported {summary,
 // reasoning}, so two semantically identical changes with different summaries could both be tried;
 // the diff makes "do NOT repeat a REJECTED change" enforceable. Line-based LCS (files are small
 // skill md/json), with guards for binary / oversized files.
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -18,6 +19,17 @@ function walkFiles(dir, base = dir, acc = []) {
     else if (e.isFile()) acc.push(path.relative(base, full).split(path.sep).join("/"));
   }
   return acc;
+}
+
+// Map of rel path -> content hash for a whole tree, so "what changed" can be asked before and after an
+// agent has edited it in place.
+export function treeDigest(dir) {
+  return new Map(walkFiles(dir).map((rel) => [rel, crypto.createHash("sha1").update(fs.readFileSync(path.join(dir, rel))).digest("hex")]));
+}
+
+// Sorted rels added, removed or modified between two digests.
+export function changedFiles(before, after) {
+  return [...new Set([...before.keys(), ...after.keys()])].filter((rel) => before.get(rel) !== after.get(rel)).sort();
 }
 
 function readText(file) {
@@ -55,6 +67,11 @@ function lineOps(a, b) {
   while (i < n) ops.push({ type: "del", line: a[i++] });
   while (j < m) ops.push({ type: "add", line: b[j++] });
   return ops;
+}
+
+// Map of rel path -> text for every text file of a tree.
+export function treeTexts(dir) {
+  return new Map(walkFiles(dir).map((rel) => [rel, readText(path.join(dir, rel))]).filter(([, text]) => text != null));
 }
 
 // Unified diff body of two texts (hunks with @@ headers, `context` lines of context). "" if equal.

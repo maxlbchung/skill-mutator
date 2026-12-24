@@ -48,6 +48,21 @@ test("excerptStream keeps assistant text, tool calls, tool errors, and the resul
   assert.ok(!ex.includes("[thinking]")); // stripped by default
 });
 
+test("detail: full shows what was written and seen, with newlines, and says how much it cut", () => {
+  const file = path.join(tmp(), "stream.jsonl");
+  const program = `import csv\n${"x = 1\n".repeat(20)}print("end")`;
+  writeStream(file, [
+    { type: "assistant", message: { id: "m1", content: [{ type: "tool_use", id: "a", name: "Write", input: { content: program, file_path: "run.py" } }] } },
+    { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "a", content: "y".repeat(5000) }] } },
+  ]);
+  const full = excerptStream(file, { detail: "full" });
+  assert.ok(full.includes(`[tool] Write file_path: run.py\ncontent:\n${program}`), full);
+  assert.match(full, /\[tool output\] y{400}… \[\+4600 chars\]/);
+  const brief = excerptStream(file);
+  assert.ok(!brief.includes("[tool output]"));
+  assert.ok(!brief.includes('print("end")'));
+});
+
 test("excerptStream keepThinking preserves thinking blocks, clipped per block", () => {
   const dir = tmp();
   const file = path.join(dir, "stream.jsonl");

@@ -24,6 +24,16 @@ test("an orphaned python running solution.py (relative cmdline, dead parent) is 
   assert.deepEqual(victims.map((p) => [p.pid, p.reason]), [[20, "orphaned"]]);
 });
 
+test("an orphan is attributable by its agent's temp workspace, whatever the script is called", () => {
+  const cmds = [
+    `python.exe C:\\Users\\me\\AppData\\Local\\Temp\\work-Ab12Cd\\project\\output\\run.py`,
+    `python.exe C:/Users/me/AppData/Local/Temp/work-Ab12Cd/project/run.py`,
+    `python.exe C:\\code\\work-notes\\project\\run.py`, // someone's own
+    `python.exe C:\\code\\work-Ab12Cd\\project-x\\run.py`,
+  ];
+  assert.deepEqual(pickVictims(cmds.map((c, i) => proc(20 + i, 555, "python.exe", c))).map((p) => p.pid), [20, 21]);
+});
+
 test("a modest python with a LIVE parent is never picked (in-flight builds and graders)", () => {
   const procs = [
     proc(30, 1, "node.exe", "node supervisor.js --cell-dir X", { started: T0 - 10 }),

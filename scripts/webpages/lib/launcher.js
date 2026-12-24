@@ -191,8 +191,8 @@ export function openLaunchDrawer(ctx) {
   };
   const fb = formulaBuilder({ initial: defaultFormula });
   const minImp = el("input", { type: "number", step: "0.001", value: String(score.minImprovement ?? 0) });
-  // Noise-calibrated lenient KEEP gate (pipeline §2): the mean PAIRED per-task composite delta must
-  // clear minImprovement − z · SE of the paired deltas — ties kept, only decisive losses rejected.
+  // Noise-calibrated lenient KEEP gate (pipeline §2): the mean PAIRED per-task composite delta against a
+  // band of ±t·SE around minImprovement — WIN above, TIE inside (kept), LOSS below (rejected).
   // 0 disables (raw minImprovement gate).
   const gateZ = el("input", { type: "number", min: "0", step: "0.1", value: String(score.gateZ ?? 1) });
   const maxTurns = el("input", { type: "number", min: "1", max: "200", value: String(cfg.maxTurns ?? 50) });
@@ -293,8 +293,8 @@ export function openLaunchDrawer(ctx) {
     helpIcon("The composite objective. Each row is coefficient × metric (optionally normalized to the seed skill's value); a candidate's Δcomposite drives the KEEP/REJECT gate."));
   const gateBlock = el("div", {},
     el("div", { class: "lf-row2" },
-      field("min improvement", minImp, "A change is kept only if the mean paired Δcomposite clears this threshold."),
-      field("noise gate (z)", gateZ, "Widen the keep band by t·SE of the paired per-task deltas — statistical ties are kept. SE is pooled across the run's rounds (robust to blowup tasks) and t is the Student-t quantile for z at the pooled df: wider in early rounds, converging to z as evidence accumulates. z = 0 disables the noise band (raw min-improvement gate).")));
+      field("min improvement", minImp, "The center of the gate's noise band: how much a change must gain over the skill it was built on. With the noise gate on, a change is rejected only when its mean paired Δcomposite falls below the whole band; with z = 0 it must exceed this value."),
+      field("noise gate (z)", gateZ, "The width of the noise band, ±t·SE of the paired per-task deltas. Above the band is a WIN, inside it a TIE (kept, but no evidence the edit helped), below it a LOSS (rejected). A change decisively worse than the best skill kept so far is rejected too. SE is the spread of the change's own deltas, pooled with the median spread of earlier rounds once there are three; t is the Student-t quantile for z: wider in early rounds, converging to z. z = 0 disables the band (raw min-improvement gate).")));
   const advanced = el("details", { class: "lf-advanced" },
     el("summary", {}, "Advanced — score formula & execution"),
     el("div", { class: "lf-reveal", style: "margin-top:.7rem" },
@@ -383,7 +383,7 @@ export function openLaunchDrawer(ctx) {
         field("training suite", suiteSel, "Auto-run every round — the mutator's evidence and the headline score curve. Drawn from the selected skill's eval/ folder."),
         field("validation suite", valSel, "Auto-run every round for ranking and the KEEP/REJECT gate. Must be a different suite from training (e.g. an eval/ suite with split: val).")),
       el("div", { class: "lf-row2" },
-        field("mutation mode", modeSel, "The search topology. Greedy: one change per round, kept only if the composite improves. Branching: K attempts at one objective, keep the best. Population: a lightweight GA pool."),
+        field("mutation mode", modeSel, "The search topology. Greedy: one change per round, kept unless the composite gets decisively worse. Branching: K attempts at one objective, keep the best. Population: a lightweight GA pool."),
         el("div", { class: "lf-field" }, el("span", { class: "lf-label" }, " "), modeHint)),
       modeSettings),
   ];

@@ -5,7 +5,7 @@
 // the incumbent's worst failures, absent entirely when solve is off.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { renderForAgent } from "../scripts/loop.js";
+import { renderForAgent, renderHistoryForMeta } from "../scripts/loop.js";
 
 const MODELS = ["claude-haiku-4-5-20251001"];
 const incumbent = { round: 2, scores: { eval: 0.7, cost: 0.1, steps: 0.05, composite: 0.68 } };
@@ -48,10 +48,11 @@ test("no solve → no demonstrations section; wording markers hold", () => {
   assert.ok(!out.includes("Expert demonstrations"));
   // objective carries the distillation frame
   assert.match(out, /DISTILL a working solving method/);
-  // tail carries the file-authority + reachability + reserved-name contract
+  // tail carries the file authority; the structural rules themselves are in the prompt around the briefing
+  // (claude-mutator.mjs) and the guide, so it only points at them
   assert.match(out, /EDIT files, ADD new files, DELETE files/);
-  assert.match(out, /reachable from SKILL\.md through a chain of references/);
-  assert.match(out, /`eval`, `skill-building`, `\.git`, or `node_modules`/);
+  assert.match(out, /The hard rules above are checked deterministically/);
+  assert.match(out, /Leave SKILL\.md's frontmatter alone/);
 });
 
 test("validation-gate steer prefers transferable method over memorized answers", () => {
@@ -130,9 +131,9 @@ test("failure evidence ranks by composite: full-score-but-expensive tasks render
   ];
   const out = renderForAgent([], incumbent, {}, MODELS, { failures: scored, formula });
   assert.match(out, /# Incumbent failure evidence \(training suite, worst composite first\)/);
-  assert.match(out, /A task can lose composite by failing tests or by costing too much even at full marks:/);
-  assert.match(out, /- task t7: composite 0\.5500, eval 1\.0000, cost 0\.3100, steps 9\.0000 — all tests pass/);
-  assert.match(out, /- task t3: composite 0\.5800, eval 0\.6000, cost 0\.1000, steps 4\.0000 — failing tests: solved 0\.6000/);
+  assert.match(out, /A task can lose composite by failing tests or by costing too much even at full marks\./);
+  assert.match(out, /- task t7: composite 0\.550 · eval 1 · cost \$0\.310 · steps 9 · all tests pass/);
+  assert.match(out, /- task t3: composite 0\.580 · eval 0\.6 · cost \$0\.100 · steps 4 · failing: solved 0\.6/);
   // renderer preserves the given (composite) order — the expensive full-score task leads
   assert.ok(out.indexOf("- task t7:") < out.indexOf("- task t3:"));
   // full-score tasks live in the per-task table only now — no separate success-evidence block
@@ -144,21 +145,21 @@ test("all-passing evidence renders the per-task table plainly — no special red
     { task: "t1", mean: 1, scores: { eval: 1, cost: 0.2, steps: 7, composite: 0.7 }, failing: [], passing: [{ name: "solved", mean: 1 }], excerpt: null },
   ];
   const out = renderForAgent([], incumbent, {}, MODELS, { failures: perfect });
-  assert.match(out, /- task t1: composite 0\.7000, eval 1\.0000 — all tests pass/);
+  assert.match(out, /- task t1: composite 0\.700 · eval 1 · all tests pass/);
   assert.ok(!out.includes("full marks —"), "the dead full-marks redirect line is gone");
 });
 
 test("failures without per-task scores (legacy shape) still render eval + failing tests", () => {
   const out = renderForAgent([], incumbent, {}, MODELS, { failures });
-  assert.match(out, /- task t2: eval 0\.2000 — failing tests: solved 0\.2000/);
+  assert.match(out, /- task t2: eval 0\.2 · failing: solved 0\.2/);
 });
 
-test("crossover merge parents: each ref parent's scores + pass/fail tables render, no excerpts", () => {
+test("crossover merge parents: scores, provenance and a per-task comparison with parent 1, no excerpts", () => {
   const refEvidence = [{
     hash: "abcdef0123456789",
     scores: { eval: 0.8, cost: 0.2, steps: 4, composite: 0.75 },
     failures: [
-      { task: "t9", mean: 0.5, failing: [{ name: "solved", mean: 0.5 }], passing: [], excerpt: "SHOULD-NOT-RENDER" },
+      { task: "t2", mean: 0.1, failing: [{ name: "solved", mean: 0.1 }], passing: [], excerpt: "SHOULD-NOT-RENDER" },
       { task: "t1", mean: 1, failing: [], passing: [{ name: "solved", mean: 1 }], excerpt: null },
     ],
   }];
@@ -168,14 +169,19 @@ test("crossover merge parents: each ref parent's scores + pass/fail tables rende
     { metric: "cost", coefficient: -0.1, normalize: "seed" },
     { metric: "steps", coefficient: -0.02, normalize: "seed" },
   ] };
-  const out = renderForAgent([], incumbent, {}, MODELS, { failures, refEvidence, formula });
-  assert.match(out, /# Merge parent abcdef012345 — its own evaluation \(the read-only second parent\)/);
-  assert.match(out, /Scores: eval 0\.8000, cost 0\.2000, steps 4\.0000, composite 0\.7500\./);
+  const born = [{ round: 3, sequence: 1, candidate_hash: "abcdef0123456789", accepted: 1, note: "validation" }];
+  const out = renderForAgent(born, incumbent, {}, MODELS, { failures, refEvidence, formula });
+  assert.match(out, /# Merge parent 2 \(read-only, \.\.\/refs\/parent-2\/\) — its own evaluation/);
+  assert.match(out, /Scores: eval 0\.8000, cost \$0\.200, steps 4, composite 0\.7500\. Created in round 3\.1; its rollouts are in \.\.\/evidence\/attempts\/round-3\.1\//);
+  assert.match(out, /\.\.\/history\/parent-2-vs-parent-1\.diff/);
+  // the closing instruction asks for a merge, not for one small change
+  assert.match(out, /Produce ONE merged skill/);
+  assert.ok(!out.includes("Make ONE coherent, focused change"));
   // a pure-eval formula hides the unused metrics from the same line
   const pureEval = renderForAgent([], incumbent, {}, MODELS, { failures, refEvidence, formula: { terms: [{ metric: "eval", coefficient: 1, normalize: "none" }] } });
   assert.match(pureEval, /Scores: eval 0\.8000, composite 0\.7500\./);
-  assert.match(out, /- task t9 \(mean 0\.5000\) — failing tests: solved 0\.5000/);
-  assert.match(out, /Tasks it already solves at full score: t1\./);
+  assert.match(out, /- parent 2 is ahead on: t1 \(0\.9 vs 1\)/);
+  assert.match(out, /- parent 1 is ahead on: t2 \(0\.2 vs 0\.1\)/);
   assert.ok(!out.includes("SHOULD-NOT-RENDER"), "merge parents carry tables only, never transcripts");
   // default framing intact when subjectIsParent is not set
   assert.match(out, /# Incumbent failure evidence/);
@@ -206,7 +212,7 @@ test("authorFromScratch: same objective, lean scoring section, instruction is ju
   assert.ok(!out.includes("Make ONE coherent, focused change"));
   assert.ok(!out.includes("complete first method"));
   // full-score tasks appear only in the per-task table (all tests pass) — the separate block is gone
-  assert.match(out, /- task t1: eval 1\.0000 — all tests pass/);
+  assert.match(out, /- task t1: eval 1 · all tests pass/);
   assert.ok(!out.includes("already solves these with no skill"));
   assert.ok(!out.includes("load-bearing"));
   assert.ok(!out.includes("Preserve what already works"));
@@ -284,4 +290,97 @@ test("no inline diff fence — per-round diffs live only in the staged pull file
   // the summary still shows in Recent rounds
   assert.match(out, /## round 1 — KEPT/);
   assert.match(out, /change: first change/);
+});
+
+test("Recent rounds: a kept tie never reads as a win, and deltas name what they are measured against", () => {
+  const base = { reasoning: null, d_eval: 0.01, d_cost: 0, d_steps: 0, d_composite: 0.01, parent_hash: "p" };
+  const attempts = [
+    { ...base, round: 1, accepted: true, summary: "won", candidate_hash: "a", note: "validation Δcomposite +0.0500 — verdict WIN: decisively better" },
+    { ...base, round: 2, accepted: true, summary: "tied", candidate_hash: "b", note: "validation Δcomposite +0.0010 — verdict TIE: within noise" },
+    { ...base, round: 3, accepted: false, summary: "lost", candidate_hash: "c", note: "validation Δcomposite -0.0500 — verdict LOSS: decisively worse" },
+    { ...base, round: 4, accepted: true, summary: "child", candidate_hash: "d", note: null, strategy_role: "mut-child" },
+  ];
+  const out = renderForAgent(attempts, incumbent, {}, MODELS, {});
+  assert.match(out, /## round 1 — WIN\n/);
+  assert.match(out, /## round 2 — TIE \(kept\)\n/);
+  assert.match(out, /## round 3 — REJECTED\n/);
+  assert.match(out, /TIE \(kept\) = kept, but the difference is within noise, so it is no evidence that the edit helped/);
+  assert.equal(out.match(/train delta vs the incumbent it was built on:/g).length, 3);
+  assert.equal(out.match(/train delta vs its parent:/g).length, 1, "a pool child is compared with the genome it mutated");
+});
+
+test("population briefings describe pool admission instead of an incumbent gate", () => {
+  const out = renderForAgent([], incumbent, {}, MODELS, { poolSize: 4 });
+  assert.match(out, /a new skill is KEPT when its composite ranks among the best 4 skills found so far/);
+  assert.ok(!out.includes("DECISIVELY worse than the incumbent"));
+});
+
+const FORMULA = { terms: [
+  { metric: "eval", coefficient: 1, normalize: "none" },
+  { metric: "cost", coefficient: -0.1, normalize: "seed" },
+  { metric: "steps", coefficient: -0.02, normalize: "seed" },
+] };
+
+test("cost and steps read as multiples of the seed, with what they contribute to the composite", () => {
+  const scored = [{ task: "t4", mean: 0.5, scores: { eval: 0.5, cost: 0.12, steps: 6, composite: 0.35 }, vsSeed: { cost: 1.2, steps: 1.5 }, failing: [{ name: "solved", mean: 0.5 }], passing: [], reps: [{ model: MODELS[0], scores: [1, 0, 1, 0], unfinished: 0 }] }];
+  const inc = { round: 0, scores: { eval: 0.7, cost: 0.086, steps: 5, composite: 0.594 } };
+  const out = renderForAgent([], inc, {}, MODELS, { failures: scored, formula: FORMULA, refByModel: { [MODELS[0]]: { cost: 0.1, steps: 4 } } });
+  assert.match(out, /- cost: {6}\$0\.0860 per task {2}\(0\.86x seed, contributes -0\.0860\)/);
+  assert.match(out, /- steps: {5}5 per task {2}\(1\.25x seed, contributes -0\.0250\)/);
+  assert.match(out, /- task t4: composite 0\.350 · eval 0\.5 \[1, 0, 1, 0\] FLAKY · cost 1\.20x seed · steps 1\.50x seed · failing: solved 0\.5/);
+  assert.match(out, /often noise: prefer a cause seen in several tasks/);
+});
+
+test("replicates tell a flaky task from one that always loses, and unfinished ones are named", () => {
+  const t = (task, reps) => ({ task, mean: 0.5, failing: [{ name: "solved", mean: 0.5 }], passing: [], reps });
+  const out = renderForAgent([], incumbent, {}, ["a", "b"], { failures: [
+    t("t1", [{ model: "a", scores: [0, 0.4], unfinished: 0 }, { model: "b", scores: [0.2], unfinished: 1 }]),
+    t("t2", [{ model: "a", scores: [1, 0], unfinished: 0 }]),
+  ] });
+  assert.match(out, /- task t1: eval 0\.5 a \[0, 0\.4\], b \[0\.2\] \+ 1 unfinished LOSES POINTS IN EVERY REPLICATE/);
+  assert.match(out, /- task t2: eval 0\.5 a \[1, 0\] FLAKY/);
+});
+
+test("a truncated per-task list says so and names the full table", () => {
+  const many = Array.from({ length: 11 }, (_, i) => ({ task: `t${i}`, mean: 0.5, failing: [{ name: "solved", mean: 0.5 }], passing: [] }));
+  const out = renderForAgent([], incumbent, {}, MODELS, { failures: many });
+  assert.match(out, /The 8 worst of 11 tasks for the incumbent/);
+  assert.match(out, /\.\.\/evidence\/current\/INDEX\.md/);
+  assert.equal(out.match(/^- task t/gm).length, 8);
+});
+
+test("history: rounds are counted, siblings are told apart, and what was never scored is not called REJECTED", () => {
+  const row = (round, sequence, over) => ({ round, sequence, candidate_hash: `h${round}${sequence}`, parent_hash: "h00", accepted: 0, summary: `S${round}.${sequence}`, note: "validation Δcomposite -0.0100", ...over });
+  const attempts = [
+    row(0, 0, { parent_hash: null, accepted: 1, note: null }),
+    row(1, 0, { accepted: 1, d_composite: 0.1, d_eval: 0.1, d_cost: 0.05, d_steps: 1, note: "validation Δcomposite +0.1000 — verdict WIN: decisively better than the incumbent — Δcomposite +0.1000, SE 0.0100, paired over 9 tasks; noise band ±0.0220 (1.32·SE, 2 pooled df)" }),
+    row(1, 1, {}),
+    row(2, 0, { candidate_hash: null, note: "mutate failed: timed out" }),
+    row(3, 0, { candidate_hash: "h10", parent_hash: "h00", note: "duplicate of round 1 — byte-identical skill, not scored again" }),
+    row(4, 0, { parent_hash: "h10", accepted: 1, note: "validation Δcomposite +0.0100" }),
+    row(5, 0, { accepted: null, note: null }),
+  ];
+  const out = renderForAgent(attempts, { ...incumbent, candidateHash: "h40" }, {}, MODELS, { failures, formula: FORMULA, refByModel: { [MODELS[0]]: { cost: 0.1, steps: 4 } } });
+  assert.match(out, /# Recent rounds \(last 5 of 5 —/);
+  assert.match(out, /## round 1\.1 — REJECTED\n/);
+  assert.match(out, /## round 2 — NOT EVALUATED\n/);
+  assert.match(out, /## round 3 — NOT EVALUATED\n/);
+  assert.ok(!out.includes("## round 5"), "an unscored sibling of this round belongs to the This round section");
+  assert.match(out, /Lineage of this skill: 0 -> 1 -> 4\./);
+  assert.match(out, /Candidates of one round K are numbered K, K\.1, K\.2/);
+  assert.match(out, /cost \+0\.50x seed, steps \+0\.25x seed/);
+  assert.ok(out.includes("SE 0.0100") && !out.includes("noise band"), "the band arithmetic stays in the ledger");
+
+  const log = renderHistoryForMeta(attempts, FORMULA, { setup: "SETUP", table: "TABLE" });
+  assert.ok(log.startsWith("SETUP\n") && log.endsWith("TABLE"));
+  assert.match(log, /## round 5 — IN PROGRESS \(this round, not scored yet\)/);
+  assert.match(log, /## round 4 — KEPT\nparent: round 1\n/);
+  assert.match(log, /noise band/);
+});
+
+test("a repair briefing keeps the facts and drops every instruction to make a change", () => {
+  const out = renderForAgent([], incumbent, {}, MODELS, { failures, strategyHint: "HINT-SENTINEL", repair: true });
+  assert.match(out, /# Incumbent failure evidence/);
+  assert.ok(!out.includes("HINT-SENTINEL"));
+  assert.ok(!out.includes("Make ONE coherent"));
 });

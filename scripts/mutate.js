@@ -15,9 +15,11 @@
 //     skill/                  the base parent genome, copied in — the agent's cwd; what commits
 //     refs/parent-N/          read-only copies of additional merge parents (population crossover)
 //     solve/task-<t>.jsonl    read-only copies of the solve-phase transcripts named in the briefing
-//     evidence/current/…      read-only rollouts of the genome this candidate mutates (all tasks/reps)
+//     evidence/current/…      read-only rollouts of the genome this candidate mutates (all tasks/reps),
+//                             plus INDEX.md, the per-replicate score table
 //     evidence/attempts/…     read-only rollouts of each trained past attempt (round-K/)
-//     history/ledger.md       the full compact attempt log; history/round-K.diff — per-round diffs
+//     history/ledger.md       the full compact attempt log; history/round-K.diff — per-round diffs;
+//                             history/parent-2-vs-parent-1.diff on a crossover
 //     tasks/<id>.md           the full training task statements
 //     briefing.md             the rendered change history (--history)
 //     feedback.md             the critic's complaint on an in-round retry (--feedback)
@@ -28,12 +30,14 @@
 //   <bin> mutate --out <container>/skill --history <container>/briefing.md --log <container>/mutate.log
 //         [--model <id>] [--feedback <container>/feedback.md] [--ref <container>/refs/parent-N ...]
 //   -> edits files in --out IN PLACE (pre-staged; the bin copies nothing), prints
-//      {"summary": "...", "reasoning": "..."} on the last line
+//      {"summary": "...", "reasoning": "..."} on the last line. Optional extra fields: "objective" (the
+//      round objective a branching attempt 1 sets) and "stopped" (why the agent was cut short).
 // --feedback is the critic's complaint on an in-round retry: the skill dir is then the agent's OWN
 // previous (broken) attempt and the agent fixes it in place rather than the round being abandoned.
 
 import fs from "node:fs";
 import path from "node:path";
+import { changedFiles, treeDigest } from "./diff.js";
 
 export const MUTATOR_BIN = process.env.SKILL_EVAL_MUTATOR_BIN || "claude";
 
@@ -57,6 +61,15 @@ export function binInvocation(extra) {
 // the same name from the task id or the agent Reads a path that does not exist.
 export function solveStageName(task) {
   return `task-${String(task).replace(/[^A-Za-z0-9._-]+/g, "_")}.jsonl`;
+}
+
+// A solve transcript as the mutator may see it: the raw stream minus its `system` events. The init event
+// names the operator's checkout, tools and plugins, and none of them say how the task was solved.
+export function scrubTranscript(jsonl) {
+  return jsonl.split(/\r?\n/).filter((line) => {
+    if (!line.includes('"system"')) return true;
+    try { return JSON.parse(line).type !== "system"; } catch { return true; }
+  }).join("\n");
 }
 
 function* walkFiles(root) {
@@ -142,7 +155,7 @@ export async function mutate(baseSkillDir, containerDir, { historyFile = null, m
     if (!s?.transcript_path) continue;
     try {
       fs.mkdirSync(solveDir, { recursive: true });
-      fs.copyFileSync(s.transcript_path, path.join(solveDir, solveStageName(s.task)));
+      fs.writeFileSync(path.join(solveDir, solveStageName(s.task)), scrubTranscript(fs.readFileSync(s.transcript_path, "utf-8")));
       stagedSolve++;
     } catch {}
   }
@@ -207,14 +220,14 @@ export async function mutate(baseSkillDir, containerDir, { historyFile = null, m
 
   const hasSkill = fs.existsSync(path.join(skillDir, "SKILL.md"));
   const ok = code === 0 && hasSkill;
-  let summary = null;
-  let reasoning = null;
-  try {
-    const j = JSON.parse((stdout || "").trim().split(/\r?\n/).filter(Boolean).pop() || "{}");
-    summary = typeof j.summary === "string" ? j.summary : null;
-    reasoning = typeof j.reasoning === "string" ? j.reasoning : null;
-  } catch {
-    /* no structured record — the loop still has the genome diff */
+  let record = {};
+  try { record = JSON.parse((stdout || "").trim().split(/\r?\n/).filter(Boolean).pop() || "{}") ?? {}; } catch { /* no structured record */ }
+  const field = (k) => (typeof record[k] === "string" && record[k].trim() ? record[k] : null);
+  let summary = field("summary");
+  // A change with no description still has to mean something in the ledger, which is all later rounds see.
+  if (ok && !summary) {
+    const files = changedFiles(treeDigest(baseSkillDir), treeDigest(skillDir));
+    summary = `(no summary${field("stopped") ? `; ${field("stopped")}` : ""}; ${files.length ? `files changed: ${files.slice(0, 8).join(", ")}${files.length > 8 ? `, +${files.length - 8} more` : ""}` : "nothing changed"})`;
   }
 
   // A real, attributable reason (was a bare "mutate exited 1:" — see the rounds-4/5 mystery). Distinguish
@@ -228,5 +241,5 @@ export async function mutate(baseSkillDir, containerDir, { historyFile = null, m
     else reason = `mutate exited 0 but wrote no SKILL.md${detail ? `: ${detail}` : ""}`;
     reason += ` [see ${path.basename(containerDir)}/mutate.log]`;
   }
-  return { ok, dir: skillDir, summary, reasoning, reason };
+  return { ok, dir: skillDir, summary, reasoning: field("reasoning"), objective: field("objective"), reason };
 }

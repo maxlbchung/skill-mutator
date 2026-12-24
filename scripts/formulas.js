@@ -27,11 +27,17 @@ export function evalFormula(formula, raw, ref) {
   return s;
 }
 
+// One metric's share of the composite, signed: what the briefing shows next to a raw score.
+export function contribution(formula, metric, raw, ref) {
+  return evalFormula({ terms: (formula?.terms ?? []).filter((t) => t.metric === metric) }, raw, ref);
+}
+
 // Which metrics the formula reads. Consumed by renderForAgent to filter score + delta lines to only
-// the terms the score actually uses (a pure-eval formula shouldn't show cost/steps to the agent).
+// the terms the score actually uses (a pure-eval formula shouldn't show cost/steps to the agent). A term
+// weighted 0 is not read, even when the launcher's form still lists it.
 export function activeMetrics(formula) {
   const s = new Set();
-  for (const t of (formula?.terms ?? [])) if (METRICS.includes(t.metric)) s.add(t.metric);
+  for (const t of (formula?.terms ?? [])) if (METRICS.includes(t.metric) && Number(t.coefficient) !== 0) s.add(t.metric);
   return s;
 }
 

@@ -1,11 +1,12 @@
-// Guards the champion rule (scripts/champion.js): on pool runs (population) "accepted" only means
-// admitted to the pool, so the champion is the LATEST snapshot's best-composite member — observed
-// real bug: the dashboard/test-run crowned the last-admitted child, which was the pool's WORST of 8.
-// Without snapshots (greedy/branching), the last accepted, hash-bearing attempt is the incumbent.
-// The lineage SPA mirrors this rule (lastChampion), covered in test/lineage.test.mjs.
+// Guards the two run-position rules (scripts/champion.js). championAttempt = the skill to ship/test:
+// the LATEST pool snapshot's leader on population runs ("accepted" there only means admitted to the
+// pool — observed real bug: the last-admitted child was crowned, the pool's WORST of 8), else the kept
+// attempt with the best validation composite. incumbentAttempt = where the search stands: the same pool
+// leader, else the LAST kept attempt. Rows recorded before val_composite existed fall back to last-kept.
+// The lineage SPA mirrors championAttempt; test/lineage.test.mjs checks the two agree.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { championAttempt, championLineage } from "../scripts/champion.js";
+import { championAttempt, championLineage, incumbentAttempt } from "../scripts/champion.js";
 
 const snap = (arr) => JSON.stringify(arr.map(([hash, composite]) => ({ hash, composite })));
 
@@ -23,7 +24,7 @@ test("population: champion = the latest pool snapshot's leader, not the last-acc
   assert.equal(champ.round, 1, "…resolved to the leader's BIRTH attempt (round + train scores)");
 });
 
-test("greedy/branching (no snapshots): champion = last accepted, hash-bearing attempt", () => {
+test("rows without val_composite (older runs): champion = last accepted, hash-bearing attempt", () => {
   const attempts = [
     { round: 0, sequence: 0, candidate_hash: "s", accepted: 1 },
     { round: 1, sequence: 0, candidate_hash: "g1", accepted: 1 },
@@ -52,6 +53,46 @@ test("a snapshot leader with no attempt row (defensive) falls back to last accep
 test("no accepted attempt and no snapshot → null (no champion yet)", () => {
   assert.equal(championAttempt([{ round: 0, candidate_hash: null, accepted: 0 }]), null);
   assert.equal(championAttempt([]), null);
+});
+
+// The gate keeps statistical ties, so the last kept skill can sit below an earlier one.
+const drift = [
+  { round: 0, sequence: 0, candidate_hash: "s", accepted: 1, val_composite: 0.5 },
+  { round: 1, sequence: 0, candidate_hash: "win", accepted: 1, val_composite: 0.7 },
+  { round: 2, sequence: 0, candidate_hash: "tie", accepted: 1, val_composite: 0.69 },
+  { round: 3, sequence: 0, candidate_hash: "lost", accepted: 0, val_composite: 0.9 }, // rejected: never champion
+  { round: 4, sequence: 0, candidate_hash: "tie2", accepted: 1, val_composite: 0.68 },
+];
+
+test("champion = best validation composite among kept; incumbent = last kept", () => {
+  assert.equal(championAttempt(drift).candidate_hash, "win");
+  assert.equal(incumbentAttempt(drift).candidate_hash, "tie2");
+});
+
+test("the seed stays champion when nothing kept beats it; an equal later score doesn't take the title", () => {
+  const rows = [drift[0], { round: 1, sequence: 0, candidate_hash: "tie", accepted: 1, val_composite: 0.49 }, { round: 2, sequence: 0, candidate_hash: "same", accepted: 1, val_composite: 0.5 }];
+  assert.equal(championAttempt(rows).candidate_hash, "s");
+  assert.equal(incumbentAttempt(rows).candidate_hash, "same");
+});
+
+test("a half-populated val_composite column is not ranked", () => {
+  const rows = drift.map((a) => (a.round === 2 ? { ...a, val_composite: null } : a));
+  assert.equal(championAttempt(rows).candidate_hash, "tie2");
+});
+
+test("population: incumbent and champion are both the pool leader", () => {
+  const rows = [
+    { round: 0, sequence: 0, candidate_hash: "seed", accepted: 1, val_composite: 0.5 },
+    { round: 1, sequence: 0, candidate_hash: "lead", accepted: 1, val_composite: 0.9, pool_snapshot: snap([["lead", 0.9], ["seed", 0.5]]) },
+    { round: 2, sequence: 0, candidate_hash: "runt", accepted: 1, val_composite: 0.6, pool_snapshot: snap([["lead", 0.9], ["runt", 0.6]]) },
+  ];
+  assert.equal(championAttempt(rows).candidate_hash, "lead");
+  assert.equal(incumbentAttempt(rows).candidate_hash, "lead");
+});
+
+test("lineage steps only where a new best was kept: kept ties are not test subjects", () => {
+  const rows = [...drift, { round: 5, sequence: 0, candidate_hash: "best", accepted: 1, val_composite: 0.75 }];
+  assert.deepEqual(championLineage(rows).map((a) => a.candidate_hash), ["s", "win", "best"]);
 });
 
 // championLineage — the test runner's per-round subjects: championAttempt replayed over round

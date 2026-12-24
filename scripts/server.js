@@ -149,11 +149,34 @@ function skillNameOfRun(run) {
   return meta.name || (run.seed_hash ? run.seed_hash.slice(0, 10) : "(unknown skill)");
 }
 
-// The champion attempt of a run, as a thin summary — pool leader on population runs, last accepted
-// otherwise (championAttempt has the full rule and its rationale).
+// The champion attempt of a run, as a thin summary — pool leader on population runs, the kept attempt
+// with the best validation composite otherwise (championAttempt has the full rule and its rationale).
 function championOf(attempts) {
   const a = championAttempt(attempts);
-  return a ? { round: a.round, hash: a.candidate_hash, eval: a.eval, composite: a.composite } : null;
+  return a ? { round: a.round, hash: a.candidate_hash, eval: a.eval, composite: a.composite, val_composite: a.val_composite ?? null } : null;
+}
+
+// The cache contract behind the run's CURRENT test measurements on one suite at one replicate count: the
+// eval_fingerprint of the most recently tested point. The runner measures a whole session under a single
+// fingerprint, so a point without an evaluation under it was measured on an older version of the suite
+// or evaluator — not comparable, and exactly what the runner re-measures. undefined (nothing tested yet,
+// or legacy rows without fingerprints) leaves lookups unfiltered.
+function testFpOf(db, run, runModels, suiteId, replicates) {
+  const rows = db.testRunsFor(run.id).filter((t) => t.genome_hash && t.suite_id === suiteId && Number(t.replicates ?? run.replicates) === Number(replicates));
+  for (const t of rows.reverse()) {
+    for (const model of runModels) {
+      const ev = db.evaluationFor({ genomeHash: t.genome_hash, model, replicates, suiteId });
+      if (ev) return ev.eval_fingerprint ?? undefined;
+    }
+  }
+  return undefined;
+}
+
+// Is this finished test point still a measurement on that contract? Exported for its unit test.
+export function testIsCurrent(db, run, runModels, testRun) {
+  const replicates = Number(testRun.replicates ?? run.replicates);
+  const evalFingerprint = testFpOf(db, run, runModels, testRun.suite_id, replicates);
+  return runModels.every((model) => db.evaluationFor({ genomeHash: testRun.genome_hash, model, replicates, suiteId: testRun.suite_id, evalFingerprint }));
 }
 
 // ── run display names ─────────────────────────────────────────────────────────
@@ -421,7 +444,9 @@ function testRunsOf(db, cfg, run, runModels, refByModel, formula, attempts) {
       round: tr.round,
       hash: tr.genome_hash,
       replicates,
-      status: tr.status,
+      // 'stale' = finished, but on an older version of the suite/evaluator than the latest test: its
+      // scores still show, and it no longer counts as measured (the runner will measure it again).
+      status: tr.status === "complete" && tr.genome_hash && !testIsCurrent(db, run, runModels, tr) ? "stale" : tr.status,
       created_at: tr.created_at,
       ended_at: tr.ended_at,
       train: trained ? { eval: trained.eval, composite: trained.composite } : null,
@@ -680,8 +705,9 @@ function historyFor(db, skill, cfg) {
     // genome. Plotted at the tested champion's round; two test runs of the same champion+suite share
     // one evaluation (cache), deduped here so the chart doesn't double-weight the point.
     const seenTest = new Set();
+    // Points measured on an older version of the suite are left out: one series, one yardstick.
     for (const tr of db.testRunsFor(run.id)) {
-      if (!tr.genome_hash || !tr.suite_id || tr.round == null) continue;
+      if (!tr.genome_hash || !tr.suite_id || tr.round == null || !testIsCurrent(db, run, runModels, tr)) continue;
       for (const model of runModels) {
         const ev = db.evaluationFor({ genomeHash: tr.genome_hash, model, replicates: tr.replicates ?? run.replicates, suiteId: tr.suite_id });
         if (!ev || ev.status !== "complete") continue;
@@ -844,7 +870,8 @@ function aggregateTests(db, evalId) {
     .sort((x, y) => x.name.localeCompare(y.name));
 }
 
-function roundView(db, runId, roundArg, splitParam, seqParam = null, cfg = null) {
+// Exported for tests.
+export function roundView(db, runId, roundArg, splitParam, seqParam = null, cfg = null) {
   const run = db.runById(runId);
   if (!run) return null;
   const attempts = db.attemptsFor(runId);
@@ -986,14 +1013,14 @@ function roundView(db, runId, roundArg, splitParam, seqParam = null, cfg = null)
     };
   });
   // The test score block for the Score & verdict grid: averaged eval/cost/steps/composite over the run's
-  // models, each normalized to the seed's means on the TEST suite (its own ref, exactly like train/val
-  // normalize to their own seed means), with Δ vs the SEED genome. Test never gates — it has no incumbent
+  // models, normalized to the seed's TRAIN means like every other test number (test-run.js, testRunsOf,
+  // History): that ref exists whatever replicate count the test used. Δ is vs the SEED genome. Test never gates — it has no incumbent
   // — so the seed is the only meaningful reference (matching the eval-field table's "Δ vs seed"). Null
   // when this genome was never tested. Needs cfg + the run's formula; both are available here.
   let testScore = null;
   if (testSuiteId && cfg) {
     const formula = formulaOf(run, cfg);
-    const testRef = seedSuiteRef(db, cfg, run, runModels, testSuiteId);
+    const testRef = seedTrainRef(db, cfg, run, runModels);
     const scoresOn = (hash) => {
       if (!hash) return null;
       const acc = { eval: [], cost: [], steps: [], composite: [] };
@@ -1669,9 +1696,10 @@ function testControl(opts, run) {
   const session = [...rows].reverse().find((t) => t.status === "running") ?? rows[rows.length - 1];
   if (!session) return { ok: false, error: "the test session has no points yet — try again in a moment" };
   const reps = Number(session.replicates ?? run.replicates);
+  const runModels = run.models ? run.models.split(",") : (run.model ? [run.model] : []);
   const completed = new Set(rows
     .filter((t) => t.suite_id === session.suite_id && t.status === "complete" && t.genome_hash
-      && Number(t.replicates ?? run.replicates) === reps)
+      && Number(t.replicates ?? run.replicates) === reps && testIsCurrent(CURRENT.db, run, runModels, t))
     .map((t) => t.genome_hash)).size;
   const inFlight = rows.some((t) => t.status === "running") ? 1 : 0;
   const floor = completed + inFlight;
