@@ -4,548 +4,529 @@
   "cie-train-medium": [
    {
     "id": "106",
-    "sha": "0cad6d626105",
+    "sha": "ef3869189bac",
+    "gold_asserts": 14,
     "before_pass_rate": 0.0
    },
    {
-    "id": "51",
-    "sha": "a54c5f704ed4",
+    "id": "92",
+    "sha": "2fabf311f0d2",
+    "gold_asserts": 5,
     "before_pass_rate": 0.0
+   },
+   {
+    "id": "71",
+    "sha": "d00df6396573",
+    "gold_asserts": 10,
+    "before_pass_rate": 0.0
+   },
+   {
+    "id": "23",
+    "sha": "3c97a4f31595",
+    "gold_asserts": 18,
+    "before_pass_rate": 0.0
+   },
+   {
+    "id": "72",
+    "sha": "6bacf4629d99",
+    "gold_asserts": 4,
+    "before_pass_rate": 0.0
+   },
+   {
+    "id": "18",
+    "sha": "503b7fe158f2",
+    "gold_asserts": 23,
+    "before_pass_rate": 0.17391304347826086
    },
    {
     "id": "3",
-    "sha": "7ba248f5afb7",
-    "before_pass_rate": 0.333
+    "sha": "4d0168c368cc",
+    "gold_asserts": 6,
+    "before_pass_rate": 0.3333333333333333
    },
    {
-    "id": "103",
-    "sha": "0419851f2642",
-    "before_pass_rate": 0.35
+    "id": "7",
+    "sha": "d6d052ceb16c",
+    "gold_asserts": 12,
+    "before_pass_rate": 0.3333333333333333
+   },
+   {
+    "id": "99",
+    "sha": "9d0e9537bfd9",
+    "gold_asserts": 20,
+    "before_pass_rate": 0.4
+   },
+   {
+    "id": "107",
+    "sha": "4c58b2ac5262",
+    "gold_asserts": 16,
+    "before_pass_rate": 0.5
    },
    {
     "id": "10",
-    "sha": "f13bd532b8f9",
+    "sha": "7f453c5beee9",
+    "gold_asserts": 10,
     "before_pass_rate": 0.5
    },
    {
     "id": "65",
-    "sha": "61df615db38c",
+    "sha": "f2ce8514649c",
+    "gold_asserts": 20,
     "before_pass_rate": 0.6
    },
    {
     "id": "86",
-    "sha": "da6bbaa6b38d",
+    "sha": "8b094b79ea81",
+    "gold_asserts": 8,
     "before_pass_rate": 0.625
    },
    {
+    "id": "104",
+    "sha": "d1a08debf7be",
+    "gold_asserts": 15,
+    "before_pass_rate": 0.6666666666666666
+   },
+   {
     "id": "46",
-    "sha": "4e956eee300f",
-    "before_pass_rate": 0.667
+    "sha": "d77a0e251011",
+    "gold_asserts": 3,
+    "before_pass_rate": 0.6666666666666666
+   },
+   {
+    "id": "80",
+    "sha": "a81773ac7283",
+    "gold_asserts": 10,
+    "before_pass_rate": 0.7
    },
    {
     "id": "4",
-    "sha": "20e8aed17db5",
+    "sha": "11aecc74d22e",
+    "gold_asserts": 16,
     "before_pass_rate": 0.75
    },
    {
     "id": "13",
-    "sha": "15e270c4e81f",
+    "sha": "1333ba610137",
+    "gold_asserts": 10,
     "before_pass_rate": 0.8
    },
    {
-    "id": "60",
-    "sha": "a6666ec9efd4",
-    "before_pass_rate": 0.833
+    "id": "9",
+    "sha": "8cb416baa760",
+    "gold_asserts": 12,
+    "before_pass_rate": 0.8333333333333334
    }
   ],
   "cie-train-small": [
    {
     "id": "106",
-    "sha": "0cad6d626105",
+    "sha": "ef3869189bac",
+    "gold_asserts": 14,
     "before_pass_rate": 0.0
    },
    {
-    "id": "51",
-    "sha": "a54c5f704ed4",
+    "id": "92",
+    "sha": "2fabf311f0d2",
+    "gold_asserts": 5,
     "before_pass_rate": 0.0
    },
    {
-    "id": "3",
-    "sha": "7ba248f5afb7",
-    "before_pass_rate": 0.333
+    "id": "23",
+    "sha": "3c97a4f31595",
+    "gold_asserts": 18,
+    "before_pass_rate": 0.0
    },
    {
-    "id": "103",
-    "sha": "0419851f2642",
-    "before_pass_rate": 0.35
+    "id": "18",
+    "sha": "503b7fe158f2",
+    "gold_asserts": 23,
+    "before_pass_rate": 0.17391304347826086
    },
    {
-    "id": "10",
-    "sha": "f13bd532b8f9",
+    "id": "7",
+    "sha": "d6d052ceb16c",
+    "gold_asserts": 12,
+    "before_pass_rate": 0.3333333333333333
+   },
+   {
+    "id": "107",
+    "sha": "4c58b2ac5262",
+    "gold_asserts": 16,
     "before_pass_rate": 0.5
    },
    {
     "id": "65",
-    "sha": "61df615db38c",
+    "sha": "f2ce8514649c",
+    "gold_asserts": 20,
     "before_pass_rate": 0.6
    },
    {
-    "id": "86",
-    "sha": "da6bbaa6b38d",
-    "before_pass_rate": 0.625
+    "id": "104",
+    "sha": "d1a08debf7be",
+    "gold_asserts": 15,
+    "before_pass_rate": 0.6666666666666666
    },
    {
-    "id": "46",
-    "sha": "4e956eee300f",
-    "before_pass_rate": 0.667
-   },
-   {
-    "id": "4",
-    "sha": "20e8aed17db5",
-    "before_pass_rate": 0.75
+    "id": "80",
+    "sha": "a81773ac7283",
+    "gold_asserts": 10,
+    "before_pass_rate": 0.7
    },
    {
     "id": "13",
-    "sha": "15e270c4e81f",
+    "sha": "1333ba610137",
+    "gold_asserts": 10,
     "before_pass_rate": 0.8
    }
   ],
   "cie-val-medium": [
    {
     "id": "53",
-    "sha": "cb2cdd737781",
+    "sha": "666e522a67f0",
+    "gold_asserts": 49,
+    "before_pass_rate": 0.0
+   },
+   {
+    "id": "51",
+    "sha": "5178f869c5ec",
+    "gold_asserts": 14,
+    "before_pass_rate": 0.0
+   },
+   {
+    "id": "36",
+    "sha": "595577ee9df0",
+    "gold_asserts": 22,
+    "before_pass_rate": 0.0
+   },
+   {
+    "id": "34",
+    "sha": "0be163731156",
+    "gold_asserts": 7,
     "before_pass_rate": 0.0
    },
    {
     "id": "102",
-    "sha": "4fc7773a907f",
+    "sha": "1bb44944f922",
+    "gold_asserts": 15,
     "before_pass_rate": 0.0
    },
    {
-    "id": "119",
-    "sha": "8ee1860cf5ab",
-    "before_pass_rate": 0.333
+    "id": "90",
+    "sha": "e044857af08c",
+    "gold_asserts": 4,
+    "before_pass_rate": 0.25
    },
    {
-    "id": "107",
-    "sha": "fb62416afe32",
+    "id": "119",
+    "sha": "8ea604f89b24",
+    "gold_asserts": 12,
+    "before_pass_rate": 0.3333333333333333
+   },
+   {
+    "id": "103",
+    "sha": "462f651ea5f7",
+    "gold_asserts": 20,
+    "before_pass_rate": 0.35
+   },
+   {
+    "id": "19",
+    "sha": "452c6e7b6e41",
+    "gold_asserts": 24,
+    "before_pass_rate": 0.4583333333333333
+   },
+   {
+    "id": "28",
+    "sha": "8e7ec6fc8c54",
+    "gold_asserts": 12,
     "before_pass_rate": 0.5
    },
    {
     "id": "49",
-    "sha": "6e2a8b012649",
-    "before_pass_rate": 0.526
+    "sha": "ba774207e646",
+    "gold_asserts": 19,
+    "before_pass_rate": 0.5263157894736842
    },
    {
     "id": "54",
-    "sha": "25b354e31b63",
+    "sha": "66362d71add0",
+    "gold_asserts": 16,
     "before_pass_rate": 0.625
    },
    {
     "id": "55",
-    "sha": "95e48046bf6d",
-    "before_pass_rate": 0.667
+    "sha": "4ea3734cc312",
+    "gold_asserts": 3,
+    "before_pass_rate": 0.6666666666666666
    },
    {
-    "id": "80",
-    "sha": "58540763dd11",
+    "id": "11",
+    "sha": "078d59d20441",
+    "gold_asserts": 12,
+    "before_pass_rate": 0.6666666666666666
+   },
+   {
+    "id": "45",
+    "sha": "fe6737c20cdf",
+    "gold_asserts": 10,
     "before_pass_rate": 0.7
    },
    {
+    "id": "12",
+    "sha": "1cc492747c3a",
+    "gold_asserts": 22,
+    "before_pass_rate": 0.7272727272727273
+   },
+   {
     "id": "117",
-    "sha": "2d3c5558c4d9",
-    "before_pass_rate": 0.786
+    "sha": "2ea52ad4e1cc",
+    "gold_asserts": 14,
+    "before_pass_rate": 0.7857142857142857
    },
    {
     "id": "120",
-    "sha": "5bd43b5742e8",
+    "sha": "12f7dedaa3c6",
+    "gold_asserts": 20,
     "before_pass_rate": 0.8
    },
    {
-    "id": "9",
-    "sha": "b18a1c841442",
-    "before_pass_rate": 0.833
+    "id": "81",
+    "sha": "f39b63751919",
+    "gold_asserts": 7,
+    "before_pass_rate": 0.8571428571428571
    }
   ],
   "cie-val-small": [
    {
     "id": "53",
-    "sha": "cb2cdd737781",
+    "sha": "666e522a67f0",
+    "gold_asserts": 49,
     "before_pass_rate": 0.0
    },
    {
-    "id": "102",
-    "sha": "4fc7773a907f",
+    "id": "51",
+    "sha": "5178f869c5ec",
+    "gold_asserts": 14,
     "before_pass_rate": 0.0
    },
    {
-    "id": "119",
-    "sha": "8ee1860cf5ab",
-    "before_pass_rate": 0.333
+    "id": "34",
+    "sha": "0be163731156",
+    "gold_asserts": 7,
+    "before_pass_rate": 0.0
    },
    {
-    "id": "107",
-    "sha": "fb62416afe32",
+    "id": "90",
+    "sha": "e044857af08c",
+    "gold_asserts": 4,
+    "before_pass_rate": 0.25
+   },
+   {
+    "id": "103",
+    "sha": "462f651ea5f7",
+    "gold_asserts": 20,
+    "before_pass_rate": 0.35
+   },
+   {
+    "id": "28",
+    "sha": "8e7ec6fc8c54",
+    "gold_asserts": 12,
     "before_pass_rate": 0.5
    },
    {
-    "id": "49",
-    "sha": "6e2a8b012649",
-    "before_pass_rate": 0.526
-   },
-   {
     "id": "54",
-    "sha": "25b354e31b63",
+    "sha": "66362d71add0",
+    "gold_asserts": 16,
     "before_pass_rate": 0.625
    },
    {
-    "id": "55",
-    "sha": "95e48046bf6d",
-    "before_pass_rate": 0.667
+    "id": "11",
+    "sha": "078d59d20441",
+    "gold_asserts": 12,
+    "before_pass_rate": 0.6666666666666666
    },
    {
-    "id": "80",
-    "sha": "58540763dd11",
-    "before_pass_rate": 0.7
-   },
-   {
-    "id": "117",
-    "sha": "2d3c5558c4d9",
-    "before_pass_rate": 0.786
+    "id": "12",
+    "sha": "1cc492747c3a",
+    "gold_asserts": 22,
+    "before_pass_rate": 0.7272727272727273
    },
    {
     "id": "120",
-    "sha": "5bd43b5742e8",
+    "sha": "12f7dedaa3c6",
+    "gold_asserts": 20,
     "before_pass_rate": 0.8
    }
   ],
   "cie-test-medium": [
    {
-    "id": "92",
-    "sha": "b821a716e9fd",
-    "before_pass_rate": 0.0
-   },
-   {
     "id": "70",
-    "sha": "0204d7fab0a1",
-    "before_pass_rate": 0.0
-   },
-   {
-    "id": "71",
-    "sha": "f817029e9931",
+    "sha": "fc9c18daed7f",
+    "gold_asserts": 4,
     "before_pass_rate": 0.0
    },
    {
     "id": "40",
-    "sha": "8423766691f9",
-    "before_pass_rate": 0.0
-   },
-   {
-    "id": "36",
-    "sha": "9b9e401cfe59",
-    "before_pass_rate": 0.0
-   },
-   {
-    "id": "23",
-    "sha": "1e2f9caef7e0",
+    "sha": "09a2f973ea88",
+    "gold_asserts": 31,
     "before_pass_rate": 0.0
    },
    {
     "id": "114",
-    "sha": "a24611343ca7",
-    "before_pass_rate": 0.0
-   },
-   {
-    "id": "34",
-    "sha": "ed4ddbabfd2c",
+    "sha": "75737d773f2d",
+    "gold_asserts": 3,
     "before_pass_rate": 0.0
    },
    {
     "id": "68",
-    "sha": "e67e0826cf61",
-    "before_pass_rate": 0.0
-   },
-   {
-    "id": "72",
-    "sha": "fb2aafe1b6cc",
+    "sha": "af3425f05440",
+    "gold_asserts": 5,
     "before_pass_rate": 0.0
    },
    {
     "id": "16",
-    "sha": "9af6be0b757c",
-    "before_pass_rate": 0.107
-   },
-   {
-    "id": "18",
-    "sha": "6fedd8ee35a6",
-    "before_pass_rate": 0.182
-   },
-   {
-    "id": "90",
-    "sha": "cf17dabc31f1",
-    "before_pass_rate": 0.25
-   },
-   {
-    "id": "7",
-    "sha": "2636a4d31913",
-    "before_pass_rate": 0.333
-   },
-   {
-    "id": "99",
-    "sha": "b4c13b99e0e5",
-    "before_pass_rate": 0.4
+    "sha": "5b14eef6b158",
+    "gold_asserts": 28,
+    "before_pass_rate": 0.10714285714285714
    },
    {
     "id": "31",
-    "sha": "d25dda571e85",
-    "before_pass_rate": 0.438
-   },
-   {
-    "id": "19",
-    "sha": "f7d663086da3",
-    "before_pass_rate": 0.458
+    "sha": "68d113a26543",
+    "gold_asserts": 16,
+    "before_pass_rate": 0.4375
    },
    {
     "id": "24",
-    "sha": "1c5fa4e27a3c",
-    "before_pass_rate": 0.462
+    "sha": "c2eee26307fe",
+    "gold_asserts": 13,
+    "before_pass_rate": 0.46153846153846156
    },
    {
     "id": "85",
-    "sha": "c89202fd9cfe",
-    "before_pass_rate": 0.5
-   },
-   {
-    "id": "28",
-    "sha": "8c9706b8a682",
-    "before_pass_rate": 0.5
+    "sha": "678cc8325591",
+    "gold_asserts": 50,
+    "before_pass_rate": 0.48
    },
    {
     "id": "6",
-    "sha": "4755c25f2aa9",
-    "before_pass_rate": 0.529
+    "sha": "67ab19d9d72d",
+    "gold_asserts": 13,
+    "before_pass_rate": 0.5294117647058824
    },
    {
     "id": "2",
-    "sha": "c01ca0b69b6d",
-    "before_pass_rate": 0.615
+    "sha": "599bc84d3836",
+    "gold_asserts": 13,
+    "before_pass_rate": 0.6153846153846154
    },
    {
     "id": "20",
-    "sha": "cca1b0c977dd",
+    "sha": "01226c77267c",
+    "gold_asserts": 8,
     "before_pass_rate": 0.625
    },
    {
-    "id": "104",
-    "sha": "03b050a09585",
-    "before_pass_rate": 0.667
-   },
-   {
-    "id": "11",
-    "sha": "c2ab69fc7b4b",
-    "before_pass_rate": 0.667
-   },
-   {
-    "id": "45",
-    "sha": "e170350370e3",
-    "before_pass_rate": 0.7
-   },
-   {
     "id": "89",
-    "sha": "747a5c98c19e",
-    "before_pass_rate": 0.714
-   },
-   {
-    "id": "12",
-    "sha": "28283981d1d2",
-    "before_pass_rate": 0.727
+    "sha": "923bfdae43dd",
+    "gold_asserts": 7,
+    "before_pass_rate": 0.7142857142857143
    },
    {
     "id": "77",
-    "sha": "63114d392d55",
+    "sha": "5174fdf825c0",
+    "gold_asserts": 4,
     "before_pass_rate": 0.75
    },
    {
     "id": "63",
-    "sha": "8d4c25c943fc",
-    "before_pass_rate": 0.778
+    "sha": "e0f97c57b5a4",
+    "gold_asserts": 18,
+    "before_pass_rate": 0.7777777777777778
    },
    {
     "id": "111",
-    "sha": "2dec13bcd22f",
-    "before_pass_rate": 0.854
-   },
-   {
-    "id": "81",
-    "sha": "d090d0fcaa4f",
-    "before_pass_rate": 0.857
+    "sha": "5778a718cd3a",
+    "gold_asserts": 4764,
+    "before_pass_rate": 0.8541141897565071
    },
    {
     "id": "76",
-    "sha": "1634d5f47091",
-    "before_pass_rate": 0.917
+    "sha": "955d642a9ce7",
+    "gold_asserts": 12,
+    "before_pass_rate": 0.9166666666666666
    },
    {
     "id": "73",
-    "sha": "b083e2c84bc2",
-    "before_pass_rate": 0.929
+    "sha": "e84f5f114930",
+    "gold_asserts": 14,
+    "before_pass_rate": 0.9285714285714286
    },
    {
     "id": "79",
-    "sha": "50c60924c6c1",
-    "before_pass_rate": 0.944
+    "sha": "e3c83950e51c",
+    "gold_asserts": 18,
+    "before_pass_rate": 0.9444444444444444
    }
   ],
   "cie-test-small": [
    {
-    "id": "92",
-    "sha": "b821a716e9fd",
-    "before_pass_rate": 0.0
-   },
-   {
     "id": "70",
-    "sha": "0204d7fab0a1",
-    "before_pass_rate": 0.0
-   },
-   {
-    "id": "71",
-    "sha": "f817029e9931",
+    "sha": "fc9c18daed7f",
+    "gold_asserts": 4,
     "before_pass_rate": 0.0
    },
    {
     "id": "40",
-    "sha": "8423766691f9",
-    "before_pass_rate": 0.0
-   },
-   {
-    "id": "36",
-    "sha": "9b9e401cfe59",
-    "before_pass_rate": 0.0
-   },
-   {
-    "id": "23",
-    "sha": "1e2f9caef7e0",
-    "before_pass_rate": 0.0
-   },
-   {
-    "id": "34",
-    "sha": "ed4ddbabfd2c",
+    "sha": "09a2f973ea88",
+    "gold_asserts": 31,
     "before_pass_rate": 0.0
    },
    {
     "id": "68",
-    "sha": "e67e0826cf61",
+    "sha": "af3425f05440",
+    "gold_asserts": 5,
     "before_pass_rate": 0.0
-   },
-   {
-    "id": "72",
-    "sha": "fb2aafe1b6cc",
-    "before_pass_rate": 0.0
-   },
-   {
-    "id": "16",
-    "sha": "9af6be0b757c",
-    "before_pass_rate": 0.107
-   },
-   {
-    "id": "18",
-    "sha": "6fedd8ee35a6",
-    "before_pass_rate": 0.182
-   },
-   {
-    "id": "90",
-    "sha": "cf17dabc31f1",
-    "before_pass_rate": 0.25
-   },
-   {
-    "id": "99",
-    "sha": "b4c13b99e0e5",
-    "before_pass_rate": 0.4
    },
    {
     "id": "31",
-    "sha": "d25dda571e85",
-    "before_pass_rate": 0.438
-   },
-   {
-    "id": "19",
-    "sha": "f7d663086da3",
-    "before_pass_rate": 0.458
-   },
-   {
-    "id": "24",
-    "sha": "1c5fa4e27a3c",
-    "before_pass_rate": 0.462
+    "sha": "68d113a26543",
+    "gold_asserts": 16,
+    "before_pass_rate": 0.4375
    },
    {
     "id": "85",
-    "sha": "c89202fd9cfe",
-    "before_pass_rate": 0.5
-   },
-   {
-    "id": "28",
-    "sha": "8c9706b8a682",
-    "before_pass_rate": 0.5
+    "sha": "678cc8325591",
+    "gold_asserts": 50,
+    "before_pass_rate": 0.48
    },
    {
     "id": "2",
-    "sha": "c01ca0b69b6d",
-    "before_pass_rate": 0.615
+    "sha": "599bc84d3836",
+    "gold_asserts": 13,
+    "before_pass_rate": 0.6153846153846154
    },
    {
     "id": "20",
-    "sha": "cca1b0c977dd",
+    "sha": "01226c77267c",
+    "gold_asserts": 8,
     "before_pass_rate": 0.625
    },
    {
-    "id": "104",
-    "sha": "03b050a09585",
-    "before_pass_rate": 0.667
-   },
-   {
-    "id": "11",
-    "sha": "c2ab69fc7b4b",
-    "before_pass_rate": 0.667
-   },
-   {
-    "id": "45",
-    "sha": "e170350370e3",
-    "before_pass_rate": 0.7
-   },
-   {
-    "id": "89",
-    "sha": "747a5c98c19e",
-    "before_pass_rate": 0.714
-   },
-   {
     "id": "77",
-    "sha": "63114d392d55",
+    "sha": "5174fdf825c0",
+    "gold_asserts": 4,
     "before_pass_rate": 0.75
    },
    {
-    "id": "63",
-    "sha": "8d4c25c943fc",
-    "before_pass_rate": 0.778
-   },
-   {
     "id": "111",
-    "sha": "2dec13bcd22f",
-    "before_pass_rate": 0.854
-   },
-   {
-    "id": "81",
-    "sha": "d090d0fcaa4f",
-    "before_pass_rate": 0.857
-   },
-   {
-    "id": "76",
-    "sha": "1634d5f47091",
-    "before_pass_rate": 0.917
+    "sha": "5778a718cd3a",
+    "gold_asserts": 4764,
+    "before_pass_rate": 0.8541141897565071
    },
    {
     "id": "73",
-    "sha": "b083e2c84bc2",
-    "before_pass_rate": 0.929
+    "sha": "e84f5f114930",
+    "gold_asserts": 14,
+    "before_pass_rate": 0.9285714285714286
    }
   ]
  }

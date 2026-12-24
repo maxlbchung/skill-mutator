@@ -28,18 +28,18 @@ Uniform subset (one grader, CPU-only, this machine):
   - the pool is then capped to ~1/3 per library via pick_evenly over id-sorted lists
     (gold-checking all 480 would cost an hour for no extra suite capacity — 160 covers
     the medium tier with headroom).
-Environment note: graded under the packages installed on this machine (numpy 2.2.6,
-pandas 3.0.0, scipy 1.18.0, scikit-learn 1.9.0, lightgbm 4.7.0 at deal time) — NEWER
-than the benchmark's pins (numpy 1.26, pandas 2.2.3, ...). The gold check absorbs the
-skew: any instance whose reference code fails or is nondeterministic under this
-environment is dropped and blocklisted, so every dealt task is one where gold scores
-1.0 right here.
+Environment note: the golds were checked under numpy 2.2.6, pandas 3.0.0, scipy 1.18.0,
+scikit-learn 1.9.0, lightgbm 4.7.0 — NEWER than the benchmark's pins (numpy 1.26, pandas
+2.2.3, ...). The manifest records these versions; a rebuild under others warns, each suite
+carries them in env.json, and the grader exits 3 (never a score) when a reference fails.
 
-Gold check (--redeal only): each pooled instance is graded with the reference solution
-as the deliverable via the real harness — pass_rate must be exactly 1.0 (two seeded
-executions inside the harness, so this doubles as a determinism check). Failures are
-recorded in skill-building/task-blocklist.json (suitegen.record_faulty, source
-"gold-check") and never dealt again.
+Gold check (--redeal only, GOLD_WORKERS at a time like a real run): each pooled instance is
+graded with the reference solution as the deliverable via the real grader. Dropped and
+recorded in skill-building/task-blocklist.json (suitegen.record_faulty, source "gold-check"):
+  - references that do not score exactly 1.0 here (they fail or are nondeterministic);
+  - references slower than MAX_GOLD_SEC — under load they would time out in the grader;
+  - references whose output changes with the state of the GLOBAL random generator: a solution
+    only matches by making the same draws in the same order, which a spec in prose does not pin.
 
 Test cap: the official runner generates n=200 inputs per problem; we call the same
 generator with n=N_TESTS (20) — logged in each meta.json as tests_kept/tests_available
@@ -62,14 +62,13 @@ eval/ is fully gitignored; this script regenerates everything in each suite dir
 """
 
 import ast
+import importlib.util
 import json
 import os
-import re
 import shutil
-import subprocess
 import sys
-import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "..", ".claude", "skills", "benchmark-to-suite", "scripts"))
@@ -86,7 +85,9 @@ MEDIUM = {"train": 20, "val": 20, "test": 60}
 LITE = {"train": 6, "val": 6, "test": 18}
 N_TESTS = 20
 N_TESTS_OFFICIAL = 200     # what the upstream runner generates
-TIMEOUT_SEC = 240          # whole harness run: gold pass + solution pass
+TIMEOUT_SEC = 240          # the delivered module's run over all inputs
+GOLD_WORKERS = 6           # config.json's concurrency
+MAX_GOLD_SEC = 30
 
 PROMPT = (
     "Task {tid}: problem.md specifies a Python data-science function to implement — its "
@@ -118,9 +119,10 @@ matplotlib+seaborn image-SSIM grading and the tensorflow/keras/pytorch deep-lear
 third), rows importing anything beyond stdlib + those five libs dropped, pool capped to
 ~1/3 per library via pick_evenly over id-sorted lists ({pool} instances after the gold
 check). Every pooled instance passed a build-time gold check — the reference solution
-graded 1.0 under THIS machine's library versions (newer than the benchmark's pins;
-incompatible/nondeterministic instances are blocklisted in
-skill-building/task-blocklist.json along with LLM spec-audit flags).
+graded 1.0 in under 30 s with 6 cells in parallel, under the package versions in env.json
+(newer than the benchmark's pins), and its output does not hang on the order of its draws
+from the global random generator; the rest are blocklisted in
+skill-building/task-blocklist.json.
 
 Selection (deterministic, no RNG): suitegen.split_hashed_trainval at 1:1:3
 train:val:test over problem_id ({windows}) — the test window is a sha256 shuffle cut
@@ -131,15 +133,16 @@ library and complexity profiles. Medium ({med_counts}) is picked evenly over the
 key-ordered windows (library/complexity-stratified); lite is picked evenly from medium
 — a nested subset, so lite predicts medium. This suite: {n} tasks — {libdist}.
 
-Grading (run-eval.py, no LLM judge; mirrors the official run_test.py): in a sandboxed
-subprocess, seed random/numpy to 42 (plus AST-injected random_state=42 into known
-stochastic sklearn APIs), generate {n_tests} inputs with the problem's own
+Grading (run-eval.py, no LLM judge; follows the official run_test.py, deviations listed in
+its header): generate {n_tests} seeded inputs with the problem's own
 test_case_input_generator (official uses 200; meta.json logs kept/available), run the
-reference module and the delivered module on the same seeded input stream, and
-deep-compare per-input return values (numpy/pandas/scipy.sparse/sklearn/lightgbm aware,
-tolerance-based). `pass_rate` = fraction of inputs matched (continuous partial credit —
-a candidate exception on one input fails that input only); `solved` = 1.0 iff all
-match. Missing/crashing/timed-out solutions score 0. {TIMEOUT} s limit per task.
+reference and the delivered module on them in separate processes, re-seeding random/numpy
+before each call, and deep-compare per-input return values (numpy/pandas/scipy.sparse/
+sklearn/lightgbm aware, tolerance-based; numpy and Python scalars of one kind are equal).
+`pass_rate` = fraction of inputs matched (continuous partial credit — a candidate exception
+or timeout on one input fails that input only); `solved` = 1.0 iff all match.
+Missing/crashing solutions score 0; a failing reference exits 3 and is never scored.
+{TIMEOUT} s limit for the delivered module.
 
 Contamination: public since May 2025, mined from public GitHub — absolute scores may be
 memorization-inflated; the loop's metric is the skill-induced delta. Intended worker
@@ -216,47 +219,37 @@ def task_files(r):
     return model_files, grader_files
 
 
-def gold_check_one(r):
-    """Grade the reference solution via the real harness; returns (pass_rate_1, why)."""
-    with tempfile.TemporaryDirectory() as tmp:
-        fdir = os.path.join(tmp, "fx")
-        os.makedirs(fdir)
-        for name, blob in [("gold.py", r["ground_truth_code"]),
-                           ("testgen.py", r["test_script"]),
-                           ("grade.json", json.dumps(grade_config(r))),
-                           ("sol.py", r["ground_truth_code"])]:
-            with open(os.path.join(fdir, name), "w", encoding="utf-8", newline="\n") as f:
-                f.write(blob)
-        out_json = os.path.join(tmp, "out.json")
-        try:
-            proc = subprocess.run(
-                [sys.executable, GRADER_SRC, "--harness", fdir,
-                 os.path.join(fdir, "sol.py"), out_json],
-                cwd=tmp, capture_output=True, text=True, timeout=TIMEOUT_SEC,
-                env=dict(os.environ, PYTHONWARNINGS="ignore"))
-        except subprocess.TimeoutExpired:
-            return False, "gold timeout (%ds)" % TIMEOUT_SEC
-        if not os.path.exists(out_json):
-            return False, "harness crashed: " + (proc.stderr or "")[-200:].strip()
-        with open(out_json, encoding="utf-8") as f:
-            res = json.load(f)
-        if sum(res["results"]) == N_TESTS and len(res["results"]) == N_TESTS:
-            return True, ""
-        return False, res["first_fail"] or "gold pass_rate < 1"
+def load_grader():
+    spec = importlib.util.spec_from_file_location("dsc_grader", GRADER_SRC)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
-def verify_pool(pool, skill_dir):
+def gold_check_one(grader, r):
+    """Why the reference cannot be a task, or None."""
+    _, key = task_files(r)
+    v = grader.grade(key["gold.py"], key)
+    if "infra" in v or v["first_fail"]:
+        return "gold fails: " + (v.get("infra") or v["first_fail"])
+    if v["gold_seconds"] > MAX_GOLD_SEC:
+        return f"gold too slow: over {MAX_GOLD_SEC}s with {GOLD_WORKERS} cells in parallel"
+    v = grader.grade(key["gold.py"], key, call_seed=1042)
+    if "infra" in v or v["first_fail"]:
+        return "gold's output depends on the order of its draws from the global random generator"
+    return None
+
+
+def verify_pool(pool, grader, skill_dir):
     kept, dropped = [], []
     t0 = time.time()
-    for i, r in enumerate(pool, 1):
-        ok, why = gold_check_one(r)
-        if ok:
-            kept.append(r)
-        else:
-            dropped.append((r["problem_id"], why))
-            print(f"  DROP {r['problem_id']}: {why}")
-        if i % 20 == 0:
-            print(f"  gold check {i}/{len(pool)} ({time.time() - t0:.0f}s elapsed)")
+    with ThreadPoolExecutor(GOLD_WORKERS) as ex:
+        for r, why in zip(pool, ex.map(lambda r: gold_check_one(grader, r), pool)):
+            if why is None:
+                kept.append(r)
+            else:
+                dropped.append((r["problem_id"], why))
+                print(f"  DROP {r['problem_id']}: {why}")
     print(f"verify: {len(kept)} kept, {len(dropped)} dropped ({time.time() - t0:.0f}s)")
     if dropped:
         n = suitegen.record_faulty(skill_dir, "dscodebench", [
@@ -269,17 +262,18 @@ def sort_key(r):
     return (r["library"], len(r["ground_truth_code"]))
 
 
-def compute_plan(skill_dir):
+def compute_plan(grader, skill_dir):
     """The SELECTION: filter, blocklist, gold-check, split, tier. Runs only on --redeal
     or a first build; ordinary rebuilds reproduce the committed manifest."""
     pool = suitegen.apply_blocklist(load_pool(), lambda r: r["problem_id"],
                                     suitegen.load_blocklist(skill_dir))
-    pool = verify_pool(pool, skill_dir)
+    pool = verify_pool(pool, grader, skill_dir)
     windows = dict(zip(["train", "val", "test"], suitegen.split_hashed_trainval(
         pool, id_of=lambda r: r["problem_id"], ratio=RATIO, key=sort_key)))
     extra = {
         "pool": len(pool),
         "windows": ", ".join(f"{s}={len(windows[s])}" for s in ["train", "val", "test"]),
+        "packages": grader.package_versions(),
     }
     print(f"splits: {extra['windows']}")
     plan = {}
@@ -305,14 +299,18 @@ def plan_from_manifest(doc):
 
 
 def main():
+    grader = load_grader()
     skill_dir = os.path.normpath(os.path.join(HERE, ".."))
     redeal = "--redeal" in sys.argv[1:]
     manifest = None if redeal else suitegen.load_manifest(skill_dir)
     if manifest is None:
-        plan, extra = compute_plan(skill_dir)
+        plan, extra = compute_plan(grader, skill_dir)
     else:
         print("building from suite-manifest.json (recorded selection) — --redeal to recompute")
         plan, extra = plan_from_manifest(manifest)
+        for name, have in grader.package_versions().items():
+            if have != extra["packages"][name]:
+                print(f"WARNING: {name} {have} installed, golds were checked under {extra['packages'][name]}")
     med_counts = "/".join(str(MEDIUM[s]) for s in ["train", "val", "test"])
 
     record = {}
@@ -340,11 +338,15 @@ def main():
                         "func": r["_func"],
                         "gt_len": len(r["ground_truth_code"]),
                         "tests_kept": N_TESTS,
+                        "hidden_tests": N_TESTS,
                         "tests_available": N_TESTS_OFFICIAL,
                     },
                 )
+                suitegen.write_gold(sdir, f"t{i}", "solution.py", r["ground_truth_code"])
             w.finish()
             shutil.copyfile(GRADER_SRC, os.path.join(sdir, "run-eval.py"))
+            with open(os.path.join(sdir, "env.json"), "w", encoding="utf-8", newline="\n") as f:
+                json.dump({"packages": extra["packages"]}, f, indent=1)
             libdist = " / ".join(f"{lib} {sum(1 for r in chosen if r['library'] == lib)}"
                                  for lib in LIBS)
             with open(os.path.join(sdir, "suite.md"), "w", encoding="utf-8", newline="\n") as f:

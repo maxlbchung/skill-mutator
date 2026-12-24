@@ -5,9 +5,10 @@
 - `#t` and `ipairs` stop at the first nil — a "list" with a nil hole silently truncates.
   Never store nil in an array you will iterate or measure.
 - Lua 5.4 distinguishes integers and floats: `3 / 2` is `1.5` (always float), `3 // 2`
-  is `1` (floor division), `math.floor` returns an integer. A result that should be `2`
-  but prints `2.0` fails exact comparison — keep integer math in `//`, `%`, `math.floor`
-  / `math.ceil` (then `math.tointeger` if a float crept in).
+  is `1` (floor division), `math.floor` returns an integer. `2 == 2.0` is true, but they
+  print differently (`2` vs `2.0`), so it matters wherever a number becomes text — keep
+  integer math in `//`, `%`, `math.floor` / `math.ceil` (then `math.tointeger` if a float
+  crept in).
 - Only `nil` and `false` are falsy — `0` and `""` are TRUE. `if x then` passes for 0.
 - There is no `continue`; restructure with `goto continue` + `::continue::` or nested if.
 - Variables are global unless declared `local` — a typo'd assignment creates a global,

@@ -1,160 +1,666 @@
 {
  "benchmark": "cipherbank",
  "suites": {
-  "cipher-train-lite": [
+  "cipher-train-medium": [
+   {
+    "id": 102,
+    "algorithm": "Rot13",
+    "sha": "241da5d82832"
+   },
+   {
+    "id": 39,
+    "algorithm": "SwapPairs",
+    "sha": "af953e5ea61b"
+   },
+   {
+    "id": 171,
+    "algorithm": "Vigenere",
+    "sha": "7f0fbd3d38ae"
+   },
+   {
+    "id": 242,
+    "algorithm": "ParityShift",
+    "sha": "b6b095aee6e1"
+   },
+   {
+    "id": 8,
+    "algorithm": "Atbash",
+    "sha": "1fbbd4253859"
+   },
    {
     "id": 245,
+    "algorithm": "Reverse",
+    "sha": "0235d17b4c39"
+   },
+   {
+    "id": 55,
     "algorithm": "Rot13",
-    "sha": "314b07cac4ce"
+    "sha": "0014b72e4c4b"
    },
    {
     "id": 235,
-    "algorithm": "Atbash",
-    "sha": "687a25fe1f3c"
-   },
-   {
-    "id": 65,
-    "algorithm": "Reverse",
-    "sha": "665028f9370c"
-   },
-   {
-    "id": 50,
     "algorithm": "SwapPairs",
-    "sha": "d4eefcf971a8"
+    "sha": "d3160e593497"
    },
    {
-    "id": 190,
+    "id": 247,
     "algorithm": "Vigenere",
-    "sha": "9488db6389d3"
+    "sha": "572771a4be5b"
    },
    {
-    "id": 120,
+    "id": 135,
     "algorithm": "ParityShift",
-    "sha": "f602162c16b7"
+    "sha": "8f0a069053d8"
+   },
+   {
+    "id": 52,
+    "algorithm": "Atbash",
+    "sha": "889aec584153"
+   },
+   {
+    "id": 80,
+    "algorithm": "Reverse",
+    "sha": "b40e5570cf6e"
+   },
+   {
+    "id": 29,
+    "algorithm": "Rot13",
+    "sha": "0b19c745a5ce"
+   },
+   {
+    "id": 98,
+    "algorithm": "SwapPairs",
+    "sha": "497ebb8926d3"
+   },
+   {
+    "id": 199,
+    "algorithm": "Vigenere",
+    "sha": "7a1da3450544"
+   },
+   {
+    "id": 203,
+    "algorithm": "ParityShift",
+    "sha": "f06c28824a89"
+   },
+   {
+    "id": 216,
+    "algorithm": "Atbash",
+    "sha": "385451c13e9e"
+   },
+   {
+    "id": 220,
+    "algorithm": "Reverse",
+    "sha": "2377ceddb987"
+   },
+   {
+    "id": 256,
+    "algorithm": "Rot13",
+    "sha": "332a47f278ed"
+   },
+   {
+    "id": 101,
+    "algorithm": "SwapPairs",
+    "sha": "2b7a8b5e0924"
+   }
+  ],
+  "cipher-train-lite": [
+   {
+    "id": 102,
+    "algorithm": "Rot13",
+    "sha": "241da5d82832"
+   },
+   {
+    "id": 242,
+    "algorithm": "ParityShift",
+    "sha": "b6b095aee6e1"
+   },
+   {
+    "id": 235,
+    "algorithm": "SwapPairs",
+    "sha": "d3160e593497"
+   },
+   {
+    "id": 52,
+    "algorithm": "Atbash",
+    "sha": "889aec584153"
+   },
+   {
+    "id": 199,
+    "algorithm": "Vigenere",
+    "sha": "7a1da3450544"
+   },
+   {
+    "id": 220,
+    "algorithm": "Reverse",
+    "sha": "2377ceddb987"
+   }
+  ],
+  "cipher-val-medium": [
+   {
+    "id": 84,
+    "algorithm": "Rot13",
+    "sha": "1c929cf18f58"
+   },
+   {
+    "id": 86,
+    "algorithm": "SwapPairs",
+    "sha": "b0b0f297bd49"
+   },
+   {
+    "id": 104,
+    "algorithm": "Vigenere",
+    "sha": "05fed6ff3631"
+   },
+   {
+    "id": 103,
+    "algorithm": "ParityShift",
+    "sha": "f9ef24f9d6bd"
+   },
+   {
+    "id": 28,
+    "algorithm": "Atbash",
+    "sha": "2b66267e25a6"
+   },
+   {
+    "id": 53,
+    "algorithm": "Reverse",
+    "sha": "a9a85a8f2228"
+   },
+   {
+    "id": 10,
+    "algorithm": "Rot13",
+    "sha": "a1e396f395bc"
+   },
+   {
+    "id": 81,
+    "algorithm": "SwapPairs",
+    "sha": "1c0228592304"
+   },
+   {
+    "id": 154,
+    "algorithm": "Vigenere",
+    "sha": "9ec9b96b51d2"
+   },
+   {
+    "id": 119,
+    "algorithm": "ParityShift",
+    "sha": "372a465ef0fa"
+   },
+   {
+    "id": 156,
+    "algorithm": "Atbash",
+    "sha": "25c716fbc470"
+   },
+   {
+    "id": 141,
+    "algorithm": "Reverse",
+    "sha": "79c104e288f0"
+   },
+   {
+    "id": 130,
+    "algorithm": "Rot13",
+    "sha": "ac18a73a1824"
+   },
+   {
+    "id": 173,
+    "algorithm": "SwapPairs",
+    "sha": "c803eb4a2ee3"
+   },
+   {
+    "id": 201,
+    "algorithm": "Vigenere",
+    "sha": "622ad20dab26"
+   },
+   {
+    "id": 250,
+    "algorithm": "ParityShift",
+    "sha": "eabf4cb6f685"
+   },
+   {
+    "id": 18,
+    "algorithm": "Atbash",
+    "sha": "26a9824cf525"
+   },
+   {
+    "id": 219,
+    "algorithm": "Reverse",
+    "sha": "236148815984"
+   },
+   {
+    "id": 223,
+    "algorithm": "Rot13",
+    "sha": "1e0d89f7eff6"
+   },
+   {
+    "id": 260,
+    "algorithm": "SwapPairs",
+    "sha": "20be507e752c"
    }
   ],
   "cipher-val-lite": [
    {
-    "id": 107,
-    "algorithm": "Polybius",
-    "sha": "64debb195238"
+    "id": 84,
+    "algorithm": "Rot13",
+    "sha": "1c929cf18f58"
    },
    {
-    "id": 130,
-    "algorithm": "WordShift",
-    "sha": "6cba38af890f"
+    "id": 103,
+    "algorithm": "ParityShift",
+    "sha": "f9ef24f9d6bd"
    },
    {
-    "id": 13,
-    "algorithm": "DualAvgCode",
-    "sha": "e6f92c0cfafa"
+    "id": 81,
+    "algorithm": "SwapPairs",
+    "sha": "1c0228592304"
    },
    {
-    "id": 203,
-    "algorithm": "Polybius",
-    "sha": "af76813c0ef7"
+    "id": 156,
+    "algorithm": "Atbash",
+    "sha": "25c716fbc470"
    },
    {
-    "id": 3,
-    "algorithm": "WordShift",
-    "sha": "894896950e33"
+    "id": 201,
+    "algorithm": "Vigenere",
+    "sha": "622ad20dab26"
    },
    {
-    "id": 218,
-    "algorithm": "DualAvgCode",
-    "sha": "172bd770d7f8"
+    "id": 219,
+    "algorithm": "Reverse",
+    "sha": "236148815984"
    }
   ],
-  "cipher-test-lite": [
+  "cipher-test-medium": [
    {
-    "id": 58,
+    "id": 36,
     "algorithm": "Rot13",
-    "sha": "6b1dfbaf17fa"
+    "sha": "821bec7e3d9a"
    },
    {
-    "id": 172,
+    "id": 82,
     "algorithm": "SwapPairs",
-    "sha": "104bacf09838"
+    "sha": "3adf8e87e771"
+   },
+   {
+    "id": 6,
+    "algorithm": "Polybius",
+    "sha": "c17bae0bb285"
+   },
+   {
+    "id": 85,
+    "algorithm": "Vigenere",
+    "sha": "ac5d7662f6bf"
+   },
+   {
+    "id": 14,
+    "algorithm": "ParityShift",
+    "sha": "ab85eb9262d2"
+   },
+   {
+    "id": 5,
+    "algorithm": "WordShift",
+    "sha": "2fb0bade46c3"
+   },
+   {
+    "id": 123,
+    "algorithm": "Atbash",
+    "sha": "85639e70bcc9"
+   },
+   {
+    "id": 90,
+    "algorithm": "Reverse",
+    "sha": "943cea67001e"
+   },
+   {
+    "id": 168,
+    "algorithm": "DualAvgCode",
+    "sha": "d4008e486af6"
+   },
+   {
+    "id": 71,
+    "algorithm": "Rot13",
+    "sha": "24cc4d997881"
+   },
+   {
+    "id": 58,
+    "algorithm": "SwapPairs",
+    "sha": "5ed28e488ab5"
    },
    {
     "id": 189,
-    "algorithm": "Vigenere",
-    "sha": "3383866c92b2"
+    "algorithm": "Polybius",
+    "sha": "444f91fc7c53"
    },
    {
-    "id": 248,
+    "id": 210,
+    "algorithm": "Vigenere",
+    "sha": "8a9d5d9d150b"
+   },
+   {
+    "id": 150,
     "algorithm": "ParityShift",
-    "sha": "822ebc497e91"
+    "sha": "a4db6027826b"
    },
    {
-    "id": 180,
-    "algorithm": "Atbash",
-    "sha": "191f51fa6a1b"
-   },
-   {
-    "id": 244,
-    "algorithm": "Polybius",
-    "sha": "74d9e529a94f"
-   },
-   {
-    "id": 121,
+    "id": 191,
     "algorithm": "WordShift",
-    "sha": "916a392b1a3f"
+    "sha": "3e296ec0fb8a"
    },
    {
-    "id": 226,
-    "algorithm": "DualAvgCode",
-    "sha": "b3e4bded1482"
-   },
-   {
-    "id": 48,
-    "algorithm": "Reverse",
-    "sha": "ed7401479caa"
-   },
-   {
-    "id": 249,
-    "algorithm": "SwapPairs",
-    "sha": "43fb0e6023cc"
-   },
-   {
-    "id": 77,
-    "algorithm": "Vigenere",
-    "sha": "2279c2a36288"
-   },
-   {
-    "id": 25,
-    "algorithm": "Rot13",
-    "sha": "7b38934f1f5f"
-   },
-   {
-    "id": 202,
-    "algorithm": "Polybius",
-    "sha": "4b838dcc7aad"
+    "id": 209,
+    "algorithm": "Atbash",
+    "sha": "ea3e61b0fd5b"
    },
    {
     "id": 89,
+    "algorithm": "Reverse",
+    "sha": "bbd5e3c3676e"
+   },
+   {
+    "id": 69,
     "algorithm": "DualAvgCode",
-    "sha": "158cd56c4404"
+    "sha": "4eae13bd22de"
+   },
+   {
+    "id": 72,
+    "algorithm": "Rot13",
+    "sha": "7891ea90d6d2"
+   },
+   {
+    "id": 79,
+    "algorithm": "SwapPairs",
+    "sha": "76c77e2da7cb"
+   },
+   {
+    "id": 167,
+    "algorithm": "Polybius",
+    "sha": "af761e1e0cc7"
+   },
+   {
+    "id": 212,
+    "algorithm": "Vigenere",
+    "sha": "38c10081f561"
+   },
+   {
+    "id": 192,
+    "algorithm": "ParityShift",
+    "sha": "168d4839bc20"
+   },
+   {
+    "id": 74,
+    "algorithm": "WordShift",
+    "sha": "8bde2471957c"
+   },
+   {
+    "id": 76,
+    "algorithm": "Atbash",
+    "sha": "423598d331be"
+   },
+   {
+    "id": 24,
+    "algorithm": "Reverse",
+    "sha": "0cdd92771d67"
+   },
+   {
+    "id": 96,
+    "algorithm": "DualAvgCode",
+    "sha": "6198d25d2e73"
+   },
+   {
+    "id": 248,
+    "algorithm": "Rot13",
+    "sha": "205c2a3e0627"
+   },
+   {
+    "id": 140,
+    "algorithm": "SwapPairs",
+    "sha": "004ec1611b7a"
+   },
+   {
+    "id": 249,
+    "algorithm": "Polybius",
+    "sha": "9cc1a1c28b3b"
+   },
+   {
+    "id": 45,
+    "algorithm": "Vigenere",
+    "sha": "d9c6e4329856"
+   },
+   {
+    "id": 30,
+    "algorithm": "ParityShift",
+    "sha": "b25fd28d7409"
+   },
+   {
+    "id": 95,
+    "algorithm": "WordShift",
+    "sha": "cfc9b3b31e41"
+   },
+   {
+    "id": 110,
+    "algorithm": "Atbash",
+    "sha": "c3e8a927414a"
+   },
+   {
+    "id": 159,
+    "algorithm": "Reverse",
+    "sha": "65ebf686bd3b"
+   },
+   {
+    "id": 32,
+    "algorithm": "DualAvgCode",
+    "sha": "a91a43427470"
+   },
+   {
+    "id": 139,
+    "algorithm": "Rot13",
+    "sha": "b288b2df6861"
+   },
+   {
+    "id": 213,
+    "algorithm": "SwapPairs",
+    "sha": "5cc02be153d4"
+   },
+   {
+    "id": 157,
+    "algorithm": "Polybius",
+    "sha": "ec30fcac036c"
+   },
+   {
+    "id": 198,
+    "algorithm": "Vigenere",
+    "sha": "46cd80a4a7e7"
    },
    {
     "id": 97,
+    "algorithm": "ParityShift",
+    "sha": "44adc5c068ce"
+   },
+   {
+    "id": 177,
+    "algorithm": "WordShift",
+    "sha": "8b7bf5eeec0d"
+   },
+   {
+    "id": 170,
     "algorithm": "Atbash",
-    "sha": "a9851dca3c29"
+    "sha": "eb99717579b5"
+   },
+   {
+    "id": 138,
+    "algorithm": "Reverse",
+    "sha": "b24fc7b25d11"
+   },
+   {
+    "id": 33,
+    "algorithm": "DualAvgCode",
+    "sha": "840d177ba7bb"
+   },
+   {
+    "id": 35,
+    "algorithm": "Rot13",
+    "sha": "d7f67eb6472a"
+   },
+   {
+    "id": 251,
+    "algorithm": "SwapPairs",
+    "sha": "63173793bf1b"
+   },
+   {
+    "id": 205,
+    "algorithm": "Polybius",
+    "sha": "ddfe1d20fd51"
+   },
+   {
+    "id": 61,
+    "algorithm": "Vigenere",
+    "sha": "064a0105f0a8"
+   },
+   {
+    "id": 253,
+    "algorithm": "ParityShift",
+    "sha": "2537e1d4c474"
+   },
+   {
+    "id": 176,
+    "algorithm": "WordShift",
+    "sha": "ef0259d32e74"
+   },
+   {
+    "id": 207,
+    "algorithm": "Atbash",
+    "sha": "bac8ed97c967"
+   },
+   {
+    "id": 224,
+    "algorithm": "Reverse",
+    "sha": "4cc868dfe6c1"
+   },
+   {
+    "id": 221,
+    "algorithm": "DualAvgCode",
+    "sha": "ca8e7379cf87"
+   },
+   {
+    "id": 259,
+    "algorithm": "Rot13",
+    "sha": "8ee184a438c5"
+   },
+   {
+    "id": 239,
+    "algorithm": "SwapPairs",
+    "sha": "baa6abf52485"
+   },
+   {
+    "id": 19,
+    "algorithm": "Polybius",
+    "sha": "efa4bf429e0f"
+   },
+   {
+    "id": 99,
+    "algorithm": "Vigenere",
+    "sha": "a4735fc19f41"
+   },
+   {
+    "id": 230,
+    "algorithm": "ParityShift",
+    "sha": "0582aa2cd521"
    },
    {
     "id": 227,
     "algorithm": "WordShift",
-    "sha": "f0c777c0e5d2"
+    "sha": "8329474ca3e7"
+   }
+  ],
+  "cipher-test-lite": [
+   {
+    "id": 36,
+    "algorithm": "Rot13",
+    "sha": "821bec7e3d9a"
    },
    {
-    "id": 261,
+    "id": 85,
+    "algorithm": "Vigenere",
+    "sha": "ac5d7662f6bf"
+   },
+   {
+    "id": 123,
+    "algorithm": "Atbash",
+    "sha": "85639e70bcc9"
+   },
+   {
+    "id": 58,
+    "algorithm": "SwapPairs",
+    "sha": "5ed28e488ab5"
+   },
+   {
+    "id": 150,
     "algorithm": "ParityShift",
-    "sha": "3cd63a4f7537"
+    "sha": "a4db6027826b"
    },
    {
-    "id": 169,
+    "id": 89,
     "algorithm": "Reverse",
-    "sha": "f9c4152e7191"
+    "sha": "bbd5e3c3676e"
+   },
+   {
+    "id": 167,
+    "algorithm": "Polybius",
+    "sha": "af761e1e0cc7"
+   },
+   {
+    "id": 74,
+    "algorithm": "WordShift",
+    "sha": "8bde2471957c"
+   },
+   {
+    "id": 96,
+    "algorithm": "DualAvgCode",
+    "sha": "6198d25d2e73"
+   },
+   {
+    "id": 248,
+    "algorithm": "Rot13",
+    "sha": "205c2a3e0627"
+   },
+   {
+    "id": 45,
+    "algorithm": "Vigenere",
+    "sha": "d9c6e4329856"
+   },
+   {
+    "id": 110,
+    "algorithm": "Atbash",
+    "sha": "c3e8a927414a"
+   },
+   {
+    "id": 213,
+    "algorithm": "SwapPairs",
+    "sha": "5cc02be153d4"
+   },
+   {
+    "id": 97,
+    "algorithm": "ParityShift",
+    "sha": "44adc5c068ce"
+   },
+   {
+    "id": 138,
+    "algorithm": "Reverse",
+    "sha": "b24fc7b25d11"
+   },
+   {
+    "id": 205,
+    "algorithm": "Polybius",
+    "sha": "ddfe1d20fd51"
+   },
+   {
+    "id": 176,
+    "algorithm": "WordShift",
+    "sha": "ef0259d32e74"
+   },
+   {
+    "id": 221,
+    "algorithm": "DualAvgCode",
+    "sha": "ca8e7379cf87"
    }
   ]
  }

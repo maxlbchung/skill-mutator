@@ -11,7 +11,9 @@
 #   leaf_accuracy = matching expected leaves / total expected leaves   (the gradient)
 #   solved        = 1.0 iff every expected leaf matches
 # Extra leaves in the deliverable are ignored — tighten if your task forbids them.
-# Deterministic; malformed or missing output scores 0 instead of raising.
+# Deterministic; malformed, missing or undecodable output (or a directory in its place) scores 0
+# under the same two test names instead of raising. Exit code 3 with NO result means the SUITE is
+# at fault (answer key missing or broken): retried by the harness, never scored.
 
 import json
 import os
@@ -40,19 +42,24 @@ def main():
         sys.exit("usage: run-eval.py <task-id> <cell-cwd> <result-path>")
     task_id, cell_cwd, result_path = sys.argv[1], sys.argv[2], sys.argv[3]
 
-    with open(os.path.join("fixtures", task_id, "expected.json"), encoding="utf-8") as f:
-        expected = dict(leaves(json.load(f)))
-    assert expected, "answer key has no leaves"
+    key = os.path.join("fixtures", task_id, "expected.json")
+    try:
+        with open(key, encoding="utf-8") as f:
+            expected = dict(leaves(json.load(f)))
+        assert expected, "no leaves"
+    except (OSError, ValueError, AssertionError) as e:
+        print("INFRA: answer key %s is missing or broken: %r" % (key, e), file=sys.stderr)
+        sys.exit(3)
 
     produced, detail = {}, None
     deliverable = os.path.join(cell_cwd, "output", DELIVERABLE)
-    if not os.path.exists(deliverable):
+    if not os.path.isfile(deliverable):
         detail = "output/%s not found" % DELIVERABLE
     else:
         try:
-            with open(deliverable, encoding="utf-8") as f:
+            with open(deliverable, encoding="utf-8-sig") as f:  # tolerate a BOM
                 produced = dict(leaves(json.load(f)))
-        except (json.JSONDecodeError, UnicodeDecodeError) as e:
+        except (ValueError, RecursionError) as e:  # bad JSON, bad UTF-8, absurd nesting
             detail = "output/%s is not valid JSON: %s" % (DELIVERABLE, e)
 
     correct = sum(1 for k, v in expected.items() if k in produced and produced[k] == v)

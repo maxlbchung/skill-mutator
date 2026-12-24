@@ -35,7 +35,30 @@ validation.
   frontier-difficulty bench that floors haiku may sit mid-band for opus/fable. Record the
   intended tier in the suite.md prose.
 - **Uniform subset** — filter to instances one grader can score identically (e.g. LCB was
-  filtered to stdin/stdout problems, dropping functional-call ones).
+  filtered to stdin/stdout problems, dropping functional-call ones). Drop statements that
+  accept any of several answers or a numeric tolerance when the grader compares exactly.
+- **Hidden tests that decide** — at least 5 per task that the agent cannot read off its
+  inputs (3 where the benchmark has few; set `min_hidden_tests` in suite.md). A visible
+  sample is not a test: with samples in the hidden set, a program that prints the samples'
+  answers earned `solved` on 12 of 100 LCB tasks.
+
+## The grader's contract: whose fault was it?
+
+A score of 0 says "the skill's output was bad". A grader must never say that about its own
+breakage, and must never stay silent about bad output:
+
+- **Bad deliverable** (missing, empty, a directory, not UTF-8, unparsable, crashing, too slow):
+  exit 0 and write a result under the SAME test names as always, score 0. Read text with
+  `utf-8-sig`, so a byte-order mark costs nothing.
+- **Broken setup** (answer key or fixture missing or corrupt, interpreter or package missing,
+  the reference solution itself failing): print the reason to stderr and **exit 3 without a
+  result file**. The runner retries such a cell and never scores it.
+
+Also: do not run delivered code in the suite dir (it could read the key) — give it a temp
+directory; send its output to files with a size cap; feed the tests and a per-run random key
+to an in-process harness over stdin, so printing a fake result line counts for nothing; fix
+the hash seed and re-seed random generators. Rescale a score whose floor is high (handing the
+input back untouched scored 0.5 on canitedit) so that no work earns 0.
 
 ## Suite manifest — the recorded selection
 
@@ -64,13 +87,17 @@ delete an entry to re-admit the instance on the next build. Three feeders:
 - **Gold check** (build-time, mechanical): where the benchmark ships reference solutions,
   the adapter grades them against the hidden tests — gold must score solved=1.0 (and,
   where meaningful, the unedited input must NOT) — and records failures via
-  `suitegen.record_faulty`. See `skills/canitedit`'s `verify_pool`.
+  `suitegen.record_faulty`. See `skills/canitedit`'s `verify_pool`. Run it with as many
+  graders in parallel as a real run (`config.json` `concurrency`), and drop golds that are
+  slow, depend on the clock, or change with the state of the global random generator
+  (`skills/dscodebench`). Save each gold with `suitegen.write_gold` for `validate.mjs`.
 - **LLM spec audit** (one-time, per pool):
   `node .claude/skills/benchmark-to-suite/scripts/audit-tasks.mjs <suite-dir>...`
   shows a judge model each task's instruction+inputs beside its hidden grader files and
   flags contradictions, unstated requirements, and ambiguous specs (conservative: fair
   difficulty is not faultiness). Audit the largest built tier of all three splits (that
-  covers the pool), review the flags, then rebuild so exclusions take effect.
+  covers the pool), review the flags, then rebuild so exclusions take effect. Large files
+  are shortened for the judge; such verdicts are marked `[judged on a part: ...]`.
 - **Manual**: autopsied defects go in by hand with `source: "manual"`.
 
 A new blocklist entry takes effect at the next `--redeal` (default builds keep
@@ -83,15 +110,17 @@ reproducing the committed manifest, which records the selection the entry predat
    `python .claude/skills/benchmark-to-suite/scripts/suitegen.py scaffold skills/<name> [--prefix <short>] --grader run-program`
    Graders: `run-program` (program vs hidden stdin/stdout tests) or `match-json` (JSON
    deliverable vs answer key, leaf-level partial credit). A custom grader must follow the
-   contract documented at the top of either template.
+   contract above; either template shows it.
 2. **Download** raw data to `skills/<name>/skill-building/data/` (already gitignored). Record
    the exact URL + version in the adapter header. If a field needs unpickling (untrusted!),
    use `suitegen.decode_b64_zlib_pickle_json` / `safe_unpickle_primitives` — never raw
    `pickle.loads`, the permission sandbox will (rightly) block it.
 3. **Write the adapter** by filling the scaffolded `build-suites.py` TODOs, using from
-   `suitegen`: `SuiteWriter` (fixtures + tasks.jsonl), `split_hashed` (2:1:7 disjoint
+   `suitegen`: `SuiteWriter` (fixtures + tasks.jsonl), `split_hashed` (1:1:3 disjoint
    splits assigned by a deterministic hash shuffle of stable ids), `pick_evenly`
-   (deterministic selection), `cap_tests` (bound grading time; log kept/total). Rules:
+   (deterministic selection), `cap_tests` (bound grading time, keeping tests of all sizes;
+   log kept/total and drop the task when too few survive). Record `hidden_tests` in each
+   task's meta.json. Rules:
    - Deterministic end to end: no RNG, no timestamps; give every instance a stable id
      (dataset id, source path — never a list position) and split with `split_hashed`. The
      sha256 order is a reproducible shuffle, so splits are difficulty-balanced draws of
@@ -130,7 +159,11 @@ reproducing the committed manifest, which records the selection the entry predat
 5. **Wire** `config.json`: add all six suites under `"suites"` as
    `"<prefix>-<split>-<size>": "skills/<name>/eval/<prefix>-<split>-<size>"`.
 6. **Verify** (all four must pass before declaring done):
-   - `node .claude/skills/benchmark-to-suite/scripts/validate.mjs skills/<name>/eval/*` (all six).
+   - `node .claude/skills/benchmark-to-suite/scripts/validate.mjs skills/<name>/eval/*` (all six
+     at once; add `--all` before shipping). Besides the files it checks split overlap, hidden
+     test counts, manifest and blocklist, and runs the grader: bad deliverables, the same one
+     twice, a broken answer key (exit 3), and the gold where there is one. Read its warnings:
+     a val split under 20 tasks cannot settle a KEEP/REJECT.
    - `python .claude/skills/benchmark-to-suite/scripts/smoke.py <suite-dir> t1 <known-correct-solution>` → solved 1.0.
      Hand-solve the easiest task to produce this solution; also run a known-wrong one (expect
      partial credit) and `--empty` (expect 0, not a crash).

@@ -7,7 +7,7 @@
 # emit one test PER data-quality dimension, so the optimizer gets a rich gradient and the dashboard
 # per-test grid shows exactly where a skill version wins or loses. Every score is continuous [0,1]
 # partial credit (the cell's eval score is the mean of these tests). Dimensions:
-#   structural   output_exists        : the deliverable file was actually written
+#   structural   output_exists        : the deliverable file was written, with rows in it
 #                columns_consistent   : produced rows all have the canonical column count (valid CSV)
 #                header_correct        : the header row survived normalization correctly
 #   accuracy     row_precision         : matched / produced  (penalizes leftover messy/dup/blank rows)
@@ -80,17 +80,25 @@ def main():
         sys.exit("usage: run-eval.py <task-id> <cell-cwd> <result-path>")
     task_id, cell_cwd, result_path = sys.argv[1], sys.argv[2], sys.argv[3]
 
-    with open(os.path.join("fixtures", task_id, "original.csv"), encoding="utf-8") as f:
-        original = parse_rows(f.read())
-    expected = normalize(original, RULES)
+    try:
+        with open(os.path.join("fixtures", task_id, "original.csv"), encoding="utf-8") as f:
+            original = parse_rows(f.read())
+        expected = normalize(original, RULES)
+        assert expected, "no rows"
+    except (OSError, ValueError, AssertionError) as e:  # the suite's fault: retried, never scored
+        print("INFRA: fixture of %s is missing or broken: %r" % (task_id, e), file=sys.stderr)
+        sys.exit(3)
 
     deliverable = os.path.join(cell_cwd, "output", "cleaned.csv")
-    exists = os.path.exists(deliverable)
+    exists = os.path.isfile(deliverable)
+    produced = []
     if exists:
-        with open(deliverable, encoding="utf-8") as f:
-            produced = parse_rows(f.read())
-    else:
-        produced = []
+        try:
+            with open(deliverable, encoding="utf-8-sig") as f:  # tolerate a BOM
+                produced = parse_rows(f.read())
+        except UnicodeDecodeError:
+            pass
+        exists = bool(produced)  # an empty or undecodable file is no deliverable
 
     np_ = len(produced)
 
@@ -118,7 +126,7 @@ def main():
     orig_blank = sum(1 for r in original if is_blank(r))
     blank_rows_precision = (np_ - produced_blank) / np_ if np_ else 0.0
     blank_removed = orig_blank - min(produced_blank, orig_blank)
-    blank_rows_recall = (blank_removed / orig_blank) if orig_blank else (1.0 if np_ else 0.0)
+    blank_rows_recall = 0.0 if not np_ else (blank_removed / orig_blank) if orig_blank else 1.0
 
     # ---- duplicate-row removal (dedupe) ----
     distinct = len(multiset(produced))
@@ -126,7 +134,7 @@ def main():
 
     tests = [
         {"name": "output_exists", "score": output_exists,
-         "detail": "output/cleaned.csv written" if exists else "MISSING output/cleaned.csv"},
+         "detail": "output/cleaned.csv written" if exists else "output/cleaned.csv missing, empty or not UTF-8"},
         {"name": "columns_consistent", "score": round(columns_consistent, 6),
          "detail": "%d/%d rows have %d columns" % (ok_cols, np_, exp_cols)},
         {"name": "header_correct", "score": header_correct,

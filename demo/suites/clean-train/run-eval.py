@@ -65,16 +65,23 @@ def main():
         sys.exit("usage: run-eval.py <task-id> <cell-cwd> <result-path>")
     task_id, cell_cwd, result_path = sys.argv[1], sys.argv[2], sys.argv[3]
 
-    with open(os.path.join("fixtures", task_id, "original.csv"), encoding="utf-8") as f:
-        original = parse_rows(f.read())
-    expected = normalize(original, RULES)
+    try:
+        with open(os.path.join("fixtures", task_id, "original.csv"), encoding="utf-8") as f:
+            original = parse_rows(f.read())
+        expected = normalize(original, RULES)
+        assert expected, "no rows"
+    except (OSError, ValueError, AssertionError) as e:  # the suite's fault: retried, never scored
+        print("INFRA: fixture of %s is missing or broken: %r" % (task_id, e), file=sys.stderr)
+        sys.exit(3)
 
     deliverable = os.path.join(cell_cwd, "output", "cleaned.csv")
-    if os.path.exists(deliverable):
-        with open(deliverable, encoding="utf-8") as f:
-            produced = parse_rows(f.read())
-    else:
-        produced = []
+    produced = []
+    if os.path.isfile(deliverable):
+        try:
+            with open(deliverable, encoding="utf-8-sig") as f:  # tolerate a BOM
+                produced = parse_rows(f.read())
+        except UnicodeDecodeError:  # no usable CSV was delivered
+            pass
 
     matched = overlap(produced, expected)
     precision = matched / len(produced) if produced else 0.0

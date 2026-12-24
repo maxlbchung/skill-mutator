@@ -20,11 +20,12 @@ no true gold check; this build substitutes a mechanical harness check per instan
 verify_pool):
 
   - the check scanner must account for every `(check-within` occurrence;
-  - the transformed harness (a prelude that shadows check-within with a counting macro —
-    per-check with-handlers isolation, deep tolerance-compare — plus a `##RESULT## p/t`
-    marker; rackunit itself is NOT required, so minimal Racket suffices) must run: a
-    do-nothing stub solution must produce the marker, the runtime check count must equal
-    the static count, and the stub must NOT pass every check;
+  - the hidden tests chunk (check-within turned into thunks with a deep tolerance-compare; rackunit is NOT required)
+    must run under the real grader against a do-nothing stub, and the stub must NOT pass
+    every check (a stub that solves the task cannot discriminate);
+  - at least MIN_HIDDEN checks must call the function on inputs the spec's worked examples
+    do not show — several instances test little beyond the examples the agent can read, so
+    hardcoding those would score near full marks;
   - failures are recorded in skill-building/task-blocklist.json (suitegen.record_faulty)
     alongside LLM spec-audit flags and manual autopsies; blocklisted ids are excluded from
     the pool before splitting, permanently.
@@ -63,6 +64,7 @@ EVAL = os.path.normpath(os.path.join(HERE, "..", "eval"))
 GRADER_SRC = os.path.join(HERE, "run-eval.py")
 
 RATIO = (1, 1, 3)
+MIN_HIDDEN = 3
 FULL = {"train": 20, "val": 20, "test": 60}   # medium tier
 LITE = {"train": 6, "val": 6, "test": 18}
 
@@ -73,7 +75,7 @@ PROMPT = (
     "implementation to output/solution.rkt: a full `#lang racket` module containing the "
     "finished `(define ({fn} ...) ...)` (restate the signature from spec.rkt) plus any "
     "helpers it needs. Grading appends hidden test cases beneath your module and runs it "
-    "once (60-second limit): each case calls the function and deep-compares the result "
+    "once: each case (10-second limit) calls the function and deep-compares the result "
     "against an expected value (numeric tolerance 0.001, recursing through lists and "
     "structures; everything else equal?), scored independently, so a runtime error in one "
     "case does not void the others. If the module fails to compile — including an "
@@ -85,6 +87,7 @@ SUITE_MD = """---
 name: {suite}
 split: "{split_fm}"
 runner: ["python", "run-eval.py"]
+min_hidden_tests: 3
 ---
 
 # {suite} — MultiPL-E Racket function synthesis ({split_u} split, {size_u} size)
@@ -95,9 +98,9 @@ machine-translated to Racket: a `#lang racket` spec with a `;;` docstring and th
 opening define line, and a hidden rackunit block of check-within assertions (tolerance
 0.001). MultiPL-E ships no Racket gold solutions, so instead of a gold check every
 pooled instance passes a build-time harness check: the check scanner must account for
-every upstream check-within, a do-nothing stub must run the transformed harness
-end-to-end (marker printed, runtime check count == static count), and the stub must not
-pass every check. Instances recorded in skill-building/task-blocklist.json
+every upstream check-within, a do-nothing stub must run the hidden checks end-to-end
+without passing them all, and at least 3 checks must use inputs the spec's examples do
+not show. Instances recorded in skill-building/task-blocklist.json
 (harness-check failures under source "gold-check", LLM spec-audit flags, manual
 autopsies) are excluded from the pool before splitting.
 
@@ -117,21 +120,20 @@ haiku floors, move the run to sonnet rather than discarding the benchmark).
 
 Toolchain: the grader needs a Racket install — `racket` on PATH,
 %LOCALAPPDATA%\\Racket\\racket.exe (minimal Racket is enough; the harness does not
-require rackunit), or RACKET_EXE (see run-eval.py). The grader (run-eval.py)
-concatenates the delivered solution.rkt above fixtures/<tid>/tests.rkt (the upstream
-check block with a prelude that shadows check-within: per-check handler isolation, deep
-tolerance-compare, `##RESULT## p/t` marker) and runs the module once: `pass_rate` = p/t
-(continuous partial credit; checks stay isolated mid-crash), `solved` = 1.0 iff every
-check passes. Missing/non-compiling/timed-out deliverables score 0 — an unfinished
-define is a compile error, which is the intended zero.
+require rackunit), or RACKET_EXE (see run-eval.py). The grader (run-eval.py) instantiates
+the delivered solution.rkt as a module, then runs fixtures/<tid>/tests.rkt (one thunk per
+upstream check-within, deep tolerance-compare) against its function, each check in its own
+thread with a time limit: `pass_rate` = p/t (continuous partial credit; a crashing or
+endless check fails only itself), `solved` = 1.0 iff every check passes.
+Missing/non-compiling/timed-out deliverables score 0 — an unfinished define is a compile
+error, which is the intended zero; a missing interpreter or broken fixture exits 3 and is
+never scored.
 
 This prose is human-only — it is never sent to the model. The per-task build instruction
 lives in tasks.jsonl; the capability lives in the skill under evaluation.
 """
 
 RKT_PRELUDE = """\
-(define __pass 0)
-(define __total 0)
 (define (__within a b eps)
   (cond [(and (number? a) (number? b)) (<= (magnitude (- a b)) eps)]
         [(and (pair? a) (pair? b)) (and (__within (car a) (car b) eps) (__within (cdr a) (cdr b) eps))]
@@ -140,10 +142,10 @@ RKT_PRELUDE = """\
          (and (= (hash-count a) (hash-count b))
               (for/and ([(k v) (in-hash a)]) (and (hash-has-key? b k) (__within v (hash-ref b k) eps))))]
         [else (equal? a b)]))
-(define-syntax-rule (check-within a b eps)
-  (begin (set! __total (+ __total 1))
-         (with-handlers ([(lambda (e) #t) (lambda (e) (void))])
-           (when (__within a b eps) (set! __pass (+ __pass 1))))))
+(define-syntax-rule (check-within a b eps) (lambda () (__within a b eps)))
+(lambda (candidate)
+  (list
+%s))
 """
 
 
@@ -186,8 +188,17 @@ def scan_statements(text, needle):
     return stmts
 
 
+def hidden_checks(r, fn, stmts):
+    """How many checks call the function on inputs the spec's examples do not show."""
+    squash = lambda t: re.sub(r"\s+", "", t)
+    spec = squash(r["prompt"])
+    calls = [scan_statements(s, "(candidate")[0] for s in stmts]
+    return sum(squash(c.replace("candidate", fn, 1)) not in spec for c in calls)
+
+
 def build_harness(r):
-    """(fn_name, check_count, harness_text) for one raw row — or (None, 0, reason)."""
+    """(fn_name, check_count, tests_chunk) for one raw row — or (None, 0, reason).
+    Sets r["_hidden"]."""
     tests = r["tests"]
     m = re.search(r"\(\s*candidate\s+([^)\s]+)\s*\)", tests)
     if not m:
@@ -196,9 +207,8 @@ def build_harness(r):
     nref = len(re.findall(r"\(check-within\s", tests))
     if len(stmts) != nref or not stmts:
         return None, 0, f"check scanner found {len(stmts)}, expected {nref} (non-check-within form?)"
-    body = tests.replace("(require rackunit)", "")
-    harness = RKT_PRELUDE + body + '\n(printf "##RESULT## ~a/~a\\n" __pass __total)\n'
-    return m.group(1), len(stmts), harness
+    r["_hidden"] = hidden_checks(r, m.group(1), stmts)
+    return m.group(1), len(stmts), RKT_PRELUDE % "\n".join("   " + s for s in stmts)
 
 
 def load_pool():
@@ -214,22 +224,25 @@ def load_pool():
 
 
 def verify_pool(pool, grader, skill_dir):
-    """No gold solutions exist upstream; the mechanical substitute checks the HARNESS: the
-    transformation must parse, a do-nothing stub must run it end-to-end with the static
-    check count, and the stub must not pass. Failures are dropped and blocklisted."""
+    """No gold solutions exist upstream; the mechanical substitute checks the TESTS: they must
+    parse, run under the real grader against a do-nothing stub, not be passed by it, and hold
+    MIN_HIDDEN checks the spec does not give away. Failures are dropped and blocklisted."""
+    grader.racket_exe()  # a missing interpreter must stop the build, not blocklist the pool
     kept, dropped = [], []
     for r in pool:
         fn, count, harness = build_harness(r)
         if fn is None:
             dropped.append((r["name"], harness))
             continue
-        stub = f"#lang racket\n(define ({fn} . args) (void))\n"
-        passed, total, note = grader.run_harness(stub, harness)
-        if total is None:
-            dropped.append((r["name"], f"stub run produced no marker: {note}"))
-        elif total != count:
-            dropped.append((r["name"], f"runtime checks {total} != static {count}"))
-        elif passed == total:
+        if r["_hidden"] < MIN_HIDDEN:
+            dropped.append((r["name"], f"only {r['_hidden']} of {count} checks go beyond the spec's examples"))
+            continue
+        try:
+            passed, _ = grader.run_checks(f"#lang racket\n(define ({fn} . args) (void))\n", harness, fn, count)
+        except SystemExit:
+            dropped.append((r["name"], "tests chunk does not run"))
+            continue
+        if passed == count:
             dropped.append((r["name"], "stub passes every check — cannot discriminate"))
         else:
             r["_fn"], r["_checks"], r["_harness"] = fn, count, harness
@@ -271,6 +284,7 @@ def add_task(writer, tid, r):
             "source_id": r["name"],
             "function": r["_fn"],
             "checks": r["_checks"],
+            "hidden_tests": r["_hidden"],
             "original": r.get("original", ""),
             "prompt_terminology": r.get("prompt_terminology", ""),
             "doctests": r.get("doctests", ""),

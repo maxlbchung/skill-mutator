@@ -50,9 +50,29 @@ function parseArgs(argv) {
   return { suites, opts };
 }
 
-const CAP = 12_000; // per-file char cap in the judge prompt
-function capped(text) {
-  return text.length <= CAP ? text : text.slice(0, CAP) + `\n… [truncated, ${text.length} chars total]`;
+const CAP = 60_000;       // per-file char cap in the judge prompt
+const STRING_CAP = 1_500; // per string inside a JSON grader file: big generated inputs must not
+                          // push the small, readable tests out of the prompt
+
+// What the judge sees of one file, and in `cut` what it does not: a verdict on a part of the
+// tests must be readable as one.
+function excerpt({ name, text }) {
+  let body = text, strings = 0;
+  if (/\.json$/i.test(name)) {
+    try {
+      body = JSON.stringify(JSON.parse(text), (k, v) => {
+        if (typeof v !== "string" || v.length <= STRING_CAP) return v;
+        strings++;
+        return v.slice(0, STRING_CAP) + ` … [cut, ${v.length} chars total]`;
+      }, 1);
+    } catch { /* not JSON after all: show it as it is */ }
+  }
+  const cut = strings ? [`${name}: ${strings} long strings shortened`] : [];
+  if (body.length > CAP) {
+    cut.push(`${name}: first ${CAP} of ${body.length} chars`);
+    body = body.slice(0, CAP) + `\n… [truncated, ${body.length} chars total]`;
+  }
+  return { name, body, cut };
 }
 
 // A fixture's stable id: meta.json's source-id-shaped field. The registry NEEDS a stable id
@@ -82,18 +102,19 @@ function loadTasks(suiteDir) {
         ? `[binary file, ${buf.length} bytes — see the suite's text preview file if present]`
         : buf.toString("utf-8");
     };
-    const modelFiles = row.inputs.map(n => ({ name: n, text: read(n) }));
+    const modelFiles = row.inputs.map(n => excerpt({ name: n, text: read(n) }));
     const graderFiles = files
       .filter(n => !row.inputs.includes(n) && n !== "meta.json")
-      .map(n => ({ name: n, text: read(n) }));
+      .map(n => excerpt({ name: n, text: read(n) }));
     return { suite, skillDir, tid: row.id, prompt: row.prompt,
-             id: stableId(meta, suite, row.id), modelFiles, graderFiles };
+             id: stableId(meta, suite, row.id), modelFiles, graderFiles,
+             cut: [...modelFiles, ...graderFiles].flatMap(f => f.cut) };
   });
 }
 
 function judgePrompt(task) {
   const section = (title, files) =>
-    files.map(f => `--- ${title}: ${f.name} ---\n${capped(f.text)}`).join("\n\n");
+    files.map(f => `--- ${title}: ${f.name} ---\n${f.body}`).join("\n\n");
   return `You are auditing one task of an agent benchmark for SPEC-TEST FAIRNESS.
 The material below is from a published academic evaluation benchmark (synthetic or public
 data — any personal details are fictitious) and is being reviewed for specification
@@ -112,12 +133,17 @@ still fail the hidden tests. Classify:
 Otherwise the verdict is "ok". Rules:
 - Requirements implied by preserving the provided input's existing public behavior are FAIR.
 - Difficulty is NOT faultiness: a hard but well-specified task is "ok".
+- If the statement accepts several answers ("print any", "in any order") or allows a numeric
+  tolerance ("error at most 1e-6") and the hidden tests compare against one exact answer, that is
+  "ambiguous-spec".
+- A file marked cut or truncated has more tests than you see: judge what is shown, and do not
+  call a missing test a defect.
 - Hidden edge cases within the stated behavior (empty input, boundaries) are FAIR unless the
   statement's words point the other way.
 - Be conservative: flag only defects you can pin to specific test lines and statement words.
 
 === task statement ===
-${capped(task.prompt)}
+${task.prompt}
 
 ${section("input file (solver sees)", task.modelFiles)}
 
@@ -200,14 +226,16 @@ async function main() {
       totalCost += r.costUsd;
       const v = r.verdict;
       const tag = v.verdict === "ok" ? "ok" : `FAULTY ${v.category}`;
-      console.log(`  id ${t.id} (${t.suite}/${t.tid}): ${tag}${v.verdict === "ok" ? "" : ` — ${v.reason}`}`);
+      console.log(`  id ${t.id} (${t.suite}/${t.tid}): ${tag}${v.verdict === "ok" ? "" : ` — ${v.reason}`}` +
+                  (t.cut.length ? ` [judged on a part: ${t.cut.join("; ")}]` : ""));
       results.push({ task: t, verdict: v });
     }
   }
   await Promise.all(Array.from({ length: Math.max(1, opts.concurrency) }, worker));
 
   const flagged = results.filter(r => r.verdict.verdict === "faulty");
-  console.log(`\n${results.length} judged, ${flagged.length} flagged, ${errors} errors, ` +
+  const partial = results.filter(r => r.task.cut.length).length;
+  console.log(`\n${results.length} judged (${partial} on shortened files), ${flagged.length} flagged, ${errors} errors, ` +
               `$${totalCost.toFixed(2)} total`);
   if (errors) process.exitCode = 1; // partial audit — rerun; the merge makes reruns cheap to reason about
   if (!flagged.length || opts.dryRun) {
@@ -220,7 +248,8 @@ async function main() {
     source: "llm-audit",
     reason: `${verdict.category}: ${verdict.reason}`,
     evidence: verdict.evidence,
-    detail: `model=${opts.model} suite=${task.suite} task=${task.tid}`,
+    detail: `model=${opts.model} suite=${task.suite} task=${task.tid}` +
+      (task.cut.length ? `; judged on a part: ${task.cut.join("; ")}` : ""),
   })));
   console.log(`recorded ${added} new entries in ${p} — rebuild the suites to apply exclusions`);
 }

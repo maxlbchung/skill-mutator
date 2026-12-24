@@ -32,18 +32,16 @@ asserts (`tests`). This build:
     skill-building/task-blocklist.json (suitegen.record_faulty), alongside instances
     flagged by the LLM spec audit (audit-tasks.mjs) or by hand; blocklisted ids are
     excluded from the pool before splitting, permanently;
-  - splits 1:1:3 via suitegen.split_hashed_trainval: the TEST window is a deterministic
-    sha256 shuffle of the dataset `id` (the stable key) cut exactly as split_hashed cuts
-    it, so test membership never moves when train/val are re-cut; the train+val
-    remainder is dealt round-robin 1:1 in (before_pass_rate, salted sha256) order —
-    before_pass_rate, measured at build time, IS each task's score floor, so train and
-    val carry matched floor profiles instead of one hash order's single draw (the
-    previous cut landed val's mean floor 0.13 below train's). Val matches train in size
-    because it gates KEEP/REJECT every round — an 8-task val left acceptance decisions
-    riding on 3 informative tasks. Pool ≈83 < the medium tier's 100 total, so the
-    medium suites are the whole splits (≈17/17/49) — proportional scale-down, ratio
-    kept. Small (10/10/30) is picked evenly from medium over the floor-ordered lists: a
-    nested, floor-stratified subset, so small predicts medium.
+  - splits 1:1:1 via suitegen.split_hashed_trainval: the TEST window is a deterministic
+    sha256 shuffle of the dataset `id` (the stable key), so test membership never moves
+    when train/val are re-dealt; the train+val remainder is dealt round-robin 1:1 in
+    (before_pass_rate, salted sha256) order — before_pass_rate, measured at build time, is
+    how much already works in each task's starting code, so train and val carry matched
+    profiles of it instead of one hash order's single draw. The ratio is 1:1:1, not the
+    usual 1:1:3, because only 57 of the 83 instances survive the spec audit: at 1:1:3 the
+    KEEP/REJECT gate rode on 11 tasks. The medium suites are the whole splits (19 each);
+    small (10 each) is picked evenly from medium over the ordered lists: a nested,
+    stratified subset, so small predicts medium.
 
 Contamination: the dataset has been public since Dec 2023 — before every candidate
 subject model's cutoff — so absolute scores may be inflated by memorization and the
@@ -69,8 +67,8 @@ DATA = os.path.join(HERE, "data")
 EVAL = os.path.normpath(os.path.join(HERE, "..", "eval"))
 GRADER_SRC = os.path.join(HERE, "run-eval.py")
 
-RATIO = (1, 1, 3)
-SMALL = {"train": 10, "val": 10, "test": 30}
+RATIO = (1, 1, 1)
+SMALL = {"train": 10, "val": 10, "test": 10}
 INSTRUCTION = "instruction_lazy"
 
 PROMPT = (
@@ -79,7 +77,8 @@ PROMPT = (
     "module to output/edited.py — the full runnable file, not a diff or a snippet. Grading "
     "appends a hidden block of assert tests to your file and runs it once (30-second "
     "limit): the asserts exercise the requested change AND the module's pre-existing "
-    "public behavior, each scored independently, so keep existing module-level names, "
+    "public behavior, each scored independently (earning credit only beyond what the "
+    "unedited module already passes), so keep existing module-level names, "
     "signatures, and unrelated behavior intact."
 )
 
@@ -87,6 +86,7 @@ SUITE_MD = """---
 name: {suite}
 split: "{split_fm}"
 runner: ["python", "run-eval.py"]
+min_hidden_tests: 3
 ---
 
 # {suite} — CanItEdit instruction-driven Python editing ({split_u} split, {size_u} size)
@@ -102,13 +102,11 @@ recorded in skill-building/task-blocklist.json (gold-check failures, LLM spec-au
 flags, manual autopsies — each entry carries its reason) are excluded from the pool
 before splitting.
 
-Selection is deterministic: split 1:1:3 train:val:test ({counts}) via
+Selection is deterministic: split 1:1:1 train:val:test ({counts}) via
 suitegen.split_hashed_trainval — the test window is a sha256 shuffle of the dataset id,
-cut exactly as split_hashed cuts it, so test membership is fixed independent of the
-train/val boundary; the train+val remainder is dealt round-robin 1:1 in
-(before_pass_rate, salted sha256) order, so train and val carry matched score-floor
-profiles (before_pass_rate is the unedited module's measured pass rate — the floor a
-no-op submission scores). The small suite is a nested, evenly-picked subset of medium —
+so test membership is fixed independent of the train/val boundary; the train+val remainder is dealt round-robin 1:1 in
+(before_pass_rate, salted sha256) order, so train and val carry matched profiles of how
+much already works in the starting code. The small suite is a nested, evenly-picked subset of medium —
 iterate on small, report on medium. Contamination note: the
 dataset predates every candidate subject model's cutoff, so absolute scores may be
 memorization-inflated; the loop's metric is the skill-vs-baseline delta on identical
@@ -117,9 +115,9 @@ baseline before reading much into absolute numbers).
 
 The grader (run-eval.py) appends an AST-instrumented copy of the hidden asserts to the
 delivered module and runs it once: `pass_rate` = fraction of asserts passing, each
-scored independently even mid-crash (continuous partial credit); `solved` = 1.0 iff the
-run exits cleanly with every assert passing. Missing/unparsable/timed-out deliverables
-score 0.
+scored independently even mid-crash (continuous partial credit) and rescaled so that the
+unedited module scores 0; `solved` = 1.0 iff the run exits cleanly with every assert
+passing. Missing/unparsable/timed-out deliverables score 0; a broken fixture exits 3.
 
 This prose is human-only — it is never sent to the model. The per-task build instruction
 lives in tasks.jsonl; the capability lives in the skill under evaluation.
@@ -163,19 +161,27 @@ def load_pool():
     return pool
 
 
+def measure(r, grader):
+    """Grade the reference edit and the unedited module: sets r["_grade"] (the fixture's
+    grade.json), returns why the instance is unusable or None."""
+    g, b = (grader.grade_edited(r[k].rstrip("\n") + "\n", r["tests"]) for k in ("after", "before"))
+    n = max(g["static"], g["executed"])
+    r["_grade"] = {"gold_asserts": n, "before_pass_rate": grader.raw_pass_rate(b, n)}
+    if r["_grade"]["before_pass_rate"] >= 1:
+        return "before already passes — cannot discriminate"
+    solved, why = grader.score(g, r["_grade"])[1:]
+    return None if solved == 1.0 else f"gold fails: {why}"
+
+
 def verify_pool(pool, grader, skill_dir):
     """Gold must solve; unedited before must not. Drop anything else and record it in the
     task blocklist so future builds exclude it up front."""
     kept, dropped = [], []
     for r in pool:
-        g = grader.score(grader.grade_edited(r["after"], r["tests"]))
-        b = grader.score(grader.grade_edited(r["before"], r["tests"]))
-        if g[1] != 1.0:
-            dropped.append((r["id"], f"gold fails: {g[2]}"))
-        elif b[1] == 1.0:
-            dropped.append((r["id"], "before already passes — cannot discriminate"))
+        why = measure(r, grader)
+        if why:
+            dropped.append((r["id"], why))
         else:
-            r["_before_pass_rate"] = round(b[0], 3)
             kept.append(r)
     for rid, why in dropped:
         print(f"  DROP id {rid}: {why}")
@@ -192,7 +198,7 @@ def task_files(r):
         "code.py": r["before"].rstrip("\n") + "\n",
         "instruction.txt": r[INSTRUCTION].strip() + "\n",
     }
-    grader_files = {"tests.py": r["tests"]}
+    grader_files = {"tests.py": r["tests"], "grade.json": r["_grade"]}
     return model_files, grader_files
 
 
@@ -210,7 +216,8 @@ def add_task(writer, tid, r):
             "topic": r["taxonomy"]["topic"],
             "instruction_used": INSTRUCTION,
             "instruction_descriptive": r["instruction_descriptive"],
-            "before_pass_rate": r["_before_pass_rate"],
+            "before_pass_rate": r["_grade"]["before_pass_rate"],
+            "hidden_tests": r["_grade"]["gold_asserts"],
         },
     )
 
@@ -221,7 +228,7 @@ def compute_plan(grader, skill_dir):
     pool = suitegen.apply_blocklist(load_pool(), lambda r: r["id"], suitegen.load_blocklist(skill_dir))
     pool = verify_pool(pool, grader, skill_dir)
     windows = dict(zip(["train", "val", "test"], suitegen.split_hashed_trainval(
-        pool, id_of=lambda r: r["id"], ratio=RATIO, key=lambda r: r["_before_pass_rate"])))
+        pool, id_of=lambda r: r["id"], ratio=RATIO, key=lambda r: r["_grade"]["before_pass_rate"])))
     print("splits: " + ", ".join(f"{s}={len(windows[s])}" for s in ["train", "val", "test"]))
     plan = {}
     for split in ["train", "val", "test"]:
@@ -243,7 +250,7 @@ def plan_from_manifest(manifest):
         rows = []
         for e in entries:
             r = dict(by_id[str(e["id"])])
-            r["_before_pass_rate"] = e["before_pass_rate"]  # the recorded deal covariate
+            r["_grade"] = {k: e[k] for k in ("gold_asserts", "before_pass_rate")}  # as measured
             rows.append(r)
         plan[suite] = rows
     return plan
@@ -272,9 +279,9 @@ def main():
                 sha = suitegen.task_sha(*task_files(r))
                 if manifest is not None:
                     suitegen.check_manifest_entry(suite, f"t{i}", manifest["suites"][suite][i - 1], sha)
-                record[suite].append({"id": str(r["id"]), "sha": sha,
-                                      "before_pass_rate": r["_before_pass_rate"]})
+                record[suite].append({"id": str(r["id"]), "sha": sha, **r["_grade"]})
                 add_task(w, f"t{i}", r)
+                suitegen.write_gold(sdir, f"t{i}", "edited.py", r["after"])
             w.finish()
             shutil.copyfile(GRADER_SRC, os.path.join(sdir, "run-eval.py"))
             with open(os.path.join(sdir, "suite.md"), "w", encoding="utf-8", newline="\n") as f:

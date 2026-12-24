@@ -20,10 +20,12 @@ mechanical harness check per instance (see verify_pool):
 
   - the assertion scanner must account for every `lu.assertEquals(` occurrence (tasks the
     scanner cannot parse are dropped);
-  - the transformed harness (deep-equality shim + one pcall-isolated thunk per assertion +
-    a `##RESULT## p/t` marker) must run: a do-nothing stub solution must produce the
-    marker, the runtime check count must equal the static count, and the stub must NOT
-    pass every check (a stub that solves the task cannot discriminate);
+  - the hidden tests chunk (deep-equality shim + one thunk per assertion)
+    must run under the real grader against a do-nothing stub, and the stub must NOT pass
+    every check (a stub that solves the task cannot discriminate);
+  - at least MIN_HIDDEN checks must call the function on inputs the spec's worked examples
+    do not show — several instances test little beyond the examples the agent can read, so
+    hardcoding those would score near full marks;
   - failures are recorded in skill-building/task-blocklist.json (suitegen.record_faulty)
     alongside LLM spec-audit flags and manual autopsies; blocklisted ids are excluded from
     the pool before splitting, permanently.
@@ -63,6 +65,7 @@ EVAL = os.path.normpath(os.path.join(HERE, "..", "eval"))
 GRADER_SRC = os.path.join(HERE, "run-eval.py")
 
 RATIO = (1, 1, 3)
+MIN_HIDDEN = 3
 FULL = {"train": 20, "val": 20, "test": 60}   # medium tier
 LITE = {"train": 6, "val": 6, "test": 18}
 
@@ -72,8 +75,8 @@ PROMPT = (
     "function. Write the COMPLETE working implementation to output/solution.lua: the full "
     "function definition (restate the signature from spec.lua verbatim, including "
     "`local`), plus any helpers it needs. The file must define `{fn}` at the top level of "
-    "the chunk. Grading appends hidden test cases beneath your file and runs it once "
-    "(15-second limit): each case calls the function and deep-compares the result against "
+    "the chunk. Grading appends hidden test cases beneath your file and runs it once: "
+    "each case (limited to a few seconds) calls the function and deep-compares the result against "
     "an expected value (exact equality — numbers, nested tables, strings), scored "
     "independently, so a runtime error in one case does not void the others. Do not read "
     "stdin, call os.exit, or print to stdout."
@@ -83,6 +86,7 @@ SUITE_MD = """---
 name: {suite}
 split: "{split_fm}"
 runner: ["python", "run-eval.py"]
+min_hidden_tests: 3
 ---
 
 # {suite} — MultiPL-E Lua function synthesis ({split_u} split, {size_u} size)
@@ -93,9 +97,9 @@ machine-translated to Lua: a comment-docstring spec with worked examples, the op
 line of the target function, and a hidden luaunit assertion block. MultiPL-E ships no
 Lua gold solutions, so instead of a gold check every pooled instance passes a build-time
 harness check: the assertion scanner must account for every upstream assert, a
-do-nothing stub must run the transformed harness end-to-end (marker printed, runtime
-check count == static count), and the stub must not pass every check. Instances recorded
-in skill-building/task-blocklist.json (harness-check failures under source "gold-check",
+do-nothing stub must run the hidden checks end-to-end without passing them all, and at
+least 3 checks must use inputs the spec's examples do not show. Instances recorded in
+skill-building/task-blocklist.json (harness-check failures under source "gold-check",
 LLM spec-audit flags, manual autopsies) are excluded from the pool before splitting.
 
 Selection is deterministic: split 1:1:3 train:val:test ({counts}) via
@@ -111,38 +115,36 @@ haiku (subject Haiku 4.5 — run a no-skill baseline before reading much into ab
 numbers; escalate to sonnet only if haiku floors).
 
 Toolchain: the grader needs a Lua 5.4 interpreter — `lua` on PATH, the winget DEVCOM.Lua
-install location, or LUA_EXE (see run-eval.py). The grader (run-eval.py) concatenates
-the delivered solution.lua above fixtures/<tid>/tests.lua (a self-contained harness: deep-
-equality shim, one pcall-isolated thunk per upstream assertion, `##RESULT## p/t` marker)
-and runs the chunk once: `pass_rate` = p/t (continuous partial credit; checks stay
-isolated mid-crash), `solved` = 1.0 iff every check passes. Missing/crashing/timed-out
-deliverables score 0.
+install location, or LUA_EXE (see run-eval.py). The grader (run-eval.py) loads the
+delivered solution.lua, then runs fixtures/<tid>/tests.lua (deep-equality shim, one thunk
+per upstream assertion) against its function, each check under its own pcall with an
+instruction and memory limit: `pass_rate` = p/t (continuous partial credit; a crashing or
+endless check fails only itself), `solved` = 1.0 iff every check passes.
+Missing/crashing/timed-out deliverables score 0; a missing interpreter or broken fixture
+exits 3 and is never scored.
 
 This prose is human-only — it is never sent to the model. The per-task build instruction
 lives in tasks.jsonl; the capability lives in the skill under evaluation.
 """
 
-LUA_HARNESS = """\
-local candidate = %(name)s
-local __eq
-__eq = function(a, b)
+LUA_TESTS = """\
+local type, next, error = type, next, error
+local function __eq(a, b)
   if type(a) ~= type(b) then return false end
   if type(a) == "table" then
     local n = 0
-    for k, v in pairs(a) do if not __eq(v, b[k]) then return false end; n = n + 1 end
-    for k in pairs(b) do n = n - 1 end
+    for k, v in next, a do if not __eq(v, b[k]) then return false end; n = n + 1 end
+    for _ in next, b do n = n - 1 end
     return n == 0
   end
   return a == b
 end
-local lu = { assertEquals = function(a, b) if not __eq(a, b) then error("assert", 0) end end }
-local __checks = {
-%(thunks)s
-}
-assert(#__checks == %(count)d, "check count drift")
-local __pass = 0
-for i = 1, #__checks do if pcall(__checks[i]) then __pass = __pass + 1 end end
-print(string.format("##RESULT## %%d/%%d", __pass, #__checks))
+local lu = { assertEquals = function(a, b) if not __eq(a, b) then error("wrong value", 0) end end }
+return function(candidate)
+  return {
+%s
+  }
+end
 """
 
 
@@ -185,8 +187,17 @@ def scan_statements(text, needle):
     return stmts
 
 
+def hidden_checks(r, fn, stmts):
+    """How many checks call the function on inputs the spec's examples do not show."""
+    squash = lambda t: re.sub(r"\s+", "", t)
+    spec = squash(r["prompt"])
+    calls = [scan_statements(s, "candidate(")[0] for s in stmts]
+    return sum(squash(c.replace("candidate", fn, 1)) not in spec for c in calls)
+
+
 def build_harness(r):
-    """(fn_name, check_count, harness_text) for one raw row — or (None, 0, reason)."""
+    """(fn_name, check_count, tests_chunk) for one raw row — or (None, 0, reason).
+    Sets r["_hidden"]."""
     tests = r["tests"]
     m = re.search(r"local candidate = (\w+)", tests)
     if not m:
@@ -195,8 +206,9 @@ def build_harness(r):
     nref = len(re.findall(r"lu\.assertEquals\(", tests))
     if len(stmts) != nref or not stmts:
         return None, 0, f"assertion scanner found {len(stmts)}, expected {nref}"
-    thunks = ",\n".join("  function() %s end" % s for s in stmts)
-    return m.group(1), len(stmts), LUA_HARNESS % {"name": m.group(1), "thunks": thunks, "count": len(stmts)}
+    thunks = ",\n".join("    function() %s end" % s for s in stmts)
+    r["_hidden"] = hidden_checks(r, m.group(1), stmts)
+    return m.group(1), len(stmts), LUA_TESTS % thunks
 
 
 def load_pool():
@@ -212,22 +224,25 @@ def load_pool():
 
 
 def verify_pool(pool, grader, skill_dir):
-    """No gold solutions exist upstream; the mechanical substitute checks the HARNESS: the
-    transformation must parse, a do-nothing stub must run it end-to-end with the static
-    check count, and the stub must not pass. Failures are dropped and blocklisted."""
+    """No gold solutions exist upstream; the mechanical substitute checks the TESTS: they must
+    parse, run under the real grader against a do-nothing stub, not be passed by it, and hold
+    MIN_HIDDEN checks the spec does not give away. Failures are dropped and blocklisted."""
+    grader.lua_exe()  # a missing interpreter must stop the build, not blocklist the pool
     kept, dropped = [], []
     for r in pool:
         fn, count, harness = build_harness(r)
         if fn is None:
             dropped.append((r["name"], harness))
             continue
-        stub = f"local function {fn}(...) return nil end\n"
-        passed, total, note = grader.run_harness(stub, harness)
-        if total is None:
-            dropped.append((r["name"], f"stub run produced no marker: {note}"))
-        elif total != count:
-            dropped.append((r["name"], f"runtime checks {total} != static {count}"))
-        elif passed == total:
+        if r["_hidden"] < MIN_HIDDEN:
+            dropped.append((r["name"], f"only {r['_hidden']} of {count} checks go beyond the spec's examples"))
+            continue
+        try:
+            passed, _ = grader.run_checks(f"local function {fn}(...) return nil end\n", harness, fn, count)
+        except SystemExit:
+            dropped.append((r["name"], "tests chunk does not run"))
+            continue
+        if passed == count:
             dropped.append((r["name"], "stub passes every check — cannot discriminate"))
         else:
             r["_fn"], r["_checks"], r["_harness"] = fn, count, harness
@@ -269,6 +284,7 @@ def add_task(writer, tid, r):
             "source_id": r["name"],
             "function": r["_fn"],
             "checks": r["_checks"],
+            "hidden_tests": r["_hidden"],
             "original": r.get("original", ""),
             "prompt_terminology": r.get("prompt_terminology", ""),
             "doctests": r.get("doctests", ""),

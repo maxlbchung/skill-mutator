@@ -14,16 +14,23 @@
 # OLD end; the newest problems are unaffected), so the suites hit the preset sizes exactly.
 #
 # Splits (deterministic, no RNG): suitegen.split_hashed_trainval at 1:1:3 over the pool. The
-# TEST window (180 at POOL=300) is a sha256 shuffle of question_id cut exactly as split_hashed
+# TEST window (3/5 of the pool) is a sha256 shuffle of question_id cut exactly as split_hashed
 # cuts it, so test membership never moves when train/val are re-cut. The train+val remainder
-# (120) is dealt round-robin 1:1 in (difficulty, contest_date, salted sha256) order, so train
-# (60) and val (60) carry matched difficulty and date profiles instead of one hash order's
+# (~120) is dealt round-robin 1:1 in (difficulty, contest_date, salted sha256) order, so train
+# and val carry matched difficulty and date profiles instead of one hash order's
 # single draw. Val matches train in size because it gates KEEP/REJECT every round. Suites ship
 # at the small (10/10/30) and medium (20/20/60) tiers: medium is
 # picked evenly over the (difficulty, date)-ordered splits — a difficulty-stratified sample —
 # and small is picked evenly from medium, a nested subset, so small predicts medium. If fewer
 # than POOL problems are available, tier counts clamp to the split windows.
-# Instances recorded in skill-building/task-blocklist.json are excluded before splitting.
+# Instances recorded in skill-building/task-blocklist.json are excluded before splitting, and so
+# is any problem the grader cannot judge:
+#   - statements that accept a numeric tolerance or any of several answers (UNGRADABLE below) —
+#     the grader compares stdout exactly, so a correct program can score 0;
+#   - problems left with fewer than MIN_HIDDEN hidden tests under the size caps;
+#   - problems where printing one constant passes more than MAX_CONSTANT of the hidden tests.
+# Hidden tests are the PRIVATE cases only. The public samples are in the agent's cell; counting
+# them let a program that hardcodes the samples score up to 1.0.
 #
 # Contamination: the subject model's (Haiku 4.5) cutoff is ~Feb 2025 and the pool spans
 # mid-2024 → Apr 2025; the hash cut scatters the post-cutoff tail across all three splits.
@@ -42,6 +49,7 @@
 import glob
 import json
 import os
+import re
 import shutil
 import sys
 
@@ -61,8 +69,18 @@ TIERS = {
     "medium": {"train": 20, "val": 20, "test": 60},
 }
 DIFF_RANK = {"easy": 0, "medium": 1, "hard": 2}
-MAX_TESTS = 25
-MAX_BYTES = 2_000_000
+MAX_TESTS = 20
+MAX_BYTES = 10_000_000       # per task
+MAX_TEST_BYTES = 3_000_000   # per test
+MIN_HIDDEN = 5
+MAX_CONSTANT = 0.8
+
+# Statement wording that means more than one stdout is correct.
+UNGRADABLE = re.compile(
+    r"(absolute|relative) error|absolute (or|and) relative|relative (or|and) absolute"
+    r"|any (one )?of them\b|(multiple|several) (possible )?(solutions|answers|ways)[^.]*\bany"
+    r"|\bany (such|valid|correct|optimal)\b[^.]*\b(accepted|printed|output|correct)"
+    r"|(considered correct|will be accepted|is accepted)", re.I)
 
 PROMPT = (
     "Problem {tid}: solve the competitive programming problem described in question.txt. "
@@ -78,6 +96,7 @@ SUITE_MD = """---
 name: {suite}
 split: "{split}"
 runner: ["python", "run-eval.py"]
+min_hidden_tests: 5
 ---
 
 # {suite} — AtCoder program synthesis vs hidden tests ({split_u} split, {size_u} tier)
@@ -86,7 +105,8 @@ Provenance: LiveCodeBench `code_generation_lite` (HuggingFace
 `datasets/livecodebench/code_generation_lite`, slices test3/test4/test5/test6.jsonl — exact
 URLs in `skill-building/build-suites.py`). Filtered to AtCoder stdin/stdout problems only
 (one uniform run-the-program grader; LeetCode-style functional-call problems are dropped),
-deduped by question_id; the pool is the newest {pool} such problems, spanning {pool_dates}.
+deduped by question_id; the pool is the {pool} gradable problems (see Grading) among the
+newest 300, spanning {pool_dates}.
 
 Selection rule (deterministic, no RNG): suitegen.split_hashed_trainval at a 1:1:3
 train:val:test ratio ({windows}). The test window is a sha256 shuffle of question_id, cut
@@ -106,8 +126,12 @@ meta.json carries contest_date so post-cutoff-only slices can be analyzed separa
 Grading (`run-eval.py`, no LLM judge): the deliverable output/solution.py is run with the
 grading Python against each hidden test — stdin from file, 12 s limit per test — and stdout
 is compared exactly after whitespace normalization (rstrip each line, drop trailing blanks).
-Hidden tests are the problem's public + private cases, capped at 25 tests / 2 MB per task
-(`suitegen.cap_tests`; meta.json records tests_kept/tests_available). Continuous partial
+Hidden tests are the problem's PRIVATE cases, less any that repeat a sample or expect no
+output at all (the public samples are visible to the agent and
+not scored), up to 20 per task spread evenly over input size including the largest under
+3 MB, 10 MB per task (`suitegen.cap_tests`; meta.json records tests_kept/tests_available).
+Problems with fewer than 5 hidden tests left, with one answer to over 80% of them, or whose
+statement accepts a tolerance or any of several answers, are excluded before splitting. Continuous partial
 credit is `pass_rate` (fraction of tests passed); the all-or-nothing test is `solved` (1.0
 iff every test passes). Missing or crashing solutions score 0 instead of raising. The cell
 score is the mean of the two.
@@ -143,9 +167,12 @@ def problem_files(p):
     public = json.loads(p["public_test_cases"])
     private = suitegen.decode_b64_zlib_pickle_json(p["private_test_cases"])
     assert all(t["testtype"] == "stdin" for t in public + private), p["question_id"]
+    # Not hidden tests: a private case that repeats a sample, and one a silent program passes.
+    seen = {" ".join(t["input"].split()) for t in public}
     kept, total = suitegen.cap_tests(
-        [{"input": t["input"], "output": t["output"]} for t in public + private],
-        max_tests=MAX_TESTS, max_bytes=MAX_BYTES)
+        [{"input": t["input"], "output": t["output"]} for t in private
+         if t["output"].strip() and " ".join(t["input"].split()) not in seen],
+        max_tests=MAX_TESTS, max_bytes=MAX_BYTES, max_test_bytes=MAX_TEST_BYTES)
 
     samples = []
     for j, t in enumerate(public, 1):
@@ -160,13 +187,31 @@ def problem_files(p):
     return model_files, grader_files, len(kept), total
 
 
+def gradable(pool):
+    kept = []
+    for p in pool:
+        m = UNGRADABLE.search(p["question_content"])
+        if m:
+            print(f"  UNGRADABLE {p['question_id']}: statement says \"{m.group(0)}\"")
+            continue
+        answers = [" ".join(t["output"].split()) for t in problem_files(p)[1]["tests.json"]["tests"]]
+        common = max(map(answers.count, answers), default=0)
+        if len(answers) < MIN_HIDDEN:
+            print(f"  TOO FEW HIDDEN TESTS {p['question_id']}: {len(answers)} fit the size caps")
+        elif common > MAX_CONSTANT * len(answers):
+            print(f"  ONE ANSWER {p['question_id']}: a constant passes {common}/{len(answers)} hidden tests")
+        else:
+            kept.append(p)
+    return kept
+
+
 def compute_plan(skill_dir):
     """The SELECTION: blocklist-filter, split, tier. Runs only on --redeal or a first
     build; ordinary rebuilds reproduce the committed manifest instead."""
     pool = suitegen.apply_blocklist(load_pool(), lambda p: p["question_id"],
                                     suitegen.load_blocklist(skill_dir))
-    if len(pool) < POOL:
-        print(f"pool has only {len(pool)} problems — tier counts clamp to the split windows")
+    pool = gradable(pool)
+    print(f"{len(pool)} gradable problems of the newest {POOL}")
     windows = dict(zip(["train", "val", "test"], suitegen.split_hashed_trainval(
         pool, id_of=lambda p: p["question_id"], ratio=RATIO,
         key=lambda p: (DIFF_RANK[p["difficulty"]], p["contest_date"]))))
@@ -234,6 +279,7 @@ def main():
                         "contest_date": p["contest_date"],
                         "difficulty": p["difficulty"],
                         "tests_kept": n_kept,
+                        "hidden_tests": n_kept,
                         "tests_available": total,
                     },
                 )

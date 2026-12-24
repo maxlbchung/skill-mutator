@@ -2,6 +2,186 @@
  "benchmark": "multipl-lua",
  "entries": [
   {
+   "id": "HumanEval_104_unique_digits",
+   "source": "gold-check",
+   "reason": "only 2 of 4 checks go beyond the spec's examples",
+   "date": "2026-12-24"
+  },
+  {
+   "id": "HumanEval_105_by_length",
+   "source": "gold-check",
+   "reason": "only 2 of 5 checks go beyond the spec's examples",
+   "date": "2026-12-24"
+  },
+  {
+   "id": "HumanEval_113_odd_count",
+   "source": "gold-check",
+   "reason": "only 1 of 3 checks go beyond the spec's examples",
+   "date": "2026-12-24"
+  },
+  {
+   "id": "HumanEval_115_max_fill",
+   "source": "gold-check",
+   "reason": "only 2 of 5 checks go beyond the spec's examples",
+   "date": "2026-12-24"
+  },
+  {
+   "id": "HumanEval_117_select_words",
+   "source": "gold-check",
+   "reason": "only 2 of 7 checks go beyond the spec's examples",
+   "date": "2026-12-24"
+  },
+  {
+   "id": "HumanEval_12_longest",
+   "source": "gold-check",
+   "reason": "only 2 of 3 checks go beyond the spec's examples",
+   "date": "2026-12-24"
+  },
+  {
+   "id": "HumanEval_159_eat",
+   "source": "gold-check",
+   "reason": "only 2 of 6 checks go beyond the spec's examples",
+   "date": "2026-12-24"
+  },
+  {
+   "id": "HumanEval_15_string_sequence",
+   "source": "gold-check",
+   "reason": "only 2 of 3 checks go beyond the spec's examples",
+   "date": "2026-12-24"
+  },
+  {
+   "id": "HumanEval_23_strlen",
+   "source": "gold-check",
+   "reason": "only 2 of 3 checks go beyond the spec's examples",
+   "date": "2026-12-24"
+  },
+  {
+   "id": "HumanEval_28_concatenate",
+   "source": "gold-check",
+   "reason": "only 2 of 3 checks go beyond the spec's examples",
+   "date": "2026-12-24"
+  },
+  {
+   "id": "HumanEval_29_filter_by_prefix",
+   "source": "gold-check",
+   "reason": "only 2 of 2 checks go beyond the spec's examples",
+   "date": "2026-12-24"
+  },
+  {
+   "id": "HumanEval_2_truncate_number",
+   "source": "gold-check",
+   "reason": "only 2 of 3 checks go beyond the spec's examples",
+   "date": "2026-12-24"
+  },
+  {
+   "id": "HumanEval_34_unique",
+   "source": "gold-check",
+   "reason": "only 0 of 1 checks go beyond the spec's examples",
+   "date": "2026-12-24"
+  },
+  {
+   "id": "HumanEval_35_max_element",
+   "source": "gold-check",
+   "reason": "only 1 of 2 checks go beyond the spec's examples",
+   "date": "2026-12-24"
+  },
+  {
+   "id": "HumanEval_45_triangle_area",
+   "source": "gold-check",
+   "reason": "only 2 of 3 checks go beyond the spec's examples",
+   "date": "2026-12-24"
+  },
+  {
+   "id": "HumanEval_49_modp",
+   "source": "gold-check",
+   "reason": "only 2 of 7 checks go beyond the spec's examples",
+   "date": "2026-12-24"
+  },
+  {
+   "id": "HumanEval_4_mean_absolute_deviation",
+   "source": "gold-check",
+   "reason": "only 2 of 3 checks go beyond the spec's examples",
+   "date": "2026-12-24"
+  },
+  {
+   "id": "HumanEval_54_same_chars",
+   "source": "gold-check",
+   "reason": "only 2 of 7 checks go beyond the spec's examples",
+   "date": "2026-12-24"
+  },
+  {
+   "id": "HumanEval_55_fib",
+   "source": "gold-check",
+   "reason": "only 2 of 5 checks go beyond the spec's examples",
+   "date": "2026-12-24"
+  },
+  {
+   "id": "HumanEval_58_common",
+   "source": "gold-check",
+   "reason": "only 2 of 4 checks go beyond the spec's examples",
+   "date": "2026-12-24"
+  },
+  {
+   "id": "HumanEval_60_sum_to_n",
+   "source": "gold-check",
+   "reason": "only 2 of 5 checks go beyond the spec's examples",
+   "date": "2026-12-24"
+  },
+  {
+   "id": "HumanEval_66_digitSum",
+   "source": "gold-check",
+   "reason": "only 2 of 8 checks go beyond the spec's examples",
+   "date": "2026-12-24"
+  },
+  {
+   "id": "HumanEval_6_parse_nested_parens",
+   "source": "gold-check",
+   "reason": "only 2 of 3 checks go beyond the spec's examples",
+   "date": "2026-12-24"
+  },
+  {
+   "id": "HumanEval_72_will_it_fly",
+   "source": "gold-check",
+   "reason": "only 2 of 6 checks go beyond the spec's examples",
+   "date": "2026-12-24"
+  },
+  {
+   "id": "HumanEval_77_iscube",
+   "source": "gold-check",
+   "reason": "only 2 of 8 checks go beyond the spec's examples",
+   "date": "2026-12-24"
+  },
+  {
+   "id": "HumanEval_78_hex_key",
+   "source": "gold-check",
+   "reason": "only 1 of 6 checks go beyond the spec's examples",
+   "date": "2026-12-24"
+  },
+  {
+   "id": "HumanEval_79_decimal_to_binary",
+   "source": "gold-check",
+   "reason": "only 2 of 4 checks go beyond the spec's examples",
+   "date": "2026-12-24"
+  },
+  {
+   "id": "HumanEval_80_is_happy",
+   "source": "gold-check",
+   "reason": "only 2 of 8 checks go beyond the spec's examples",
+   "date": "2026-12-24"
+  },
+  {
+   "id": "HumanEval_84_solve",
+   "source": "gold-check",
+   "reason": "only 2 of 5 checks go beyond the spec's examples",
+   "date": "2026-12-24"
+  },
+  {
+   "id": "HumanEval_90_next_smallest",
+   "source": "gold-check",
+   "reason": "only 2 of 7 checks go beyond the spec's examples",
+   "date": "2026-12-24"
+  },
+  {
    "id": "HumanEval_116_sort_array",
    "source": "llm-audit",
    "reason": "contradiction: spec.lua's own worked example states 'sort_array({1, 5, 2, 3, 4})' must produce '{1, 2, 3, 4, 5}' (plain ascending order), but the hidden test for that exact input requires '{1, 2, 4, 3, 5}' (grouped by bit-count then value) \u2014 the same contradiction recurs for the -2..-6 and {1,0,2,3,4} worked examples.",
@@ -32,6 +212,12 @@
    "evidence": "function() lu.assertEquals(candidate(3.0, 4, 7), false) end",
    "detail": "model=sonnet suite=lua-train-full task=t4",
    "date": "2026-07-18"
+  },
+  {
+   "id": "HumanEval_61_correct_bracketing",
+   "source": "manual",
+   "reason": "near-duplicate of HumanEval_56_correct_bracketing (same problem with ( ) instead of < >); keeping both let one land in train and the other in val",
+   "date": "2026-12-23"
   },
   {
    "id": "HumanEval_75_is_multiply_prime",

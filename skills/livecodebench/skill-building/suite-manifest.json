@@ -1,621 +1,621 @@
 {
  "benchmark": "livecodebench",
  "extra": {
-  "windows": "train=58, val=58, test=175",
-  "pool": 291,
+  "windows": "train=48, val=48, test=144",
+  "pool": 240,
   "pool_dates": "2024-07-13 \u2192 2025-04-06"
  },
  "suites": {
   "lcb-train-medium": [
    {
     "id": "abc363_b",
-    "sha": "977ae6bd03dd"
+    "sha": "415d5d229df8"
    },
    {
     "id": "abc368_b",
-    "sha": "4b9c17cd904e"
+    "sha": "e95f8f8110e4"
    },
    {
     "id": "abc376_a",
-    "sha": "262f2eedd0af"
+    "sha": "1cb375a31fd0"
    },
    {
     "id": "abc385_b",
-    "sha": "ef30b0452a25"
+    "sha": "6030f8ffa079"
    },
    {
-    "id": "abc390_a",
-    "sha": "13b9de555ffb"
+    "id": "abc389_b",
+    "sha": "e90380726c66"
    },
    {
     "id": "abc400_a",
-    "sha": "0bc209c1ab8b"
+    "sha": "117367273148"
    },
    {
-    "id": "abc367_c",
-    "sha": "dfd8b89cf972"
+    "id": "arc181_a",
+    "sha": "27788c26b4d1"
    },
    {
-    "id": "abc375_d",
-    "sha": "c62c080397e9"
+    "id": "abc369_c",
+    "sha": "56d8d23522d6"
    },
    {
-    "id": "abc380_c",
-    "sha": "7af42579d7a7"
+    "id": "abc377_c",
+    "sha": "a3592c6fbc32"
    },
    {
-    "id": "abc388_c",
-    "sha": "af12b2b93b4d"
+    "id": "arc189_a",
+    "sha": "2f076b649c73"
+   },
+   {
+    "id": "abc396_d",
+    "sha": "2131945a58e4"
    },
    {
     "id": "abc400_d",
-    "sha": "5197796ee2c2"
+    "sha": "6ffe039c3198"
    },
    {
-    "id": "arc181_d",
-    "sha": "83f2bf286f7f"
+    "id": "arc182_a",
+    "sha": "2ea5d3275b16"
    },
    {
-    "id": "abc369_g",
-    "sha": "78cc36e61d38"
+    "id": "abc371_f",
+    "sha": "f910b8200c1b"
    },
    {
-    "id": "abc373_f",
-    "sha": "83c68eadac93"
+    "id": "abc375_e",
+    "sha": "0ecd7bbfa8d5"
    },
    {
-    "id": "arc186_d",
-    "sha": "88174992103d"
+    "id": "abc378_f",
+    "sha": "833be595d57d"
    },
    {
-    "id": "abc380_f",
-    "sha": "613755a712ac"
+    "id": "arc187_b",
+    "sha": "9ba0a79e0bb1"
    },
    {
-    "id": "abc385_d",
-    "sha": "8d0078cde3f6"
+    "id": "abc384_f",
+    "sha": "d329e83d86ac"
    },
    {
-    "id": "arc191_d",
-    "sha": "3c1308067957"
+    "id": "abc392_f",
+    "sha": "798ac742ec11"
    },
    {
     "id": "arc193_b",
-    "sha": "f30b007ed09c"
-   },
-   {
-    "id": "arc195_b",
-    "sha": "e2a618e0e576"
+    "sha": "ec602921c3e6"
    }
   ],
   "lcb-train-small": [
    {
     "id": "abc363_b",
-    "sha": "977ae6bd03dd"
+    "sha": "415d5d229df8"
    },
    {
     "id": "abc376_a",
-    "sha": "262f2eedd0af"
+    "sha": "1cb375a31fd0"
    },
    {
-    "id": "abc390_a",
-    "sha": "13b9de555ffb"
+    "id": "abc389_b",
+    "sha": "e90380726c66"
    },
    {
-    "id": "abc367_c",
-    "sha": "dfd8b89cf972"
+    "id": "arc181_a",
+    "sha": "27788c26b4d1"
    },
    {
-    "id": "abc380_c",
-    "sha": "7af42579d7a7"
+    "id": "abc377_c",
+    "sha": "a3592c6fbc32"
    },
    {
-    "id": "abc400_d",
-    "sha": "5197796ee2c2"
+    "id": "abc396_d",
+    "sha": "2131945a58e4"
    },
    {
-    "id": "abc369_g",
-    "sha": "78cc36e61d38"
+    "id": "arc182_a",
+    "sha": "2ea5d3275b16"
    },
    {
-    "id": "arc186_d",
-    "sha": "88174992103d"
+    "id": "abc375_e",
+    "sha": "0ecd7bbfa8d5"
    },
    {
-    "id": "abc385_d",
-    "sha": "8d0078cde3f6"
+    "id": "arc187_b",
+    "sha": "9ba0a79e0bb1"
    },
    {
-    "id": "arc193_b",
-    "sha": "f30b007ed09c"
+    "id": "abc392_f",
+    "sha": "798ac742ec11"
    }
   ],
   "lcb-val-medium": [
    {
     "id": "abc363_a",
-    "sha": "97019434150d"
+    "sha": "8ed4ac7bea2a"
    },
    {
     "id": "abc369_b",
-    "sha": "2ee887e5540f"
+    "sha": "74705cb40a46"
    },
    {
     "id": "abc377_a",
-    "sha": "527f7f296110"
+    "sha": "d4b18e6bab18"
    },
    {
     "id": "abc386_a",
-    "sha": "980e552cb89c"
+    "sha": "2e79ffaeaeac"
    },
    {
-    "id": "abc392_b",
-    "sha": "14e36e8a83ce"
+    "id": "abc389_a",
+    "sha": "9c685c4c80c9"
    },
    {
     "id": "abc363_c",
-    "sha": "f75e2c8a72a6"
+    "sha": "344f88e30292"
    },
    {
-    "id": "abc368_c",
-    "sha": "6947a5410c7d"
+    "id": "abc367_d",
+    "sha": "d507f2ca63ca"
    },
    {
-    "id": "abc375_c",
-    "sha": "375fc4de6972"
+    "id": "abc369_d",
+    "sha": "7e3af9bfe94a"
    },
    {
-    "id": "abc381_c",
-    "sha": "9791d5a6030b"
+    "id": "abc378_c",
+    "sha": "4d6a31566925"
    },
    {
-    "id": "abc394_d",
-    "sha": "7dfa3b9155d1"
+    "id": "abc384_c",
+    "sha": "857e7092d8af"
+   },
+   {
+    "id": "arc194_a",
+    "sha": "a8a7224e448b"
    },
    {
     "id": "abc363_e",
-    "sha": "1597a86831c4"
+    "sha": "096e2e31dd72"
    },
    {
-    "id": "arc182_a",
-    "sha": "3dd910422235"
+    "id": "abc367_g",
+    "sha": "ceb940b651ba"
    },
    {
-    "id": "abc369_e",
-    "sha": "63e5d3a5e3dc"
+    "id": "abc373_f",
+    "sha": "0c765bf72bd1"
    },
    {
-    "id": "abc374_e",
-    "sha": "15217da53382"
+    "id": "arc185_d",
+    "sha": "f189264233ab"
    },
    {
-    "id": "abc378_d",
-    "sha": "24d46adde121"
+    "id": "abc379_g",
+    "sha": "38252b864a4f"
    },
    {
-    "id": "arc187_b",
-    "sha": "df9ee5964782"
+    "id": "abc381_e",
+    "sha": "c1268b537adc"
    },
    {
-    "id": "abc385_f",
-    "sha": "0aa9fa081bcf"
+    "id": "abc385_d",
+    "sha": "adb18aa6e7b9"
    },
    {
-    "id": "abc391_f",
-    "sha": "735f11443be5"
+    "id": "arc192_e",
+    "sha": "e9f253a9b5c1"
    },
    {
-    "id": "abc396_e",
-    "sha": "aa011d68ab8f"
-   },
-   {
-    "id": "abc399_e",
-    "sha": "f7b44a103597"
+    "id": "arc194_b",
+    "sha": "60963943d317"
    }
   ],
   "lcb-val-small": [
    {
     "id": "abc363_a",
-    "sha": "97019434150d"
+    "sha": "8ed4ac7bea2a"
    },
    {
     "id": "abc377_a",
-    "sha": "527f7f296110"
+    "sha": "d4b18e6bab18"
    },
    {
-    "id": "abc392_b",
-    "sha": "14e36e8a83ce"
+    "id": "abc389_a",
+    "sha": "9c685c4c80c9"
    },
    {
-    "id": "abc368_c",
-    "sha": "6947a5410c7d"
+    "id": "abc367_d",
+    "sha": "d507f2ca63ca"
    },
    {
-    "id": "abc381_c",
-    "sha": "9791d5a6030b"
+    "id": "abc378_c",
+    "sha": "4d6a31566925"
    },
    {
-    "id": "abc363_e",
-    "sha": "1597a86831c4"
+    "id": "arc194_a",
+    "sha": "a8a7224e448b"
    },
    {
-    "id": "abc369_e",
-    "sha": "63e5d3a5e3dc"
+    "id": "abc367_g",
+    "sha": "ceb940b651ba"
    },
    {
-    "id": "abc378_d",
-    "sha": "24d46adde121"
+    "id": "arc185_d",
+    "sha": "f189264233ab"
    },
    {
-    "id": "abc385_f",
-    "sha": "0aa9fa081bcf"
+    "id": "abc381_e",
+    "sha": "c1268b537adc"
    },
    {
-    "id": "abc396_e",
-    "sha": "aa011d68ab8f"
+    "id": "arc192_e",
+    "sha": "e9f253a9b5c1"
    }
   ],
   "lcb-test-medium": [
    {
     "id": "abc364_a",
-    "sha": "2f6fa3c133ad"
+    "sha": "8e0da6641910"
    },
    {
     "id": "abc365_a",
-    "sha": "297d56f39dac"
+    "sha": "996e2a3678ab"
    },
    {
-    "id": "abc367_b",
-    "sha": "e8dd2a8f7a42"
+    "id": "abc366_a",
+    "sha": "a9d3ebc0f974"
    },
    {
-    "id": "abc370_b",
-    "sha": "c7bf4ce9efd0"
+    "id": "abc369_a",
+    "sha": "e192445ae444"
    },
    {
-    "id": "abc372_a",
-    "sha": "87ecca6a9aaa"
+    "id": "abc371_b",
+    "sha": "3868a9edbbcb"
    },
    {
-    "id": "abc375_a",
-    "sha": "46dde35e5303"
+    "id": "abc374_a",
+    "sha": "63848292d8b8"
    },
    {
-    "id": "abc379_b",
-    "sha": "76230ccedd59"
+    "id": "abc377_b",
+    "sha": "6bf1377a1ae7"
    },
    {
-    "id": "abc381_a",
-    "sha": "6b683dcab9c1"
+    "id": "abc380_b",
+    "sha": "de19709970f9"
    },
    {
-    "id": "abc383_a",
-    "sha": "408c2b305569"
+    "id": "abc382_b",
+    "sha": "71aa3f148f35"
    },
    {
-    "id": "abc386_b",
-    "sha": "19b911c2394b"
+    "id": "abc384_b",
+    "sha": "27ba0c26cea0"
    },
    {
-    "id": "abc390_b",
-    "sha": "9a517ad6fb99"
+    "id": "abc388_a",
+    "sha": "423bb8f1572d"
    },
    {
-    "id": "abc392_a",
-    "sha": "9538bf5f4fd2"
+    "id": "abc391_b",
+    "sha": "ee1a83db4fd7"
    },
    {
-    "id": "abc394_b",
-    "sha": "2f8da373c22b"
+    "id": "abc394_a",
+    "sha": "cb2cafa49ed0"
    },
    {
-    "id": "abc396_a",
-    "sha": "1949498cd425"
+    "id": "abc397_a",
+    "sha": "eb463838cb9b"
    },
    {
     "id": "abc399_b",
-    "sha": "5ba9ba75fe9e"
-   },
-   {
-    "id": "abc365_c",
-    "sha": "568c7f4ff1e2"
+    "sha": "efd32448fc2c"
    },
    {
     "id": "arc183_a",
-    "sha": "af1cfd5ce3a5"
+    "sha": "ef119b7f15e1"
    },
    {
     "id": "abc371_c",
-    "sha": "00f29348addc"
+    "sha": "aa45fdf8566b"
    },
    {
-    "id": "abc374_c",
-    "sha": "2edf8efae02c"
+    "id": "abc372_d",
+    "sha": "93a015fdd79f"
    },
    {
     "id": "abc376_c",
-    "sha": "20124db8262f"
+    "sha": "bbf930e59b67"
    },
    {
-    "id": "abc380_d",
-    "sha": "ebca34a99e46"
+    "id": "abc379_d",
+    "sha": "9a48cf40080c"
    },
    {
-    "id": "abc383_c",
-    "sha": "d982db4980c7"
+    "id": "abc383_b",
+    "sha": "3501c575dcda"
+   },
+   {
+    "id": "abc383_d",
+    "sha": "3d3a93655a0c"
    },
    {
     "id": "abc387_c",
-    "sha": "a5fa6160e526"
+    "sha": "b3a2d16140a7"
    },
    {
     "id": "abc390_c",
-    "sha": "1b938d893071"
+    "sha": "5bc17cfa7d2c"
    },
    {
-    "id": "abc391_d",
-    "sha": "75c069755510"
+    "id": "arc191_a",
+    "sha": "2f931158657f"
    },
    {
-    "id": "abc392_d",
-    "sha": "b22cbfc3e236"
+    "id": "abc394_c",
+    "sha": "d0771e9b7364"
    },
    {
-    "id": "abc395_c",
-    "sha": "89d8db308496"
+    "id": "abc396_c",
+    "sha": "5aefc2996252"
    },
    {
     "id": "abc398_b",
-    "sha": "0b7ab7ecf578"
+    "sha": "c979e136d04a"
    },
    {
-    "id": "abc399_c",
-    "sha": "27c656543193"
+    "id": "abc362_e",
+    "sha": "e8d4768161b4"
    },
    {
-    "id": "abc364_f",
-    "sha": "0422549e5a2b"
+    "id": "abc364_e",
+    "sha": "b382c8e4c94a"
    },
    {
-    "id": "abc366_f",
-    "sha": "d16bd2100d19"
+    "id": "abc366_e",
+    "sha": "41723e7a7a87"
    },
    {
     "id": "arc182_e",
-    "sha": "e2a0b0d9db05"
+    "sha": "bfbce8f4f449"
    },
    {
-    "id": "abc368_d",
-    "sha": "1a3f91af2a51"
+    "id": "abc367_e",
+    "sha": "cb77a010d750"
    },
    {
-    "id": "arc183_b",
-    "sha": "2ed0e8aa2dbc"
+    "id": "arc183_c",
+    "sha": "3edd2bb76e51"
    },
    {
     "id": "abc371_g",
-    "sha": "b26d06c1a784"
+    "sha": "8fb56c7b1034"
    },
    {
-    "id": "abc372_g",
-    "sha": "f07c9d5459f9"
+    "id": "arc184_c",
+    "sha": "1a5075d43884"
    },
    {
-    "id": "arc184_e",
-    "sha": "1955b99f9362"
+    "id": "abc373_e",
+    "sha": "402afd7cc6a8"
    },
    {
-    "id": "abc374_f",
-    "sha": "ed52d4ac72d4"
-   },
-   {
-    "id": "arc185_b",
-    "sha": "029835551ac6"
+    "id": "abc375_f",
+    "sha": "7aa0db82fc79"
    },
    {
     "id": "abc376_g",
-    "sha": "7aab79b10e5d"
+    "sha": "0e5b4023bafa"
    },
    {
-    "id": "abc377_e",
-    "sha": "f187bab07642"
+    "id": "abc377_g",
+    "sha": "26a2ff5d947f"
    },
    {
-    "id": "arc186_b",
-    "sha": "cc2968366182"
+    "id": "arc186_a",
+    "sha": "a242af3e384a"
    },
    {
     "id": "abc379_f",
-    "sha": "ebc508a5fe19"
+    "sha": "cd23a47876e2"
    },
    {
-    "id": "abc381_d",
-    "sha": "425df66cbad9"
+    "id": "abc380_g",
+    "sha": "fe367be1c676"
    },
    {
-    "id": "arc188_a",
-    "sha": "93bc99172e60"
+    "id": "abc382_d",
+    "sha": "c1f5d5863186"
    },
    {
-    "id": "abc383_e",
-    "sha": "6d3fca562924"
+    "id": "arc189_b",
+    "sha": "f054acb237aa"
    },
    {
-    "id": "arc189_d",
-    "sha": "206ad7fdc798"
+    "id": "abc385_e",
+    "sha": "b9f454a16678"
    },
    {
-    "id": "abc386_d",
-    "sha": "424d99a79bcb"
+    "id": "abc386_f",
+    "sha": "484c43415fc0"
    },
    {
-    "id": "abc388_e",
-    "sha": "a659aeef3522"
+    "id": "abc388_g",
+    "sha": "b2eaf4e33fef"
    },
    {
     "id": "abc389_g",
-    "sha": "6a05352c6669"
+    "sha": "68521046c7f5"
    },
    {
-    "id": "abc390_e",
-    "sha": "184f5f1712fd"
+    "id": "abc389_f",
+    "sha": "7a59b5f97c04"
    },
    {
-    "id": "abc391_g",
-    "sha": "7528dc411ac7"
+    "id": "abc390_f",
+    "sha": "a071c38e816e"
+   },
+   {
+    "id": "abc391_e",
+    "sha": "c82a5dfacc9e"
    },
    {
     "id": "arc192_d",
-    "sha": "b657df313fb4"
+    "sha": "a67ea64d2f40"
    },
    {
     "id": "abc393_e",
-    "sha": "742dbb85d388"
+    "sha": "a0547cd5c6ab"
    },
    {
-    "id": "arc193_d",
-    "sha": "4730dfa183d3"
+    "id": "abc394_f",
+    "sha": "4b70b917e010"
    },
    {
     "id": "abc395_e",
-    "sha": "4570f9f1f6f3"
+    "sha": "c0586d071990"
    },
    {
-    "id": "arc194_d",
-    "sha": "7bd380942634"
+    "id": "abc396_g",
+    "sha": "2281dc7d81f3"
    },
    {
-    "id": "abc397_g",
-    "sha": "278929233cc2"
+    "id": "arc194_c",
+    "sha": "1dbad62659b0"
    },
    {
-    "id": "abc398_f",
-    "sha": "6ca4ac4c28f4"
+    "id": "abc397_f",
+    "sha": "c9e3c327afcc"
    },
    {
-    "id": "abc399_f",
-    "sha": "cb50ee45a5cd"
+    "id": "arc195_e",
+    "sha": "4e94cbb87a83"
    }
   ],
   "lcb-test-small": [
    {
     "id": "abc364_a",
-    "sha": "2f6fa3c133ad"
+    "sha": "8e0da6641910"
    },
    {
-    "id": "abc367_b",
-    "sha": "e8dd2a8f7a42"
+    "id": "abc366_a",
+    "sha": "a9d3ebc0f974"
    },
    {
-    "id": "abc372_a",
-    "sha": "87ecca6a9aaa"
+    "id": "abc371_b",
+    "sha": "3868a9edbbcb"
    },
    {
-    "id": "abc379_b",
-    "sha": "76230ccedd59"
+    "id": "abc377_b",
+    "sha": "6bf1377a1ae7"
    },
    {
-    "id": "abc383_a",
-    "sha": "408c2b305569"
+    "id": "abc382_b",
+    "sha": "71aa3f148f35"
    },
    {
-    "id": "abc390_b",
-    "sha": "9a517ad6fb99"
+    "id": "abc388_a",
+    "sha": "423bb8f1572d"
    },
    {
-    "id": "abc394_b",
-    "sha": "2f8da373c22b"
+    "id": "abc394_a",
+    "sha": "cb2cafa49ed0"
    },
    {
     "id": "abc399_b",
-    "sha": "5ba9ba75fe9e"
+    "sha": "efd32448fc2c"
    },
    {
-    "id": "arc183_a",
-    "sha": "af1cfd5ce3a5"
+    "id": "abc371_c",
+    "sha": "aa45fdf8566b"
    },
    {
-    "id": "abc374_c",
-    "sha": "2edf8efae02c"
+    "id": "abc376_c",
+    "sha": "bbf930e59b67"
    },
    {
-    "id": "abc380_d",
-    "sha": "ebca34a99e46"
+    "id": "abc383_b",
+    "sha": "3501c575dcda"
    },
    {
     "id": "abc387_c",
-    "sha": "a5fa6160e526"
+    "sha": "b3a2d16140a7"
    },
    {
-    "id": "abc391_d",
-    "sha": "75c069755510"
+    "id": "arc191_a",
+    "sha": "2f931158657f"
    },
    {
-    "id": "abc395_c",
-    "sha": "89d8db308496"
+    "id": "abc396_c",
+    "sha": "5aefc2996252"
    },
    {
-    "id": "abc399_c",
-    "sha": "27c656543193"
+    "id": "abc362_e",
+    "sha": "e8d4768161b4"
    },
    {
-    "id": "abc366_f",
-    "sha": "d16bd2100d19"
+    "id": "abc366_e",
+    "sha": "41723e7a7a87"
    },
    {
-    "id": "abc368_d",
-    "sha": "1a3f91af2a51"
+    "id": "abc367_e",
+    "sha": "cb77a010d750"
    },
    {
     "id": "abc371_g",
-    "sha": "b26d06c1a784"
+    "sha": "8fb56c7b1034"
    },
    {
-    "id": "arc184_e",
-    "sha": "1955b99f9362"
+    "id": "abc373_e",
+    "sha": "402afd7cc6a8"
    },
    {
-    "id": "arc185_b",
-    "sha": "029835551ac6"
+    "id": "abc376_g",
+    "sha": "0e5b4023bafa"
    },
    {
-    "id": "abc377_e",
-    "sha": "f187bab07642"
+    "id": "arc186_a",
+    "sha": "a242af3e384a"
    },
    {
-    "id": "abc379_f",
-    "sha": "ebc508a5fe19"
+    "id": "abc380_g",
+    "sha": "fe367be1c676"
    },
    {
-    "id": "arc188_a",
-    "sha": "93bc99172e60"
+    "id": "arc189_b",
+    "sha": "f054acb237aa"
    },
    {
-    "id": "arc189_d",
-    "sha": "206ad7fdc798"
+    "id": "abc386_f",
+    "sha": "484c43415fc0"
    },
    {
-    "id": "abc388_e",
-    "sha": "a659aeef3522"
+    "id": "abc389_g",
+    "sha": "68521046c7f5"
    },
    {
-    "id": "abc390_e",
-    "sha": "184f5f1712fd"
+    "id": "abc390_f",
+    "sha": "a071c38e816e"
    },
    {
     "id": "arc192_d",
-    "sha": "b657df313fb4"
+    "sha": "a67ea64d2f40"
    },
    {
-    "id": "arc193_d",
-    "sha": "4730dfa183d3"
+    "id": "abc394_f",
+    "sha": "4b70b917e010"
    },
    {
-    "id": "arc194_d",
-    "sha": "7bd380942634"
+    "id": "abc396_g",
+    "sha": "2281dc7d81f3"
    },
    {
-    "id": "abc398_f",
-    "sha": "6ca4ac4c28f4"
+    "id": "abc397_f",
+    "sha": "c9e3c327afcc"
    }
   ]
  }

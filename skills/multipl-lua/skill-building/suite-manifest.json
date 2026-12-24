@@ -4,533 +4,533 @@
   "lua-train-full": [
    {
     "id": "HumanEval_129_minPath",
-    "sha": "9819b5b86bff"
+    "sha": "4d1c0e680e25"
    },
    {
-    "id": "HumanEval_87_get_row",
-    "sha": "7fea6678f274"
+    "id": "HumanEval_139_special_factorial",
+    "sha": "f182ae9c871f"
    },
    {
-    "id": "HumanEval_56_correct_bracketing",
-    "sha": "ef75a067cef9"
+    "id": "HumanEval_111_histogram",
+    "sha": "5819b12463e0"
    },
    {
-    "id": "HumanEval_131_digits",
-    "sha": "04d10d81f8b8"
+    "id": "HumanEval_147_get_max_triples",
+    "sha": "8127c8e07119"
    },
    {
     "id": "HumanEval_85_add",
-    "sha": "b1790128e236"
+    "sha": "8db97202324a"
    },
    {
     "id": "HumanEval_136_largest_smallest_integers",
-    "sha": "60eeae4214b7"
+    "sha": "fdb820dcbc24"
    },
    {
-    "id": "HumanEval_68_pluck",
-    "sha": "1c5cd70b99c5"
+    "id": "HumanEval_48_is_palindrome",
+    "sha": "3dd59c76b9e3"
    },
    {
     "id": "HumanEval_123_get_odd_collatz",
-    "sha": "8c620503b2b1"
+    "sha": "ff9b91b24bdf"
    },
    {
     "id": "HumanEval_163_generate_integers",
-    "sha": "9b9e8927bf78"
+    "sha": "e4dfa3a7e967"
    },
    {
     "id": "HumanEval_134_check_if_last_char_is_a_letter",
-    "sha": "b7b21df91792"
+    "sha": "a9a4f93dd0f9"
    },
    {
     "id": "HumanEval_143_words_in_sentence",
-    "sha": "82f48bcac10a"
+    "sha": "82811a7ad1f6"
    },
    {
-    "id": "HumanEval_9_rolling_max",
-    "sha": "c73fd4844a11"
+    "id": "HumanEval_154_cycpattern_check",
+    "sha": "7a79441ba1da"
    },
    {
-    "id": "HumanEval_90_next_smallest",
-    "sha": "26bf519d68f6"
+    "id": "HumanEval_82_prime_length",
+    "sha": "6b9be794b8cd"
    },
    {
     "id": "HumanEval_100_make_a_pile",
-    "sha": "7b56ccd7c5f0"
+    "sha": "a67e443e6969"
    },
    {
     "id": "HumanEval_108_count_nums",
-    "sha": "f1d73e82c4ee"
+    "sha": "e78256aaf2c0"
    },
    {
-    "id": "HumanEval_140_fix_spaces",
-    "sha": "0d7b7d14b295"
+    "id": "HumanEval_150_x_or_y",
+    "sha": "834d3acbe094"
    },
    {
-    "id": "HumanEval_73_smallest_change",
-    "sha": "407ab1b5f015"
-   },
-   {
-    "id": "HumanEval_104_unique_digits",
-    "sha": "0d75dea947a5"
+    "id": "HumanEval_152_compare",
+    "sha": "71a7b455c0dc"
    },
    {
     "id": "HumanEval_19_sort_numbers",
-    "sha": "9802b7f3353e"
+    "sha": "8aae66512a03"
+   },
+   {
+    "id": "HumanEval_3_below_zero",
+    "sha": "f64ff75d116f"
    },
    {
     "id": "HumanEval_121_solution",
-    "sha": "9a1b3174ff91"
+    "sha": "5b6b6e547497"
    }
   ],
   "lua-train-lite": [
    {
     "id": "HumanEval_129_minPath",
-    "sha": "9819b5b86bff"
+    "sha": "4d1c0e680e25"
    },
    {
-    "id": "HumanEval_131_digits",
-    "sha": "04d10d81f8b8"
+    "id": "HumanEval_147_get_max_triples",
+    "sha": "8127c8e07119"
    },
    {
-    "id": "HumanEval_68_pluck",
-    "sha": "1c5cd70b99c5"
+    "id": "HumanEval_48_is_palindrome",
+    "sha": "3dd59c76b9e3"
    },
    {
     "id": "HumanEval_143_words_in_sentence",
-    "sha": "82f48bcac10a"
+    "sha": "82811a7ad1f6"
    },
    {
     "id": "HumanEval_100_make_a_pile",
-    "sha": "7b56ccd7c5f0"
+    "sha": "a67e443e6969"
    },
    {
-    "id": "HumanEval_73_smallest_change",
-    "sha": "407ab1b5f015"
+    "id": "HumanEval_152_compare",
+    "sha": "71a7b455c0dc"
    }
   ],
   "lua-val-full": [
    {
     "id": "HumanEval_17_parse_music",
-    "sha": "b6e0aa80d6ca"
+    "sha": "8378849f74ff"
    },
    {
-    "id": "HumanEval_139_special_factorial",
-    "sha": "ab2e0a1a2ca0"
+    "id": "HumanEval_137_compare_one",
+    "sha": "dcdeb2ad4e69"
    },
    {
-    "id": "HumanEval_147_get_max_triples",
-    "sha": "fe5f9a90fc69"
+    "id": "HumanEval_56_correct_bracketing",
+    "sha": "96e37c2aa784"
    },
    {
-    "id": "HumanEval_95_check_dict_case",
-    "sha": "4f6a8d34c3f5"
+    "id": "HumanEval_131_digits",
+    "sha": "14373c91b8dc"
    },
    {
     "id": "HumanEval_5_intersperse",
-    "sha": "c710beb6e64b"
+    "sha": "e8d5a8f14627"
    },
    {
     "id": "HumanEval_156_int_to_mini_roman",
-    "sha": "5c5f76545921"
+    "sha": "abd284064c4c"
    },
    {
-    "id": "HumanEval_31_is_prime",
-    "sha": "ca669dcd8a9d"
+    "id": "HumanEval_68_pluck",
+    "sha": "648c8d887a51"
    },
    {
     "id": "HumanEval_59_largest_prime_factor",
-    "sha": "e1353222812d"
+    "sha": "8746cf6e93f0"
    },
    {
     "id": "HumanEval_62_derivative",
-    "sha": "baf01a861182"
+    "sha": "3d2769ce79c1"
    },
    {
-    "id": "HumanEval_79_decimal_to_binary",
-    "sha": "983e3db9e839"
+    "id": "HumanEval_138_is_equal_to_sum_even",
+    "sha": "0745cf27813b"
    },
    {
     "id": "HumanEval_94_skjkasdkd",
-    "sha": "1099a836a8c3"
+    "sha": "b5e8624f0cb0"
    },
    {
-    "id": "HumanEval_61_correct_bracketing",
-    "sha": "3b5ffb76d36a"
+    "id": "HumanEval_51_remove_vowels",
+    "sha": "328f96a45888"
    },
    {
-    "id": "HumanEval_135_can_arrange",
-    "sha": "65d87ce36283"
+    "id": "HumanEval_109_move_one_ball",
+    "sha": "76c6d528742e"
    },
    {
     "id": "HumanEval_103_rounded_avg",
-    "sha": "9993c71469d7"
+    "sha": "5020a32ce8d3"
    },
    {
     "id": "HumanEval_57_monotonic",
-    "sha": "09bf23f45441"
+    "sha": "dd91518bc244"
    },
    {
-    "id": "HumanEval_86_anti_shuffle",
-    "sha": "e328ad34286f"
+    "id": "HumanEval_140_fix_spaces",
+    "sha": "9a23a61f9825"
    },
    {
-    "id": "HumanEval_152_compare",
-    "sha": "8a4475e52616"
-   },
-   {
-    "id": "HumanEval_118_get_closest_vowel",
-    "sha": "17617de6dc4a"
+    "id": "HumanEval_74_total_match",
+    "sha": "e1055030689a"
    },
    {
     "id": "HumanEval_119_match_parens",
-    "sha": "3c9bedebe0f9"
+    "sha": "23d362ebee4d"
+   },
+   {
+    "id": "HumanEval_36_fizz_buzz",
+    "sha": "254c002cdb28"
    },
    {
     "id": "HumanEval_26_remove_duplicates",
-    "sha": "7329a9784547"
+    "sha": "8e4cb926a7f6"
    }
   ],
   "lua-val-lite": [
    {
     "id": "HumanEval_17_parse_music",
-    "sha": "b6e0aa80d6ca"
+    "sha": "8378849f74ff"
    },
    {
-    "id": "HumanEval_95_check_dict_case",
-    "sha": "4f6a8d34c3f5"
+    "id": "HumanEval_131_digits",
+    "sha": "14373c91b8dc"
    },
    {
-    "id": "HumanEval_31_is_prime",
-    "sha": "ca669dcd8a9d"
+    "id": "HumanEval_68_pluck",
+    "sha": "648c8d887a51"
    },
    {
     "id": "HumanEval_94_skjkasdkd",
-    "sha": "1099a836a8c3"
+    "sha": "b5e8624f0cb0"
    },
    {
     "id": "HumanEval_103_rounded_avg",
-    "sha": "9993c71469d7"
+    "sha": "5020a32ce8d3"
    },
    {
-    "id": "HumanEval_152_compare",
-    "sha": "8a4475e52616"
+    "id": "HumanEval_74_total_match",
+    "sha": "e1055030689a"
    }
   ],
   "lua-test-full": [
    {
-    "id": "HumanEval_110_exchange",
-    "sha": "d1ea96e2efd6"
+    "id": "HumanEval_31_is_prime",
+    "sha": "5e8a4e04a35b"
    },
    {
-    "id": "HumanEval_7_filter_by_substring",
-    "sha": "76500c3acf2b"
+    "id": "HumanEval_118_get_closest_vowel",
+    "sha": "36f4e446e972"
+   },
+   {
+    "id": "HumanEval_87_get_row",
+    "sha": "d55a86cc620a"
+   },
+   {
+    "id": "HumanEval_110_exchange",
+    "sha": "44a02ee0ec4a"
    },
    {
     "id": "HumanEval_81_numerical_letter_grade",
-    "sha": "68a12b762250"
+    "sha": "62a51478ad84"
    },
    {
     "id": "HumanEval_70_strange_sort_list",
-    "sha": "4ccce5ba8628"
+    "sha": "93b0f998a4ba"
    },
    {
     "id": "HumanEval_21_rescale_to_unit",
-    "sha": "2e9bf0bc3b2a"
+    "sha": "532f4e9b46fb"
    },
    {
     "id": "HumanEval_132_is_nested",
-    "sha": "97b0fd58c256"
-   },
-   {
-    "id": "HumanEval_66_digitSum",
-    "sha": "895676e536dd"
+    "sha": "5da807cbc66a"
    },
    {
     "id": "HumanEval_146_specialFilter",
-    "sha": "cf75efea3588"
+    "sha": "91fd696e9471"
    },
    {
     "id": "HumanEval_40_triples_sum_to_zero",
-    "sha": "c80de0f245f0"
+    "sha": "335f61a8ce77"
+   },
+   {
+    "id": "HumanEval_22_filter_integers",
+    "sha": "1dab125f8f98"
    },
    {
     "id": "HumanEval_16_count_distinct_characters",
-    "sha": "420582b85f91"
-   },
-   {
-    "id": "HumanEval_114_minSubArraySum",
-    "sha": "ce728f80b3a2"
+    "sha": "0b6f98cdf087"
    },
    {
     "id": "HumanEval_63_fibfib",
-    "sha": "efcd7e90f37a"
+    "sha": "249429babef0"
    },
    {
     "id": "HumanEval_98_count_upper",
-    "sha": "36b673ed9028"
+    "sha": "83372d43f060"
+   },
+   {
+    "id": "HumanEval_20_find_closest_elements",
+    "sha": "9ace230f40b1"
    },
    {
     "id": "HumanEval_46_fib4",
-    "sha": "c615c9345f9a"
+    "sha": "87cc0600348e"
    },
    {
-    "id": "HumanEval_133_sum_squares",
-    "sha": "bca7d51e7bea"
+    "id": "HumanEval_42_incr_list",
+    "sha": "c7de8dc9e6d5"
    },
    {
     "id": "HumanEval_53_add",
-    "sha": "68e1c92fad55"
+    "sha": "6d7c890d28be"
    },
    {
-    "id": "HumanEval_12_longest",
-    "sha": "36527698a6d4"
+    "id": "HumanEval_76_is_simple_power",
+    "sha": "0403522d5350"
    },
    {
     "id": "HumanEval_30_get_positive",
-    "sha": "5c93cd0ba9ea"
+    "sha": "800c376d3884"
    },
    {
-    "id": "HumanEval_2_truncate_number",
-    "sha": "b5e93b0f56ac"
-   },
-   {
-    "id": "HumanEval_130_tri",
-    "sha": "1ce6b1004cda"
+    "id": "HumanEval_102_choose_num",
+    "sha": "7ac0a1d15574"
    },
    {
     "id": "HumanEval_18_how_many_times",
-    "sha": "a3f0f848c5fc"
+    "sha": "2f4066d4ec14"
    },
    {
     "id": "HumanEval_91_is_bored",
-    "sha": "e860ebc40384"
+    "sha": "8e975b0179fd"
    },
    {
-    "id": "HumanEval_39_prime_fib",
-    "sha": "d842fccd68bb"
+    "id": "HumanEval_27_flip_case",
+    "sha": "346bdae73a92"
+   },
+   {
+    "id": "HumanEval_65_circular_shift",
+    "sha": "f7c567e77710"
    },
    {
     "id": "HumanEval_160_do_algebra",
-    "sha": "3570cdeaef52"
+    "sha": "20e4ecd45bb7"
    },
    {
     "id": "HumanEval_99_closest_integer",
-    "sha": "8ca7614edf48"
+    "sha": "a3dd16a0ffad"
    },
    {
-    "id": "HumanEval_120_maximum",
-    "sha": "7cdb96cd4660"
+    "id": "HumanEval_161_solve",
+    "sha": "85cf9097f52e"
    },
    {
     "id": "HumanEval_13_greatest_common_divisor",
-    "sha": "100f6b6d6c20"
+    "sha": "2b6a3eaf00cc"
+   },
+   {
+    "id": "HumanEval_149_sorted_list_sum",
+    "sha": "847fcb4549b4"
    },
    {
     "id": "HumanEval_67_fruit_distribution",
-    "sha": "036346afaf41"
+    "sha": "44f85cdcd484"
    },
    {
     "id": "HumanEval_69_search",
-    "sha": "d3aafb049d9a"
+    "sha": "46d9b3b1537f"
    },
    {
-    "id": "HumanEval_60_sum_to_n",
-    "sha": "5f64da7370cf"
+    "id": "HumanEval_144_simplify",
+    "sha": "e8784ab08a73"
    },
    {
     "id": "HumanEval_83_starts_one_ends",
-    "sha": "54f48b1feee2"
+    "sha": "59c536aa0f88"
    },
    {
     "id": "HumanEval_124_valid_date",
-    "sha": "f2498b88e948"
+    "sha": "84147ba795e5"
    },
    {
-    "id": "HumanEval_97_multiply",
-    "sha": "b25153556786"
+    "id": "HumanEval_64_vowels_count",
+    "sha": "0021f51a8283"
    },
    {
-    "id": "HumanEval_34_unique",
-    "sha": "ce1f3cb54c64"
+    "id": "HumanEval_71_triangle_area",
+    "sha": "aee4cac94c58"
    },
    {
     "id": "HumanEval_25_factorize",
-    "sha": "2bcbb960b0fe"
+    "sha": "d2e26dc64846"
    },
    {
     "id": "HumanEval_41_car_race_collision",
-    "sha": "5548568ffa13"
+    "sha": "803d0ffcccf3"
    },
    {
-    "id": "HumanEval_11_string_xor",
-    "sha": "2a7d809e75a4"
+    "id": "HumanEval_52_below_threshold",
+    "sha": "ed4d943a7abd"
    },
    {
     "id": "HumanEval_44_change_base",
-    "sha": "223af55740d2"
+    "sha": "7ad0f5f65a3f"
    },
    {
     "id": "HumanEval_88_sort_array",
-    "sha": "7e0bb32a76ce"
+    "sha": "92262f20d7d9"
    },
    {
     "id": "HumanEval_145_order_by_points",
-    "sha": "1025666ff41f"
+    "sha": "c943258e728f"
    },
    {
     "id": "HumanEval_14_all_prefixes",
-    "sha": "fda7b1c84c0b"
+    "sha": "c1ff2dad30cb"
    },
    {
     "id": "HumanEval_112_reverse_delete",
-    "sha": "5fed1fe3cbe1"
+    "sha": "0dc413c47c3c"
    },
    {
     "id": "HumanEval_127_intersection",
-    "sha": "e877f53210e5"
+    "sha": "eda2cd81842e"
    },
    {
-    "id": "HumanEval_84_solve",
-    "sha": "61e5e5658e0e"
+    "id": "HumanEval_1_separate_paren_groups",
+    "sha": "a8893e3ea7a6"
    },
    {
-    "id": "HumanEval_35_max_element",
-    "sha": "4196cf83cbcb"
-   },
-   {
-    "id": "HumanEval_159_eat",
-    "sha": "80e90414e959"
+    "id": "HumanEval_47_median",
+    "sha": "af55097fdb6d"
    },
    {
     "id": "HumanEval_158_find_max",
-    "sha": "545650e9e67e"
+    "sha": "381db195f5ac"
    },
    {
     "id": "HumanEval_107_even_odd_palindrome",
-    "sha": "c184e4955486"
+    "sha": "fd7bb8f33661"
    },
    {
-    "id": "HumanEval_4_mean_absolute_deviation",
-    "sha": "c9a290c1d357"
+    "id": "HumanEval_141_file_name_check",
+    "sha": "2fc5ab6c7c93"
    },
    {
     "id": "HumanEval_122_add_elements",
-    "sha": "3aa0f15e5d4f"
+    "sha": "0d16eabb0314"
    },
    {
     "id": "HumanEval_43_pairs_sum_to_zero",
-    "sha": "a76a9d446b8d"
+    "sha": "61a39babad4f"
    },
    {
     "id": "HumanEval_126_is_sorted",
-    "sha": "767925853b01"
-   },
-   {
-    "id": "HumanEval_58_common",
-    "sha": "2fde2a329c48"
+    "sha": "1d5183075a0a"
    },
    {
     "id": "HumanEval_93_encode",
-    "sha": "115c5f2fc762"
+    "sha": "b643add34eaa"
    },
    {
     "id": "HumanEval_162_string_to_md5",
-    "sha": "6fba6b5bfc2f"
-   },
-   {
-    "id": "HumanEval_10_make_palindrome",
-    "sha": "1986ad790f32"
+    "sha": "89702160500c"
    },
    {
     "id": "HumanEval_155_even_odd_count",
-    "sha": "b0c28de19423"
+    "sha": "eca54a96f0d7"
    },
    {
-    "id": "HumanEval_45_triangle_area",
-    "sha": "81cde4f505ba"
+    "id": "HumanEval_33_sort_third",
+    "sha": "5f29c436977b"
    },
    {
     "id": "HumanEval_8_sum_product",
-    "sha": "72654d8d56da"
+    "sha": "b53b8ff92315"
    },
    {
     "id": "HumanEval_125_split_words",
-    "sha": "7411b974d4ff"
+    "sha": "69d559f5a030"
    }
   ],
   "lua-test-lite": [
    {
+    "id": "HumanEval_31_is_prime",
+    "sha": "5e8a4e04a35b"
+   },
+   {
     "id": "HumanEval_110_exchange",
-    "sha": "d1ea96e2efd6"
+    "sha": "44a02ee0ec4a"
    },
    {
-    "id": "HumanEval_70_strange_sort_list",
-    "sha": "4ccce5ba8628"
+    "id": "HumanEval_21_rescale_to_unit",
+    "sha": "532f4e9b46fb"
    },
    {
-    "id": "HumanEval_66_digitSum",
-    "sha": "895676e536dd"
+    "id": "HumanEval_22_filter_integers",
+    "sha": "1dab125f8f98"
    },
    {
-    "id": "HumanEval_114_minSubArraySum",
-    "sha": "ce728f80b3a2"
+    "id": "HumanEval_98_count_upper",
+    "sha": "83372d43f060"
    },
    {
-    "id": "HumanEval_46_fib4",
-    "sha": "c615c9345f9a"
+    "id": "HumanEval_42_incr_list",
+    "sha": "c7de8dc9e6d5"
    },
    {
-    "id": "HumanEval_12_longest",
-    "sha": "36527698a6d4"
+    "id": "HumanEval_102_choose_num",
+    "sha": "7ac0a1d15574"
    },
    {
-    "id": "HumanEval_18_how_many_times",
-    "sha": "a3f0f848c5fc"
+    "id": "HumanEval_27_flip_case",
+    "sha": "346bdae73a92"
    },
    {
-    "id": "HumanEval_160_do_algebra",
-    "sha": "3570cdeaef52"
+    "id": "HumanEval_99_closest_integer",
+    "sha": "a3dd16a0ffad"
    },
    {
-    "id": "HumanEval_13_greatest_common_divisor",
-    "sha": "100f6b6d6c20"
+    "id": "HumanEval_67_fruit_distribution",
+    "sha": "44f85cdcd484"
    },
    {
     "id": "HumanEval_83_starts_one_ends",
-    "sha": "54f48b1feee2"
+    "sha": "59c536aa0f88"
    },
    {
-    "id": "HumanEval_34_unique",
-    "sha": "ce1f3cb54c64"
+    "id": "HumanEval_71_triangle_area",
+    "sha": "aee4cac94c58"
    },
    {
-    "id": "HumanEval_11_string_xor",
-    "sha": "2a7d809e75a4"
+    "id": "HumanEval_44_change_base",
+    "sha": "7ad0f5f65a3f"
    },
    {
     "id": "HumanEval_14_all_prefixes",
-    "sha": "fda7b1c84c0b"
+    "sha": "c1ff2dad30cb"
    },
    {
-    "id": "HumanEval_84_solve",
-    "sha": "61e5e5658e0e"
+    "id": "HumanEval_1_separate_paren_groups",
+    "sha": "a8893e3ea7a6"
    },
    {
-    "id": "HumanEval_158_find_max",
-    "sha": "545650e9e67e"
+    "id": "HumanEval_141_file_name_check",
+    "sha": "2fc5ab6c7c93"
    },
    {
-    "id": "HumanEval_43_pairs_sum_to_zero",
-    "sha": "a76a9d446b8d"
-   },
-   {
-    "id": "HumanEval_93_encode",
-    "sha": "115c5f2fc762"
+    "id": "HumanEval_126_is_sorted",
+    "sha": "1d5183075a0a"
    },
    {
     "id": "HumanEval_155_even_odd_count",
-    "sha": "b0c28de19423"
+    "sha": "eca54a96f0d7"
    }
   ]
  }

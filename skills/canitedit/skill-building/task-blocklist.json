@@ -208,6 +208,12 @@
    "evidence": "assert game.nash_equilibriums() == [(\"Y\", \"B\")]",
    "detail": "model=sonnet suite=cie-test-medium task=t55",
    "date": "2026-07-17"
+  },
+  {
+   "id": "60",
+   "source": "manual",
+   "reason": "the only test that tells the edit apart is a wall-clock race (the edit must be over 10% faster than the original): on a busy machine the unedited code passes it",
+   "date": "2026-12-24"
   }
  ]
 }

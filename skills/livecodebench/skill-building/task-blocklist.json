@@ -72,6 +72,42 @@
    "evidence": "Yes\\nB 1 2\\nB 2 1\\n",
    "detail": "model=sonnet suite=lcb-train-medium task=t20",
    "date": "2026-07-18"
+  },
+  {
+   "id": "abc374_d",
+   "source": "manual",
+   "reason": "ambiguous-spec: the statement accepts any answer within an absolute/relative error, but the grader compares stdout exactly",
+   "date": "2026-12-23"
+  },
+  {
+   "id": "abc375_b",
+   "source": "manual",
+   "reason": "ambiguous-spec: the statement accepts any answer within an absolute/relative error, but the grader compares stdout exactly",
+   "date": "2026-12-23"
+  },
+  {
+   "id": "abc385_f",
+   "source": "manual",
+   "reason": "ambiguous-spec: the statement accepts any answer within an absolute/relative error, but the grader compares stdout exactly",
+   "date": "2026-12-23"
+  },
+  {
+   "id": "abc392_d",
+   "source": "manual",
+   "reason": "ambiguous-spec: the statement accepts any answer within an absolute/relative error, but the grader compares stdout exactly",
+   "date": "2026-12-23"
+  },
+  {
+   "id": "abc396_e",
+   "source": "manual",
+   "reason": "contradiction: the statement accepts any of several valid outputs, but the hidden tests hold one",
+   "date": "2026-12-23"
+  },
+  {
+   "id": "arc183_d",
+   "source": "manual",
+   "reason": "contradiction: the statement accepts any of several valid outputs, but the hidden tests hold one",
+   "date": "2026-12-23"
   }
  ]
 }

@@ -17,10 +17,11 @@ Grading — CanItEdit-style concatenation with per-assert partial credit. The up
 benchmark appends the test block to the edited module and reports pass/fail for the
 whole block; that is gradient-free, so instead the tests source is AST-instrumented:
 every `assert` statement is wrapped so a failure (AssertionError or any exception
-raised while evaluating it) is RECORDED rather than aborting the run, and the
-combined program (edited module + instrumented tests) runs once in a subprocess.
-Counters are dumped via atexit, so a crash in non-assert setup code still reports
-the asserts that ran before it.
+raised while evaluating it) is RECORDED rather than aborting the run, and the edited
+module, then the instrumented tests, run once in one namespace in a subprocess. The
+module name is not "__main__", so a demo or unittest.main() behind the deliverable's
+main guard does not fire. Counters are dumped via atexit, so a crash in non-assert
+setup code still reports the asserts that ran before it.
 
 SENTINELS: an `assert <constant falsy>` (assert False / assert 0) is not a test — it
 is an unreachable-on-correct-code marker inside an expected-exception guard
@@ -30,44 +31,71 @@ at runtime records a failure (the expected exception did not fire) and execution
 continues, which is stricter than the upstream harness when the guard would have
 swallowed the AssertionError, and finer-grained when it would have crashed the block.
 
-    executed / passed   dynamic counts (asserts inside loops count per execution;
-                        a reached sentinel counts as an executed failure)
-    static              non-sentinel Assert nodes (lower bound on a full clean run)
-    pass_rate           passed / max(static, executed)   — continuous partial credit
-    solved              1.0 iff the process exited cleanly, every executed assert
-                        passed, and at least `static` asserts executed
+The fixture's grade.json (measured by build-suites.py with this very grader) holds
+    gold_asserts        how many asserts execute against the reference edit — the
+                        denominator, so a crash halfway through a loop of asserts
+                        cannot score as if the remaining iterations did not exist
+    before_pass_rate    the raw pass rate of the UNEDITED module
 
-Deterministic: fixed timeout for the whole block; a missing, unparsable, crashing, or
-timed-out deliverable scores 0 (with the reason in detail) instead of raising.
+    raw                 passed / max(static, gold_asserts, executed)
+    pass_rate           max(0, (raw - before_pass_rate) / (1 - before_pass_rate)):
+                        returning code.py untouched earns 0, breaking it earns 0,
+                        and only progress beyond the starting code earns credit
+    solved              1.0 iff the process exited cleanly, every executed assert
+                        passed, and at least the full number of asserts executed
+
+Deterministic: fixed timeout for the whole block, fixed hash seed, `random` seeded
+before the tests. A missing, unparsable, crashing, or timed-out deliverable (or a
+directory in its place) scores 0 with the reason in detail. Exit code 3 with NO result
+means the SUITE is at fault (tests.py or grade.json missing or broken, a module the
+tests import not installed, Python cannot be started) — retried, never scored.
 """
 
 import ast
+import importlib.util
 import json
 import os
+import secrets
 import subprocess
 import sys
 import tempfile
+import time
 
 DELIVERABLE = "edited.py"
 TIMEOUT_SEC = 30
 
-PROLOGUE = '''
-import atexit as __cie_atexit, json as __cie_json, os as __cie_os
-__cie_counts = {"executed": 0, "passed": 0}
-def __cie_record(ok):
-    __cie_counts["executed"] += 1
-    if ok:
-        __cie_counts["passed"] += 1
-def __cie_dump():
-    p = __cie_os.environ.get("CIE_RESULT")
-    if p:
-        try:
-            with open(p, "w") as f:
-                __cie_json.dump(__cie_counts, f)
-        except OSError:
-            pass
-__cie_atexit.register(__cie_dump)
+MAX_OUTPUT = 50_000_000  # bytes of stdout or stderr; past it the program is killed
+
+# Runs the edited module, then the instrumented tests in the same namespace. Everything the
+# deliverable could use to fake a score — the tests, the result path, the random key that names
+# the recorder and signs the counts — arrives on stdin and is consumed before its code runs, so
+# argv, the environment and the files beside it name none of them.
+DRIVER = '''
+import atexit, json, random, sys, types
+job = json.loads(sys.stdin.readline())
+with open(sys.argv[1], encoding="utf-8") as f:
+    edited = compile(f.read(), sys.argv[1], "exec")
+sys.argv = sys.argv[1:]
+counts = {"key": job["key"], "executed": 0, "passed": 0}
+def record(ok):
+    counts["executed"] += 1
+    counts["passed"] += bool(ok)
+def dump(open=open, dumps=json.dumps, path=job["result"]):
+    with open(path, "w") as f:
+        f.write(dumps(counts))
+atexit.register(dump)
+module = sys.modules["edited"] = types.ModuleType("edited")
+module.__file__ = sys.argv[0]
+exec(edited, module.__dict__)
+random.seed(0)
+module.__dict__[job["key"]] = record
+exec(compile(job["tests"], "<tests>", "exec"), module.__dict__)
 '''
+
+
+def infra(why):
+    print("INFRA: " + why, file=sys.stderr)
+    sys.exit(3)
 
 
 def _is_sentinel(node):
@@ -79,9 +107,12 @@ class _Instrument(ast.NodeTransformer):
     """Wrap every `assert` in try/except: record pass, record fail, keep going.
     Sentinel asserts just record a failure when reached (and don't raise)."""
 
+    def __init__(self, recorder):
+        self.recorder = recorder
+
     def visit_Assert(self, node):
         rec = lambda ok: ast.Expr(ast.Call(
-            ast.Name("__cie_record", ast.Load()), [ast.Constant(ok)], []))
+            ast.Name(self.recorder, ast.Load()), [ast.Constant(ok)], []))
         if _is_sentinel(node):
             return ast.copy_location(rec(False), node)
         wrapped = ast.Try(
@@ -92,6 +123,38 @@ class _Instrument(ast.NodeTransformer):
         return ast.copy_location(wrapped, node)
 
 
+def run_program(prog, cwd, job, timeout):
+    """Run the edited module and the tests through DRIVER; returns (returncode, stderr, note), note being
+    None unless it was killed. Output goes to files so a print loop cannot fill our memory."""
+    env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONHASHSEED="0")
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        try:
+            p = subprocess.Popen([sys.executable, "-c", DRIVER, prog], cwd=cwd, env=env,
+                                 stdin=subprocess.PIPE, stdout=out, stderr=err)
+        except OSError as e:
+            infra("cannot start Python: %s" % e)
+        try:
+            p.stdin.write((json.dumps(job) + "\n").encode("utf-8"))
+            p.stdin.close()
+        except OSError:
+            pass
+        deadline, note = time.monotonic() + timeout, None
+        while note is None:
+            try:
+                p.wait(0.05)
+                break
+            except subprocess.TimeoutExpired:
+                if time.monotonic() > deadline:
+                    note = f"timeout ({timeout}s)"
+                elif max(os.fstat(f.fileno()).st_size for f in (out, err)) > MAX_OUTPUT:
+                    note = "output limit"
+        if note:
+            p.kill()
+            p.wait()
+        err.seek(max(0, os.fstat(err.fileno()).st_size - 4000))
+        return p.returncode, err.read().decode("utf-8", "replace"), note
+
+
 def grade_edited(edited_src, tests_src, timeout=TIMEOUT_SEC):
     """Run edited module + instrumented tests once; return raw counts.
 
@@ -99,65 +162,81 @@ def grade_edited(edited_src, tests_src, timeout=TIMEOUT_SEC):
     short human string for the first blocking problem, or None."""
     try:
         tree = ast.parse(tests_src)
-    except SyntaxError as e:
-        return {"static": 0, "executed": 0, "passed": 0, "returncode": None,
-                "timed_out": False, "error": f"tests source unparsable: {e}"}
+    except (SyntaxError, ValueError) as e:
+        infra(f"tests source unparsable: {e}")
     static = sum(isinstance(n, ast.Assert) and not _is_sentinel(n)
                  for n in ast.walk(tree))
+    if not static:
+        infra("tests source holds no asserts")
     try:
         ast.parse(edited_src)
-    except SyntaxError as e:
+    except (SyntaxError, ValueError, RecursionError, MemoryError) as e:
         return {"static": static, "executed": 0, "passed": 0, "returncode": None,
                 "timed_out": False, "error": f"deliverable is not valid Python: {e}"}
 
-    instrumented = ast.unparse(ast.fix_missing_locations(_Instrument().visit(tree)))
-    combined = edited_src + "\n\n" + PROLOGUE + "\n" + instrumented + "\n"
+    key = "_r" + secrets.token_hex(12)
+    instrumented = ast.unparse(ast.fix_missing_locations(_Instrument(key).visit(tree)))
 
-    with tempfile.TemporaryDirectory() as tmp:
-        prog = os.path.join(tmp, "combined.py")
-        result_file = os.path.join(tmp, "counts.json")
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, \
+            tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as private:
+        prog = os.path.join(tmp, "edited.py")
+        result_file = os.path.join(private, "counts.json")
         with open(prog, "w", encoding="utf-8", newline="\n") as f:
-            f.write(combined)
-        env = dict(os.environ, CIE_RESULT=result_file, PYTHONIOENCODING="utf-8")
-        timed_out, returncode, stderr = False, None, ""
-        try:
-            proc = subprocess.run([sys.executable, prog], cwd=tmp, env=env,
-                                  capture_output=True, text=True, timeout=timeout)
-            returncode, stderr = proc.returncode, proc.stderr or ""
-        except subprocess.TimeoutExpired:
-            timed_out = True
-        except Exception as e:  # spawn failure
-            return {"static": static, "executed": 0, "passed": 0, "returncode": None,
-                    "timed_out": False, "error": f"spawn error: {e}"}
+            f.write(edited_src)
+        job = {"tests": instrumented, "key": key, "result": result_file}
+        returncode, stderr, note = run_program(prog, tmp, job, timeout)
         counts = {"executed": 0, "passed": 0}
-        if os.path.exists(result_file):
+        if note is None and os.path.exists(result_file):
             try:
                 with open(result_file, encoding="utf-8") as f:
-                    counts = json.load(f)
-            except (OSError, ValueError):
+                    dumped = json.load(f)
+                if dumped.pop("key") == key:
+                    counts = dumped
+            except (OSError, ValueError, KeyError, AttributeError):
                 pass
 
-    error = None
-    if timed_out:
-        error = f"timeout ({timeout}s)"
-    elif returncode != 0:
+    error = note
+    if note is None and returncode != 0:
         error = "exit %s: %s" % (returncode, stderr.strip().splitlines()[-1][:200] if stderr.strip() else "")
-    return {"static": static, "executed": counts.get("executed", 0),
-            "passed": counts.get("passed", 0), "returncode": returncode,
-            "timed_out": timed_out, "error": error}
+    return {"static": static, "executed": counts["executed"], "passed": counts["passed"],
+            "returncode": returncode, "timed_out": note is not None, "error": error}
 
 
-def score(r):
-    """(pass_rate, solved, summary) from grade_edited() counts."""
-    denom = max(r["static"], r["executed"])
-    pass_rate = (r["passed"] / denom) if denom else 0.0
+def raw_pass_rate(r, gold_asserts=0):
+    return r["passed"] / max(r["static"], gold_asserts, r["executed"])
+
+
+def score(r, grade):
+    """(pass_rate, solved, summary) from grade_edited() counts and the fixture's grade.json."""
+    full, before = max(r["static"], grade["gold_asserts"]), grade["before_pass_rate"]
+    raw = raw_pass_rate(r, grade["gold_asserts"])
     solved = (r["returncode"] == 0 and not r["timed_out"]
-              and r["executed"] >= r["static"] and r["passed"] == r["executed"]
-              and r["executed"] > 0)
-    summary = "%d/%d asserts passed (%d executed)" % (r["passed"], denom, r["executed"])
+              and r["executed"] >= full and r["passed"] == r["executed"])
+    summary = "%d/%d asserts passed (%d executed; the unedited code passes %d%%)" % (
+        r["passed"], max(full, r["executed"]), r["executed"], round(100 * before))
     if r["error"]:
         summary += " — " + r["error"]
-    return pass_rate, (1.0 if solved else 0.0), summary
+    return max(0.0, (raw - before) / (1 - before)), (1.0 if solved else 0.0), summary
+
+
+def load_key(fixture):
+    """(tests source, grade.json) — anything wrong here is the suite's fault, not the skill's."""
+    try:
+        with open(os.path.join(fixture, "tests.py"), encoding="utf-8") as f:
+            tests_src = f.read()
+        with open(os.path.join(fixture, "grade.json"), encoding="utf-8") as f:
+            grade = json.load(f)
+        assert grade["gold_asserts"] > 0 and 0 <= grade["before_pass_rate"] < 1, "bad grade.json"
+        tree = ast.parse(tests_src)
+    except (OSError, ValueError, SyntaxError, KeyError, TypeError, AssertionError) as e:
+        infra(f"answer key in {fixture} is missing or broken: {e!r}")
+    for n in ast.walk(tree):
+        names = [a.name for a in n.names] if isinstance(n, ast.Import) else \
+            [n.module] if isinstance(n, ast.ImportFrom) and n.module and not n.level else []
+        for name in names:
+            if importlib.util.find_spec(name.split(".")[0]) is None:
+                infra(f"the tests import {name}, which is not installed")
+    return tests_src, grade
 
 
 def main():
@@ -166,25 +245,29 @@ def main():
     task_id, cell_cwd, result_path = sys.argv[1], sys.argv[2], sys.argv[3]
 
     here = os.path.dirname(os.path.abspath(__file__))
-    with open(os.path.join(here, "fixtures", task_id, "tests.py"), encoding="utf-8") as f:
-        tests_src = f.read()
+    tests_src, grade = load_key(os.path.join(here, "fixtures", task_id))
 
     deliverable = os.path.join(cell_cwd, "output", DELIVERABLE)
-    if not os.path.exists(deliverable):
-        pass_rate, solved, summary = 0.0, 0.0, "output/%s not found" % DELIVERABLE
+    pass_rate, solved = 0.0, 0.0
+    if not os.path.isfile(deliverable):
+        summary = "output/%s not found" % DELIVERABLE
     else:
-        with open(deliverable, encoding="utf-8", errors="replace") as f:
-            edited_src = f.read()
-        pass_rate, solved, summary = score(grade_edited(edited_src, tests_src))
+        try:
+            with open(deliverable, encoding="utf-8-sig") as f:  # tolerate a BOM
+                edited_src = f.read()
+        except UnicodeDecodeError as e:
+            summary = "output/%s is not UTF-8: %s" % (DELIVERABLE, e)
+        else:
+            pass_rate, solved, summary = score(grade_edited(edited_src, tests_src), grade)
 
     result = {
         "schemaVersion": 1,
         "tests": [
             {"name": "pass_rate", "score": round(pass_rate, 6),
-             "description": "Fraction of hidden asserts that pass against the edited "
-                            "module (each assert scored independently — continuous "
-                            "partial credit). Asserts cover the requested change and "
-                            "the module's pre-existing public behavior.",
+             "description": "Hidden asserts passing beyond what the unedited module already "
+                            "passes, rescaled to 0-1 (each assert scored independently — "
+                            "continuous partial credit). Asserts cover the requested change "
+                            "and the module's pre-existing public behavior.",
              "detail": summary},
             {"name": "solved", "score": solved,
              "description": "All-or-nothing: 1.0 iff the combined run exited cleanly "
@@ -192,9 +275,6 @@ def main():
              "detail": summary},
         ],
     }
-    out_dir = os.path.dirname(os.path.abspath(result_path))
-    if out_dir:
-        os.makedirs(out_dir, exist_ok=True)
     with open(result_path, "w", encoding="utf-8") as f:
         json.dump(result, f, indent=2)
 
